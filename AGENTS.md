@@ -1,7 +1,16 @@
-# Code placement
+# Whirlwind
 
-- `cmd/whirlwind` wires and runs the supervisor. `cmd/whirlwind-dashboard` starts the terminal client. Keep terminal views and interaction in `internal/dashboard`.
-- `internal/control` owns the Unix socket protocol, command names at the transport boundary, and shared wire types. `internal/httpapi` owns HTTP handlers and dispatches named local commands through `ExecuteLocal`. The HTTP fallback there serves legacy direction commands.
-- `internal/workflow` owns orchestration and state transitions. `internal/model` owns domain types shared by workflow, storage, and clients. `internal/store` owns SQLite queries, transactions, and durable records.
-- `internal/settingsfile` owns YAML settings. `internal/policy` owns project policy parsing and scope. `internal/verification` owns check results and verification evidence.
-- `internal/provider` owns ACP and provider behavior. `internal/execution` owns execution profiles and sandbox launch. `internal/process` owns subprocess lifecycle. `bridges/` contains runtime-specific adapters and `prompts/agents/` contains trusted prompt templates.
+## Work from the checkout
+
+- Start at the affected entry point. Follow existing package boundaries, callers, and nearby tests before adding a file or abstraction. Simplification must preserve shipped behavior.
+- Use the shipped CLI and TUI to establish current behavior. Older plans and README links may describe the retired web UI, an earlier sandbox, or deleted docs. When asked to implement against the Whirlwind Plan, treat it as a specification and leave the source plan read-only unless explicitly asked to edit it.
+- Keep plans, audits, and test findings in chat unless asked to save them. Don't create or restore `docs/` on your own. When asked to update `PLAN.md`, edit it in place and remove completed items only after verifying them.
+
+## Protect operator state and enforcement
+
+- Keep operator controls in the YAML selected by the launcher. A dashboard control must use the existing settings path. Permission to reset SQLite state does not extend to deleting or rewriting the operator's YAML. Use disposable settings, state, and checkouts for tests.
+- Keep mandatory agent checks in the trusted runtime that owns the gate. Prove enforcement with an agent that omits the check entirely. A prompt instruction is insufficient evidence that completion is blocked on failure.
+
+## Verify the operator's experience
+
+- For end-to-end acceptance, drive the affected workflow through `./bin/whirlwind` as an operator. For dashboard changes, inspect what the terminal actually renders and exercise the relevant controls. Say which steps used fixtures and which ran live. Provider health, quota metadata, and ACP handshakes do not establish successful inference.
