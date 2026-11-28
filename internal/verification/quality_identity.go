@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 
 	"go.yaml.in/yaml/v3"
 
@@ -538,6 +539,50 @@ func validateQualityCopyPaths(source, destination, expectedHash string) error {
 		return err
 	}
 	return nil
+}
+
+// Qlty opens existing installer locks read/write before consulting the
+// completed-install marker. Copy no new paths and keep the locks in the tree
+// hash. Seatbelt separately limits these exact leaves to data writes.
+func prepareQltyToolLocks(root string) ([]string, error) {
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() {
+		return nil, errors.New("Qlty tools cache must be a real directory")
+	}
+	tools, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var locks []string
+	for _, tool := range tools {
+		if !tool.IsDir() || !qualityToolName.MatchString(tool.Name()) {
+			continue
+		}
+		paths, err := os.ReadDir(filepath.Join(root, tool.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			name, isLock := strings.CutSuffix(path.Name(), ".lock")
+			if !isLock || !qualityPackageDirectory.MatchString(name) || !path.Type().IsRegular() {
+				continue
+			}
+			info, err := path.Info()
+			if err != nil {
+				return nil, err
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || stat.Nlink != 1 || info.Size() != 0 || info.Mode().Perm()&0111 != 0 {
+				return nil, errors.New("invalid transient Qlty installer lock")
+			}
+			relative := filepath.Join(tool.Name(), path.Name())
+			if err := os.Chmod(filepath.Join(root, relative), info.Mode().Perm()|0200); err != nil {
+				return nil, err
+			}
+			locks = append(locks, relative)
+		}
+	}
+	return locks, nil
 }
 
 func verifyQualityTreeCopy(source, destination, expectedHash string) error {

@@ -14,6 +14,8 @@ import (
 
 const (
 	defaultQualityFixtureCatalogCheck = "effective-catalog"
+	nativeGitleaksPackage             = "8.29.1-cc562a26256f"
+	nativeGitleaksDarwinARM64         = "6b4a0d6f46c72e3154f22223fcae893a72ae6ac951ea2d5736c5d7b001df9029"
 )
 
 func TestPreparedDefaultConfigurationRunsActualGitleaks(t *testing.T) {
@@ -57,16 +59,12 @@ func TestPreparedDefaultConfigurationRunsActualGitleaks(t *testing.T) {
 	manifest.JobID, manifest.OperationID = "qualification", "qualification"
 	manifest.Root = filepath.Join(root, "jobs", manifest.JobID)
 	manifest.Quality = &snapshot
-	// Installed Qlty is not a preinstalled plugin runtime. This fixture grants
-	// only public distribution hosts, through the existing enforced proxy.
-	manifest.Sandbox = &model.SandboxPolicy{AllowedDomains: []string{"github.com", "api.github.com", "release-assets.githubusercontent.com"}}
 	argv := []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}
-	// Cold provisioning includes plugin installation. Keep it bounded
-	// by the existing generic-command default, independently of ACP deadlines.
-	manifest.Commands = []JobCommand{{Name: "quality", Mode: "autofix", Command: argv, ReportFormat: "sarif", TimeoutSeconds: 600}}
+	manifest.Commands = []JobCommand{{Name: "quality", Mode: "autofix", Command: argv, ReportFormat: "sarif", TimeoutSeconds: 60}}
+	seedNativeQltyTools(t, manifest, "")
 	report, err = RunLocalJob(context.Background(), binary, manifest, nil)
 	if err != nil || report.Passed || len(report.Results) != 1 || report.Results[0].Status != "fail" {
-		t.Fatalf("default scanners did not report intentional canaries: %+v %v", report, err)
+		failNativeQltyJob(t, manifest, "default scanners did not report intentional canaries", report, err)
 	}
 	output, _, err := ReadJobStreams(manifest.Root, 0)
 	requireVerificationSuccess(t, err)
@@ -77,15 +75,78 @@ func TestPreparedDefaultConfigurationRunsActualGitleaks(t *testing.T) {
 	manifest.Root = filepath.Join(root, "jobs", manifest.JobID)
 	manifest.Quality = &qualifiedSnapshot
 	candidateReport, candidateErr := RunLocalJob(context.Background(), binary, manifest, nil)
-	if candidateErr != nil || candidateReport.QualityIdentity == nil || !model.SameQualityIdentity(report.QualityIdentity, candidateReport.QualityIdentity) {
-		t.Fatalf("candidate did not reuse qualified runtime identity: %+v %v", candidateReport, candidateErr)
+	if candidateErr != nil || candidateReport.Passed || len(candidateReport.Results) != 1 || candidateReport.Results[0].Status != "fail" ||
+		!model.SameQualityIdentity(report.QualityIdentity, candidateReport.QualityIdentity) {
+		failNativeQltyJob(t, manifest, "candidate did not reuse qualified runtime identity", candidateReport, candidateErr)
 	}
+	candidateOutput, _, err := ReadJobStreams(manifest.Root, 0)
+	requireVerificationSuccess(t, err)
+	assertNativeDefaultCanary(t, candidateOutput)
 	if _, err := os.Lstat(filepath.Join(manifest.Repository, ".qlty")); !os.IsNotExist(err) {
 		t.Fatalf("default scanner preparation polluted original source: %v", err)
 	}
 	if output := nativeDefaultGit(t, manifest.Repository, "status", "--porcelain"); output != "" {
 		t.Fatalf("default scanners changed original source: %s", output)
 	}
+}
+
+// Only fixed test configurations reach the host installer, in a fresh repo
+// without inherited credentials. The verifier subsequently runs the actual
+// scan offline and freezes its observed plugin catalog and runtime identity.
+func seedNativeQltyTools(t *testing.T, manifest JobManifest, localTool string) {
+	t.Helper()
+	home, repo := t.TempDir(), t.TempDir()
+	tools := filepath.Join(home, ".qlty", "cache", "tools")
+	nativeDefaultGit(t, repo, "init", "--quiet", "--template=")
+	for name, contents := range manifest.Quality.Files {
+		path := filepath.Join(repo, name)
+		requireVerificationSuccess(t, os.MkdirAll(filepath.Dir(path), 0700))
+		requireVerificationSuccess(t, os.WriteFile(path, []byte(contents), 0600))
+	}
+	install := func(plugin string) {
+		t.Helper()
+		command := exec.CommandContext(t.Context(), "qlty", "install", "--no-progress", "--filter", plugin)
+		command.Dir = repo
+		command.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "CI=true"}
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("host Qlty provisioning for %s failed: %v %s", plugin, err, out)
+		}
+	}
+	if provisioned := os.Getenv("WHIRLWIND_TEST_QLTY_TOOLS"); provisioned != "" {
+		tool := filepath.Join(tools, "gitleaks")
+		requireVerificationSuccess(t, os.MkdirAll(tool, 0700))
+		source := filepath.Join(provisioned, "gitleaks")
+		requireVerificationSuccess(t, os.CopyFS(filepath.Join(tool, nativeGitleaksPackage), os.DirFS(filepath.Join(source, nativeGitleaksPackage))))
+		for _, suffix := range []string{".done", ".lock"} {
+			marker := nativeGitleaksPackage + suffix
+			data, err := os.ReadFile(filepath.Join(source, marker))
+			requireVerificationSuccess(t, err)
+			if len(data) != 0 {
+				t.Fatalf("expected empty Qlty marker %s", marker)
+			}
+			requireVerificationSuccess(t, os.WriteFile(filepath.Join(tool, marker), data, 0600))
+		}
+	} else {
+		install("gitleaks")
+	}
+	if localTool != "" {
+		install(localTool)
+	}
+	hash, _, err := hashRegularFile(filepath.Join(tools, "gitleaks", nativeGitleaksPackage, "gitleaks"), 64<<20)
+	requireVerificationSuccess(t, err)
+	if hash != nativeGitleaksDarwinARM64 {
+		t.Fatalf("Gitleaks does not match the official macOS ARM64 release: %s", hash)
+	}
+	digest, err := hashQualityTree(tools)
+	requireVerificationSuccess(t, err)
+	target := filepath.Join(manifest.Root, "runtime", manifest.Commands[0].Name, "home", ".qlty", "cache", "tools")
+	requireVerificationSuccess(t, copyApprovedQualityTree(t.Context(), tools, target, digest))
+}
+
+func failNativeQltyJob(t *testing.T, manifest JobManifest, reason string, report JobReport, err error) {
+	t.Helper()
+	_, diagnostics, streamErr := ReadJobStreams(manifest.Root, 0)
+	t.Fatalf("%s: %+v %v; scanner diagnostics: %s (read error: %v)", reason, report, err, diagnostics[:min(2048, len(diagnostics))], streamErr)
 }
 
 func writeNativeDefaultProbe(t *testing.T, manifest *JobManifest) {

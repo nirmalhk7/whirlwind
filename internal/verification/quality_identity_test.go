@@ -262,9 +262,23 @@ func TestCopyApprovedQualityTreeVerifiesSourceAndCopy(t *testing.T) {
 		})
 	})
 	writeApprovedQualityTreeFixture(t, source)
+	lock := filepath.Join("trivy", qualityFixtureScannerPackage+".lock")
+	requireVerificationSuccess(t, os.WriteFile(filepath.Join(source, lock), nil, 0400))
 	expected, err := hashQualityTree(source)
 	requireVerificationSuccess(t, err)
 	requireVerificationSuccess(t, copyApprovedQualityTree(context.Background(), source, dest, expected))
+	locks, err := prepareQltyToolLocks(dest)
+	requireVerificationSuccess(t, err)
+	if len(locks) != 1 || locks[0] != lock {
+		t.Fatalf("unexpected installer lock paths: %v", locks)
+	}
+	for path, want := range map[string]os.FileMode{filepath.Join(source, lock): 0400, filepath.Join(dest, lock): 0600} {
+		info, err := os.Stat(path)
+		requireVerificationSuccess(t, err)
+		if info.Mode().Perm() != want {
+			t.Fatalf("installer lock %s has mode %v, want %v", path, info.Mode().Perm(), want)
+		}
+	}
 	got, err := hashQualityTree(dest)
 	requireVerificationSuccess(t, err)
 	if got != expected {
