@@ -130,11 +130,21 @@ def idea(session):
     step(session, b"v", b"Saved idea and provenance")
 
 
-def select_plan(session, offset, title, *, keep_open=False):
+def select_plan(session, offset, title, *, expected_title=None, keep_open=False):
     step(session, b"t", b"Enter to inspect")
+    if expected_title is not None:
+        see(session, expected_title)
     step(session, b"\x1bOH" + DOWN * offset + ENTER, title)
     if not keep_open:
         close_modal(session)
+
+
+def open_plan_review(session, objective):
+    # The selected task can display the objective before the asynchronous
+    # review dialog finishes loading. Wait for that dialog and its controls.
+    step(session, b"r", b"F6 plan/controls")
+    see(session, b"Request changes")
+    see(session, objective)
 
 
 def initial_session(session, data):
@@ -153,7 +163,12 @@ def initial_session(session, data):
     send(session, b"\t\t\t")
     idea(session)
     decision(
-        session, data, "idea.update", 1, b"STALE" + b"\t" * 4 + ENTER, error="version conflict"
+        session,
+        data,
+        "idea.update",
+        1,
+        b"STALE" + b"\t" * 4 + ENTER,
+        error="version conflict",
     )
     see(session, b"version conflict")
     see(session, b"Draft advanced elsewhere")
@@ -169,8 +184,13 @@ def initial_session(session, data):
     decision(session, data, "planner.cancel", 1, ENTER)
     see(session, b"decision saved by supervisor")
 
+    step(session, DOWN + b"v", b"Decline fixture proposal")
+    step(session, b"\t" * 6 + ENTER, b"Reason")
+    decision(session, data, "idea.archive", 1, b"Outside this smoke test\t" + ENTER)
+    see(session, b"decision saved by supervisor")
+
     select_plan(session, 1, b"State: plan_approval")
-    step(session, b"r", b"F6 plan/controls")
+    open_plan_review(session, b"Verify fixture output")
     see(session, b"whirlwind-plan-", send(session, F6 + b"v"), raw=True)
     decision(
         session,
@@ -181,7 +201,10 @@ def initial_session(session, data):
     )
     see(session, b"decision saved by supervisor")
     see(session, b"sandbox recovery status unverified")
-    step(session, b"r", b"Verify revised fixture output")
+    select_plan(
+        session, 1, b"State: plan_approval", expected_title=b"Verify revised fixture output"
+    )
+    open_plan_review(session, b"Verify revised fixture output")
     decision(session, data, "plan.review", 1, b"\t" + ENTER)
 
     # Open a saved clarification and leave without submitting a decision.
@@ -200,10 +223,18 @@ def reopened_session(session, data):
     select_plan(session, 3, b"delivered-fixture", keep_open=True)
     see(session, b"verification evidence (fixture-verification)")
     see(session, b"fixture-regression")
-    for marker in (b"Computed adherence: 90%", b"REQ-OPTIONAL", b"+expected fixture output"):
+    for marker in (
+        b"Computed adherence: 90%",
+        b"REQ-OPTIONAL",
+        b"+expected fixture output",
+    ):
         if marker.decode() not in terminal_text(session.output):
             step(session, PAGE_DOWN, marker)
     close_modal(session)
+    select_plan(session, 4, b"Reject fixture plan")
+    open_plan_review(session, b"Reject fixture plan")
+    decision(session, data, "plan.review", 2, b"\t" * 3 + ENTER)
+    see(session, b"decision saved by supervisor")
     quit_session(session)
 
 
@@ -248,7 +279,8 @@ def main():
         finally:
             session.close()
     print(
-        "PASS: the shipped dashboard sent versioned mutations over the private Unix socket, rejected a stale decision, reopened pending clarification, and inspected local delivery."
+        "PASS: the shipped dashboard sent versioned mutations over the private Unix socket, "
+        "archived a draft, rejected a stale decision and a separate plan, and approved the saved Vim edit."
     )
 
 
