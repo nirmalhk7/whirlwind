@@ -19,6 +19,50 @@ const inside = (root, path) => {
   );
 };
 
+// Only the fresh job's pre-existing installer lock leaves need data writes.
+// Keep both the scanner tree and its parent paths immutable under the
+// otherwise writable runtime directory.
+async function frozenQltyRules(frozen, scratch) {
+  if (!frozen) return [];
+  const cache = join(scratch, "home", ".qlty", "cache");
+  const tools = join(cache, "tools");
+  if ((await realpath(tools)) !== tools || !(await lstat(tools)).isDirectory())
+    throw new Error("Invalid frozen Qlty tools path");
+  const approved = frozen.approved_root;
+  const readonly = [tools];
+  if (approved !== undefined) {
+    if (
+      (await realpath(approved)) !== approved ||
+      inside(scratch, approved) ||
+      inside(approved, scratch)
+    )
+      throw new Error("Invalid approved Qlty tools path");
+    readonly.push(approved);
+  }
+  const rules = [
+    ...readonly.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))`),
+    ...[scratch, join(scratch, "home"), join(scratch, "home", ".qlty"), cache].map(
+      (path) => `(deny file-write* (literal ${JSON.stringify(path)}))`,
+    ),
+  ];
+  for (const relativeLock of frozen.locks ?? []) {
+    if (!/^[a-z][a-z0-9_-]{0,63}\/[a-zA-Z0-9.+_-]+-[a-f0-9]{8,64}\.lock$/.test(relativeLock))
+      throw new Error("Invalid Qlty installer lock path");
+    const lock = join(tools, relativeLock);
+    const info = await lstat(lock);
+    if (
+      (await realpath(lock)) !== lock ||
+      !info.isFile() ||
+      info.nlink !== 1 ||
+      info.size !== 0 ||
+      info.mode & 0o111
+    )
+      throw new Error("Unsafe Qlty installer lock");
+    rules.push(`(allow file-write-data (literal ${JSON.stringify(lock)}))`);
+  }
+  return rules;
+}
+
 function networkDomainGrants(domains) {
   const plainDomains = [];
   const endpointDomains = new Map();
@@ -320,6 +364,7 @@ try {
     policy.unsafe_macos_seatbelt_rules = [
       '(allow file-write-data (literal "/dev/null"))',
       ...codingRules(profile, cwd),
+      ...(await frozenQltyRules(profile.frozen_qlty_runtime, scratch)),
       ...(domains.length || services.length ? [publicCA] : []),
       ...protectedPaths.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))`),
       ...Array.from(
