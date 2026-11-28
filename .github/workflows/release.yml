@@ -123,8 +123,9 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          export GOCACHE="$(go env GOCACHE)"
-          export GOMODCACHE="$(go env GOMODCACHE)"
+          GOCACHE="$(go env GOCACHE)"
+          GOMODCACHE="$(go env GOMODCACHE)"
+          export GOCACHE GOMODCACHE
           go mod download
           python3 scripts/basera-smoke.py
       - name: Stage verified archive for this release run
