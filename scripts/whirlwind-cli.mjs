@@ -65,31 +65,6 @@ export async function runCLI(args) {
   return commands[args[0]]();
 }
 
-async function traceDelivery(args) {
-  const [plan, version, commit, path, side, line] = args;
-  const hunk = args.length === 7 && args[6] === "--hunk";
-  const positiveInteger = (value) =>
-    /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
-  if (
-    (args.length !== 6 && !hunk) ||
-    !plan ||
-    !positiveInteger(version) ||
-    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ||
-    !path ||
-    !["old", "new"].includes(side) ||
-    !positiveInteger(line)
-  ) {
-    throw new Error("Use trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]");
-  }
-  const { result } = await request(await localConfiguration(), "inspect.flight", {
-    plan_id: plan,
-    expected_version: Number(version),
-    payload: { commit, path, side, line: Number(line), hunk },
-  });
-  console.log(JSON.stringify(result, null, 2));
-  return 0;
-}
-
 async function projectMemory(args) {
   const [action, project, role, attempt, note] = args;
   const remember = action === "remember" && args.length === 5 && attempt && note;
@@ -188,5 +163,30 @@ async function doctor() {
     return 1;
   }
   console.log("OK Local supervisor can start without browser or frontend dependencies.");
+  return 0;
+}
+
+async function traceDelivery(args) {
+  const [plan, version, commit, path, side, line] = args;
+  const hunk = args.length === 7 && args[6] === "--hunk";
+  const positiveInteger = (value) =>
+    /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+  if (
+    (args.length !== 6 && !hunk) ||
+    !plan ||
+    !positiveInteger(version) ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ||
+    !path ||
+    !["old", "new"].includes(side) ||
+    !positiveInteger(line)
+  ) {
+    throw new Error("Use trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]");
+  }
+  const { result } = await request(await localConfiguration(), "inspect.flight", {
+    plan_id: plan,
+    expected_version: Number(version),
+    payload: { commit, path, side, line: Number(line), hunk },
+  });
+  console.log(JSON.stringify(result, null, 2));
   return 0;
 }
