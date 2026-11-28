@@ -116,9 +116,6 @@ jobs:
       - name: Run macOS sandbox suites
         if: runner.os == 'macOS'
         run: node --test bridges/nono/*.test.mjs bridges/sandbox/launch.test.mjs bridges/sandbox/node-path.test.mjs
-      - name: Run full Go race suite on macOS
-        if: runner.os == 'macOS' && !cancelled() && steps.macos-tools.outcome == 'success'
-        run: go test -mod=readonly -race -count=1 -timeout=25m ./...
       - name: Run Basera workflow smoke
         if: ${{ !cancelled() }}
         shell: bash
@@ -128,6 +125,9 @@ jobs:
           export GOCACHE GOMODCACHE
           go mod download
           python3 scripts/basera-smoke.py
+      - name: Run full Go race suite on macOS
+        if: runner.os == 'macOS' && !cancelled() && steps.macos-tools.outcome == 'success'
+        run: go test -mod=readonly -race -count=1 -timeout=25m ./...
       - name: Stage verified archive for this release run
         if: steps.release.outputs.publish == 'true'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
