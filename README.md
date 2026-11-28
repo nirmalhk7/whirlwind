@@ -37,7 +37,9 @@ The launcher resolves its checkout from the executable, so its absolute path or 
 
 If a legacy browser/HTTP instance still owns the data directory, `start` stops with an ownership message. Run `./bin/whirlwind stop` to stop only its registered processes, then start the supervisor. Whirlwind never kills an unrelated process or silently replaces the running instance. `make run` runs the local supervisor in the foreground; `make dev` opens the TUI.
 
-Add absolute local Git repository paths to `projects` in `settings.yaml` to onboard them for normal workflows:
+Preview build and test candidates for a local checkout with `./bin/whirlwind onboard /path/to/checkout`. See [zero-config onboarding](docs/repo-onboarding.md) for the evidence format and explicit offline smoke checks.
+
+Add absolute local Git repository paths to `projects` in `settings.yaml` to register them for normal workflows:
 
 ```yaml
 projects:

@@ -4,10 +4,11 @@ import {
   restartSupervisor,
   supervisorStatus,
 } from "./local-supervisor.mjs";
+import { launcherPaths } from "./launcher-paths.mjs";
 import { dashboard } from "./launcher-dashboard.mjs";
 import { logs } from "./launcher-logs.mjs";
 import { localConfiguration, request } from "./local-supervisor.mjs";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { open } from "node:fs/promises";
 import { promisify } from "node:util";
 
@@ -21,6 +22,7 @@ const help = `Usage: whirlwind <command>
   restart   Restart the local supervisor
   doctor    Check local supervisor prerequisites
   logs [--follow] Print all logs; optionally follow new output
+  onboard [--json] [--smoke ID --approve FINGERPRINT --image IMAGE@sha256:DIGEST] PROJECT
   policy preview PROJECT FILE
   policy approve PROJECT FILE VERSION HASH
   memory list PROJECT ROLE
@@ -36,9 +38,11 @@ export async function runCLI(args) {
     !args.length || (args.length === 1 && ["--help", "-h", "help"].includes(args[0]));
   if (helpRequested) console.log(help);
   const policyRequested = args[0] === "policy";
+  const onboardRequested = args[0] === "onboard";
   const memoryRequested = args[0] === "memory";
   const valid =
     policyRequested ||
+    onboardRequested ||
     memoryRequested ||
     (args.length === 1 &&
       ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
@@ -47,6 +51,7 @@ export async function runCLI(args) {
   if (helpRequested || !valid) return helpRequested ? 0 : 1;
   if (!["darwin", "linux"].includes(process.platform))
     throw new Error("Whirlwind launcher supports macOS and Linux.");
+  if (onboardRequested) return onboard(args.slice(1));
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
   const commands = {
@@ -59,6 +64,21 @@ export async function runCLI(args) {
     logs: () => logs({ follow: args[1] === "--follow" }),
   };
   return commands[args[0]]();
+}
+
+async function onboard(args) {
+  const { root } = await launcherPaths();
+  // Run trusted Whirlwind source from its checkout. The backend resolves the
+  // repository argument against the caller, not against the launcher checkout.
+  return new Promise((resolveExit, reject) => {
+    const child = spawn("go", ["run", "./cmd/whirlwind-onboard", ...args], {
+      cwd: root,
+      env: { ...process.env, WHIRLWIND_ONBOARD_CALLER: process.cwd() },
+      stdio: "inherit",
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => resolveExit(code ?? 1));
+  });
 }
 
 async function projectMemory(args) {
