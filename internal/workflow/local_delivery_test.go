@@ -170,13 +170,15 @@ func TestPublishingRoutesToLocalDeliveryWithoutRemotePublication(t *testing.T) {
 
 func TestAcceptedCandidateCompletesAsExactLocalDelivery(t *testing.T) {
 	ctx := context.Background()
-	e, task, project, record := acceptedDeliveryFixture(t)
-	step := &taskStep{Engine: e, ctx: ctx, project: project, task: task, record: record}
-	advanceLocalDeliveryFixture(t, ctx, e, task, step)
-	if step.task.Stage != "complete" || step.task.Delivery == nil || step.task.Delivery.Stage != "complete" {
-		t.Fatalf("local delivery did not complete: stage=%s delivery=%+v", step.task.Stage, step.task.Delivery)
+	e, task, _, _ := acceptedDeliveryFixture(t)
+	for range 3 {
+		requireWorkflowSuccess(t, e.Step(ctx, task.ID))
 	}
-	delivery := step.task.Delivery
+	done, _ := localStoredTask(t, e, task.ID)
+	if done.Stage != "complete" || done.Delivery == nil || done.Delivery.Stage != "complete" {
+		t.Fatalf("local delivery did not complete: stage=%s delivery=%+v", done.Stage, done.Delivery)
+	}
+	delivery := done.Delivery
 	if delivery.ReviewedCommit != task.ReviewedCommit || delivery.Base != task.Base || delivery.ReviewID != task.ReviewID || delivery.VerificationID != task.VerificationID {
 		t.Fatalf("delivery provenance changed: %+v", delivery)
 	}
@@ -190,8 +192,8 @@ func TestAcceptedCandidateCompletesAsExactLocalDelivery(t *testing.T) {
 		t.Fatalf("delivery report incomplete: %+v", delivery)
 	}
 	publications, err := e.Store.List(ctx, "publications")
-	if err != nil || len(publications) != 0 || step.task.PR != "" {
-		t.Fatalf("local delivery attempted remote publication: task PR=%q records=%d err=%v", step.task.PR, len(publications), err)
+	if err != nil || len(publications) != 0 || done.PR != "" {
+		t.Fatalf("local delivery attempted remote publication: task PR=%q records=%d err=%v", done.PR, len(publications), err)
 	}
 }
 

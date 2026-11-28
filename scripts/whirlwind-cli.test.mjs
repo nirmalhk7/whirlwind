@@ -130,7 +130,7 @@ test("start, status, restart and stop manage the durable local supervisor", asyn
 });
 
 test(
-  "Linux launcher restart reaps a registered worker and preserves unrelated processes",
+  "Linux launcher recovers a crashed supervisor and reaps only its registered worker",
   { skip: process.platform !== "linux" },
   async (t) => {
     const { run, data } = await fixture(t);
@@ -160,8 +160,15 @@ test(
       mode: 0o600,
     });
 
-    const restarted = await run("restart");
+    const state = join(data, "control/supervisor.json");
+    const before = JSON.parse(await readFile(state, "utf8"));
+    process.kill(before.pid, "SIGKILL");
+    await waitGone(before.pid);
+
+    const restarted = await run("start");
     assert.equal(restarted.code, 0, restarted.output);
+    const after = JSON.parse(await readFile(state, "utf8"));
+    assert.notEqual(after.pid, before.pid);
     await waitGone(worker.pid);
     await assert.rejects(access(registration), { code: "ENOENT" });
     assert.equal(processAlive(unrelated.pid), true);

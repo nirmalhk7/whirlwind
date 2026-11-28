@@ -1,7 +1,8 @@
 # Basera workflow smoke test
 
-From the Whirlwind checkout, with the Go version in `go.mod`, Node, Python 3,
-Git, and Vim on PATH, run:
+Whirlwind CI runs this smoke test on Linux and macOS. Run the same entry point
+from the Whirlwind checkout with the Go version in `go.mod`, Node, Python 3,
+Git, and Vim on PATH.
 
 ```sh
 python3 scripts/basera-smoke.py
@@ -9,37 +10,36 @@ python3 scripts/basera-smoke.py
 python3 scripts/basera-smoke.py /path/to/basera
 ```
 
-The driver prints both revisions and uses private temporary state and a fresh
-clone of Basera with its origin removed. It checks an intentionally malformed
-README edit with `git diff --check`, repairs the edit, checks it again, and
-restores the file. The shipped `start`, `dashboard`, `restart`, and `stop`
-commands exercise the disposable project registration and process lifecycle.
+The driver fetches Basera at `a9f613f72d2e62c0f586fd89d51388520b239633`
+by default and prints both repository revisions. It uses a fresh checkout
+with no remotes and private temporary state. A README edit fails
+`git diff --check` with trailing whitespace. The driver removes the whitespace,
+checks the repaired edit, and restores the original file.
 
-The driver then checks the following boundaries with deterministic fixtures:
+- The shipped `start`, `dashboard`, `restart`, and `stop` commands exercise
+  registration, PTY rendering, and the supervisor lifecycle against the
+  disposable Basera checkout.
+- The seeded PTY drives the shipped dashboard over its private Unix socket.
+  It approves one idea and archives another without queuing a plan, rejects a
+  stale decision, saves a plan in Vim and separately approves its new hash,
+  and rejects a different plan without creating an approved version.
+  Deterministic workers cover committed-tree ideation and Markdown plan
+  publication.
+- A deterministic Reviewer returns a blocking finding against seeded check
+  evidence. The workflow saves the repair transition, keeps the original
+  approval and finding across a SQLite reopen, and fences the former worker.
+  Separate lease tests cover each role. On Linux, the launcher also recovers
+  a deliberately killed supervisor, reaps its registered worker, and leaves
+  an unrelated process alive.
+- The workflow's task runner refuses failed or incomplete verification
+  evidence before starting the Finalizer or creating a delivery branch.
+  With accepted verification and review evidence, the same runner calls a
+  deterministic Finalizer and persists a local delivery pointing at the exact
+  reviewed commit. The test checks for an empty PR field and no publication
+  records.
 
-- Local ideation dispatch saves four README proposals against the committed
-  Basera tree. The provider is a deterministic response adapter.
-- The shipped dashboard opens a real PTY. It approves and archives separate
-  ideas, checks that archiving queues no plan, and saves and separately approves
-  a Vim edit. The Planner fixture exercises Markdown publication.
-- A checks-green fixture receives a blocking first review. Reopening SQLite
-  preserves the repair queue entry, finding, and approval, and fences an old
-  worker's late result. The Linux launcher test also reaps an owned worker
-  process on restart. A separate exact-candidate fixture exercises accepted
-  local delivery.
-- The Finalizer gate refuses recorded failed verification and a nonzero
-  mandatory Qlty result in the fixture report. Acceptance also
-  requires complete evidence with a matching candidate and command inventory.
-
-These are separate fixture stages. The real README whitespace check runs
-directly in the disposable clone. The driver uses a credential-free test
-environment and the default sandbox setting. Proof of nono enforcement,
-managed Qlty, live Codex, or a GitHub PR requires a live run.
-
-Current `main` ends at local delivery. Live native qualification uses the
-[configured ACP harness](acp-configured-acceptance.md) and
-[nono setup](nono-setup.md). Draft
-[#83](https://github.com/nirmalhk7/whirlwind/pull/83) records a continuous
-Basera fixture run with offline ACP, rootless Docker, and pinned Qlty and
-Gitleaks. The portable smoke driver can run independently of that draft. See
-the [historical Basera results](basera-e2e-findings.md) for the prior live run.
+The PTY and worker checks run as separate fixtures with test adapters and
+seeded evidence where described. They use no provider credentials. Native
+Nono enforcement and managed Qlty are covered separately by native tests.
+The Basera checkout ends clean at its original revision with no remote or
+GitHub PR.

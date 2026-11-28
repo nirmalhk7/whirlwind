@@ -153,7 +153,12 @@ def initial_session(session, data):
     send(session, b"\t\t\t")
     idea(session)
     decision(
-        session, data, "idea.update", 1, b"STALE" + b"\t" * 4 + ENTER, error="version conflict"
+        session,
+        data,
+        "idea.update",
+        1,
+        b"STALE" + b"\t" * 4 + ENTER,
+        error="version conflict",
     )
     see(session, b"version conflict")
     see(session, b"Draft advanced elsewhere")
@@ -206,10 +211,18 @@ def reopened_session(session, data):
     select_plan(session, 3, b"delivered-fixture", keep_open=True)
     see(session, b"verification evidence (fixture-verification)")
     see(session, b"fixture-regression")
-    for marker in (b"Computed adherence: 90%", b"REQ-OPTIONAL", b"+expected fixture output"):
+    for marker in (
+        b"Computed adherence: 90%",
+        b"REQ-OPTIONAL",
+        b"+expected fixture output",
+    ):
         if marker.decode() not in terminal_text(session.output):
             step(session, PAGE_DOWN, marker)
     close_modal(session)
+    select_plan(session, 4, b"Reject fixture plan")
+    step(session, b"r", b"F6 plan/controls")
+    decision(session, data, "plan.review", 2, b"\t" * 3 + ENTER)
+    see(session, b"decision saved by supervisor")
     quit_session(session)
 
 
@@ -255,7 +268,7 @@ def main():
             session.close()
     print(
         "PASS: the shipped dashboard sent versioned mutations over the private Unix socket, "
-        "archived a draft without planning, rejected a stale decision, and approved the saved Vim edit."
+        "archived a draft, rejected a stale decision and a separate plan, and approved the saved Vim edit."
     )
 
 

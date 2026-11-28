@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,6 +38,7 @@ const (
 	fixtureDraftPlan     = "draft-plan"
 	fixturePausedPlan    = "paused-plan"
 	fixtureCompletedPlan = "delivered-plan"
+	fixtureRejectedPlan  = "rejected-plan"
 	fixtureQuestion      = "terminal-question"
 	fixtureAttempt       = "paused-attempt"
 	fixtureDeadline      = "2099-01-01T10:05:00Z"
@@ -249,6 +251,14 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	save("verification", delivered.VerificationID, map[string]any{
 		"plan_id": delivered.ID, "passed": true, "checks": []map[string]any{{"name": "fixture-regression", "passed": true}},
 	})
+	rejected := draft
+	rejected.ID = fixtureRejectedPlan
+	rejected.Issue.Title = "Reject fixture plan"
+	rejected.Plan = seededTerminalSpecification()
+	rejected.Plan.Objective = rejected.Issue.Title
+	rejected.PlanDocument = nil
+	mustSeedTerminal(t, w.WriteLocalPlan(ctx, project, &rejected))
+	save("execution_plans", rejected.ID, rejected)
 	return draft.PlanDocument.Hash
 }
 
@@ -350,6 +360,13 @@ func assertSeededTerminalDecisions(t *testing.T, s *store.Store, data, initialHa
 		t.Fatalf("reopening or answering reset attempt deadline/retry history: %+v", attempt)
 	}
 	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureCompletedPlan, 1)
+	rejected := terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureRejectedPlan, 2)
+	if rejected.Stage != "cancelled" || rejected.PlanDocument.ApprovedHash != "" || rejected.Worktree != "" {
+		t.Fatalf("a rejected plan became runnable: %+v", rejected)
+	}
+	if _, err := s.Get(t.Context(), "plan_versions", fixtureRejectedPlan+":1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("rejected plan froze an approved version: %v", err)
+	}
 }
 
 func assertSeededTerminalJournal(t *testing.T, data string) []terminalJournalEntry {
@@ -380,6 +397,7 @@ func assertSeededTerminalJournal(t *testing.T, data string) []terminalJournalEnt
 		{"plan.document.save", "", fixtureDraftPlan, 1, false},
 		{"plan.review", "", fixtureDraftPlan, 2, false},
 		{"question.answer", fixtureQuestion, fixturePausedPlan, 1, false},
+		{"plan.review", "", fixtureRejectedPlan, 1, false},
 	}
 	if len(writes) != len(expected) {
 		t.Fatalf("unexpected mutations/replay: %+v", writes)

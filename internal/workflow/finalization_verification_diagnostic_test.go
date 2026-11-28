@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 	"whirlwind/internal/verification"
 )
@@ -38,7 +39,7 @@ func TestFinalizationVerificationKeepsRecordedPrerequisiteFailure(t *testing.T) 
 }
 
 func TestFinalizerRejectsFailedMandatoryStaticCheck(t *testing.T) {
-	e, plan, project, record := acceptedDeliveryFixture(t)
+	e, plan, project, _ := acceptedDeliveryFixture(t)
 	ctx := t.Context()
 	_, _, accepted, err := e.LoadAcceptedReviewReport(ctx, plan.ID)
 	requireWorkflowSuccess(t, err)
@@ -60,9 +61,15 @@ func TestFinalizerRejectsFailedMandatoryStaticCheck(t *testing.T) {
 	evidence["report"] = report
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "verification", row.ID, evidence, row.Version))
 
-	step := taskStep{Engine: e, ctx: ctx, task: plan, project: project, record: record}
-	if _, err := step.submitting(); err == nil || step.task.Delivery != nil {
-		t.Fatalf("Finalizer accepted failed %s evidence: delivery=%+v error=%v", static.Name, step.task.Delivery, err)
+	var workerStarted bool
+	e.Adapter = func(model.Provider) provider.Adapter {
+		workerStarted = true
+		return localDeliverySummaryAdapter{}
+	}
+	err = e.Step(ctx, plan.ID)
+	blocked, _ := localStoredTask(t, e, plan.ID)
+	if err == nil || blocked.Delivery != nil || workerStarted {
+		t.Fatalf("Finalizer accepted failed %s evidence: delivery=%+v worker started=%t error=%v", static.Name, blocked.Delivery, workerStarted, err)
 	}
 	if refs := submissionGit(t, project.Path, "for-each-ref", "--format=%(refname)", "refs/heads/codex/delivery"); refs != "" {
 		t.Fatalf("failed static check created a delivery ref: %s", refs)
