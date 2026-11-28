@@ -1,0 +1,57 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"time"
+
+	"whirlwind/internal/model"
+	"whirlwind/internal/store"
+)
+
+func (s *Server) inspectFlightTrace(ctx context.Context, command LocalCommand) (json.RawMessage, error) {
+	var query model.FlightQuery
+	decoder := json.NewDecoder(bytes.NewReader(command.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&query); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return nil, errors.New("expected a single flight trace request")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	trace, err := s.Engine.TraceDelivery(ctx, command.PlanID, command.ExpectedVersion, query)
+	if err != nil {
+		return nil, errors.New("could not read the saved flight recorder evidence")
+	}
+	redactFlightTrace(&trace)
+	return json.Marshal(trace)
+}
+
+func redactFlightTrace(trace *model.FlightTrace) {
+	trace.Path = store.RedactText(trace.Path)
+	for _, value := range []*string{&trace.PlanID, &trace.ReviewID, &trace.VerificationID, &trace.PolicyHash} {
+		*value = flightLabel(*value)
+	}
+	for index := range trace.Associations {
+		association := &trace.Associations[index]
+		association.RequirementID = flightLabel(association.RequirementID)
+		for i := range association.Checks {
+			check := &association.Checks[i]
+			check.Name = flightLabel(check.Name)
+			check.ArtifactID = flightLabel(check.ArtifactID)
+			check.ArtifactHash = flightLabel(check.ArtifactHash)
+			if _, err := time.Parse(time.RFC3339Nano, check.FinishedAt); err != nil {
+				check.FinishedAt = ""
+			}
+		}
+	}
+}
+
+func flightLabel(value string) string {
+	if len(value) > 128 {
+		return "[redacted]"
+	}
+	return store.RedactText(value)
+}

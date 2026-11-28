@@ -26,6 +26,7 @@ const help = `Usage: whirlwind <command>
   memory list PROJECT ROLE
   memory remember PROJECT ROLE ATTEMPT TEXT
   memory clear PROJECT ROLE
+  trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
 
 The dashboard is available with ./bin/whirlwind dashboard.
 The supervisor uses a private local socket; it starts no browser or UI server.
@@ -37,9 +38,11 @@ export async function runCLI(args) {
   if (helpRequested) console.log(help);
   const policyRequested = args[0] === "policy";
   const memoryRequested = args[0] === "memory";
+  const traceRequested = args[0] === "trace";
   const valid =
     policyRequested ||
     memoryRequested ||
+    traceRequested ||
     (args.length === 1 &&
       ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
     (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
@@ -49,6 +52,7 @@ export async function runCLI(args) {
     throw new Error("Whirlwind launcher supports macOS and Linux.");
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
+  if (traceRequested) return traceDelivery(args.slice(1));
   const commands = {
     dashboard,
     start: startSupervisor,
@@ -59,6 +63,31 @@ export async function runCLI(args) {
     logs: () => logs({ follow: args[1] === "--follow" }),
   };
   return commands[args[0]]();
+}
+
+async function traceDelivery(args) {
+  const [plan, version, commit, path, side, line] = args;
+  const hunk = args.length === 7 && args[6] === "--hunk";
+  const positiveInteger = (value) =>
+    /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+  if (
+    (args.length !== 6 && !hunk) ||
+    !plan ||
+    !positiveInteger(version) ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ||
+    !path ||
+    !["old", "new"].includes(side) ||
+    !positiveInteger(line)
+  ) {
+    throw new Error("Use trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]");
+  }
+  const { result } = await request(await localConfiguration(), "inspect.flight", {
+    plan_id: plan,
+    expected_version: Number(version),
+    payload: { commit, path, side, line: Number(line), hunk },
+  });
+  console.log(JSON.stringify(result, null, 2));
+  return 0;
 }
 
 async function projectMemory(args) {

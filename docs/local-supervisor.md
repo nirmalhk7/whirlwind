@@ -19,6 +19,8 @@ Human mutations include an idempotency key and expected resource version. Plan r
 
 From an approved or active idea, **Cancel planning** revokes that approval even if the Planner is still waiting for a slot. A later worker reply cannot write the cancelled plan into the plans directory. Use **Retry planning** to approve a fresh attempt. If Markdown already reached the plans directory, the supervisor resumes publication with the same file and attempt after interruption. Reopen the idea to inspect the completed plan.
 
+Use the [PR flight recorder](pr-flight-recorder.md) to trace a changed line or hunk on the exact delivered commit to its approved requirement, review, and check evidence.
+
 ## Project memory
 
 Add `project_memory: true` to an external project policy, then use

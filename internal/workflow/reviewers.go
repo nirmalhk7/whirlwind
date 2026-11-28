@@ -183,5 +183,6 @@ func mergeSpecialistJudgment(merged []model.RequirementResult, judgment model.Re
 	current.Explanation += " Specialist finding: " + judgment.Explanation
 	current.Code = append(current.Code, judgment.Code...)
 	current.Evidence = append(current.Evidence, judgment.Evidence...)
+	current.Trace = append(current.Trace, judgment.Trace...)
 	return merged
 }
