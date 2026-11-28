@@ -187,11 +187,26 @@ func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, com
 	if err != nil {
 		return profile, err
 	}
-	profile.RuntimeDir = filepath.Join(r.root.Name(), "runtime", command.Name)
+	runtimePath := filepath.Join("runtime", command.Name)
+	profile.RuntimeDir = filepath.Join(r.root.Name(), runtimePath)
+	qlty := isQltyCheckCommand(command.Command) && r.manifest.Quality != nil
+	if qlty {
+		// Before preparing any modes, make sure the job owns both runtime
+		// directory components and neither redirects outside its root.
+		for _, path := range []string{"runtime", runtimePath} {
+			info, err := r.root.Lstat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil || !info.IsDir() {
+				return profile, errors.New("Qlty command runtime must use real job-owned directories")
+			}
+		}
+	}
 	if err := os.MkdirAll(profile.RuntimeDir, 0700); err != nil {
 		return profile, err
 	}
-	if isQltyCheckCommand(command.Command) && r.manifest.Quality != nil {
+	if qlty {
 		if err := r.prepareQltyRuntime(ctx, stage, &profile); err != nil {
 			return profile, err
 		}
