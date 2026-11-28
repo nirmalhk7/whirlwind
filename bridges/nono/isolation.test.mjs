@@ -191,3 +191,66 @@ test("native nono blocks Coding UDP DNS and outbound SSH/22 bypasses with egress
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("native Qlty permits lock data writes while sealing tools and evidence", async (t) => {
+  versions(t);
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ww-frozen-qlty-")));
+  try {
+    const cwd = join(root, "checkout");
+    const runtime = join(root, "runtime");
+    const tools = join(runtime, "home", ".qlty", "cache", "tools");
+    const tool = join(tools, "gitleaks");
+    const installed = join(tool, "8.29.1-cc562a26256f");
+    const lock = join(tool, "8.29.1-cc562a26256f.lock");
+    const binary = join(installed, "gitleaks");
+    const marker = join(tool, "8.29.1-cc562a26256f.done");
+    const approved = join(root, "qualification", "tools");
+    const evidence = join(approved, "retained-report.json");
+    await mkdir(cwd);
+    await mkdir(installed, { recursive: true });
+    await mkdir(approved, { recursive: true });
+    await writeFile(lock, "", { mode: 0o600 });
+    await writeFile(binary, "immutable tool");
+    await writeFile(marker, "");
+    await writeFile(evidence, "immutable evidence");
+    const probe = `const fs = require("node:fs");
+      const assert = require("node:assert/strict");
+      const [lock, binary, marker, evidence, tools, approved] = process.argv.slice(1);
+      const denied = (fn) => assert.throws(fn, {code: /EPERM|EACCES/});
+      const handle = fs.openSync(lock, "a+");
+      fs.writeSync(handle, "transient");
+      assert.equal(fs.readFileSync(lock, "utf8"), "transient");
+      fs.ftruncateSync(handle, 0);
+      fs.closeSync(handle);
+      for (const path of [binary, marker, evidence]) {
+        denied(() => fs.appendFileSync(path, "unexpected"));
+        denied(() => fs.chmodSync(path, 0o700));
+      }
+      denied(() => fs.chmodSync(lock, 0o700));
+      denied(() => fs.unlinkSync(lock));
+      denied(() => fs.renameSync(tools, tools + ".old"));
+      denied(() => fs.renameSync(approved, approved + ".old"));
+      denied(() => fs.writeFileSync(tools + "/unexpected", ""));
+      fs.writeFileSync(process.env.TMPDIR + "/ordinary-scratch", "ok");`;
+    const result = await native(
+      {
+        cwd,
+        read_only: true,
+        runtime_dir: runtime,
+        read_roots: [approved],
+        frozen_qlty_runtime: {
+          approved_root: approved,
+          locks: ["gitleaks/8.29.1-cc562a26256f.lock"],
+        },
+      },
+      probe,
+      [lock, binary, marker, evidence, tools, approved],
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await readFile(evidence, "utf8"), "immutable evidence");
+    assert.equal(await readFile(binary, "utf8"), "immutable tool");
+    assert.equal(await readFile(lock, "utf8"), "");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -138,7 +138,7 @@ func qualifyNativeScopeScanner(t *testing.T, binary string, candidate JobManifes
 	manifest.JobID, manifest.OperationID = "scope-qualification", "scope-qualification"
 	manifest.Root = filepath.Join(root, "jobs", manifest.JobID)
 	manifest.Commands = slices.Clone(candidate.Commands)
-	manifest.Commands[0].TimeoutSeconds = 600
+	seedNativeQltyTools(t, manifest, "scope-probe")
 	report, err = RunLocalJob(ctx, binary, manifest, nil)
 	if err != nil || report.QualityIdentity == nil {
 		failNativeQltyJob(t, manifest, "scope scanner runtime did not qualify", report, err)
