@@ -61,7 +61,7 @@ func (tx cancelAfterCommitTx) Commit() error {
 }
 
 func TestCommittedPlanTransitionRetainsLogsAfterCallerCancellation(t *testing.T) {
-	for _, kind := range []string{"put", "write", "batch"} {
+	for _, kind := range []string{"put", "write", "batch", "complete usage"} {
 		t.Run(kind, func(t *testing.T) { assertCommittedPlanLogs(t, kind) })
 	}
 }
@@ -112,6 +112,9 @@ func writePlanTransition(ctx context.Context, s *Store, kind string, plan model.
 		return s.Put(ctx, change.Kind, change.ID, change.Value, change.Expected)
 	case "write":
 		return s.Write(ctx, []Change{change}, nil)
+	case "complete usage":
+		entry := model.UsageEntry{AttemptID: persistedRunID, TaskID: plan.ID}
+		return s.CompleteUsage(ctx, entry, []Change{change})
 	default:
 		staged, batch := Stage(ctx)
 		if err := s.Put(staged, change.Kind, change.ID, change.Value, change.Expected); err != nil {
@@ -137,7 +140,7 @@ func planLogTransitionFixture(t *testing.T) (*Store, string, string, model.Execu
 }
 
 func TestCanceledPlanTransitionDoesNotCommitOrChangeLogs(t *testing.T) {
-	for _, kind := range []string{"put", "write", "batch"} {
+	for _, kind := range []string{"put", "write", "batch", "complete usage"} {
 		t.Run(kind, func(t *testing.T) { assertCanceledPlanTransition(t, kind) })
 	}
 }
