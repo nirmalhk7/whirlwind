@@ -255,6 +255,12 @@ test("managed policy approval binds the file and project without touching either
   const overlapping = await run("policy", "preview", first, file);
   assert.equal(overlapping.code, 1, overlapping.output);
   assert.match(overlapping.output, /quality\.root and the project checkout must not overlap/);
+  const checkoutAlias = join(data, "checkout-alias");
+  await symlink(first, checkoutAlias);
+  await writeFile(file, withQualityRoot(join(checkoutAlias, "new", "quality")));
+  const aliasOverlap = await run("policy", "preview", first, file);
+  assert.equal(aliasOverlap.code, 1, aliasOverlap.output);
+  assert.match(aliasOverlap.output, /quality\.root and the project checkout must not overlap/);
 
   const policy = withQualityRoot(join(data, "project-quality"));
   await writeFile(file, policy);
