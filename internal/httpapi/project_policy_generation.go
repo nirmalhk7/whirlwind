@@ -92,7 +92,7 @@ func generatedScriptChecks(ctx context.Context, path string) ([]model.Check, err
 	checks := []model.Check{}
 	for _, name := range []string{"typecheck", "lint", "test", "build"} {
 		if strings.TrimSpace(manifest.Scripts[name]) != "" {
-			checks = append(checks, model.Check{Name: name, Command: []string{manager, "run", name}})
+			checks = append(checks, model.Check{Name: name, Command: policy.PackageScriptCommand(manager, name)})
 		}
 	}
 	return checks, nil
@@ -110,9 +110,7 @@ func generatedPackageManager(path, declared string) (string, error) {
 			}
 		}
 	}
-	switch manager {
-	case "npm", "pnpm", "yarn", "bun":
-	default:
+	if !policy.SupportedPackageManager(manager) {
 		return "", fmt.Errorf("unsupported package manager %q; configure project checks explicitly", manager)
 	}
 	return manager, nil
@@ -125,7 +123,7 @@ func generatedGoChecks(ctx context.Context, path string) ([]model.Check, error) 
 			return nil, errors.New("commit go.mod before execution setup; uncommitted module preserved")
 		}
 		for _, name := range []string{"test", "vet", "build"} {
-			checks = append(checks, model.Check{Name: "go-" + name, Command: generatedGoCommand(name)})
+			checks = append(checks, model.Check{Name: "go-" + name, Command: policy.GoCheckCommand(name)})
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -164,11 +162,4 @@ func allowedGeneratedRootFile(name string) bool {
 		return false
 	}
 	return !strings.HasSuffix(name, ".pem") && !strings.HasSuffix(name, ".key")
-}
-
-func generatedGoCommand(name string) []string {
-	if name == "test" {
-		return []string{"go", "test", "-json", "./..."}
-	}
-	return []string{"go", name, "./..."}
 }
