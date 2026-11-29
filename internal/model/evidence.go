@@ -38,6 +38,8 @@ type Usage struct {
 	Scope                string          `json:"scope"`
 }
 
+const IdeationNoQualifyingDirection = "ideation_no_qualifying_direction"
+
 const GlobalRunnerStopReason = "Paused by global runner stop"
 
 type Operation struct {
