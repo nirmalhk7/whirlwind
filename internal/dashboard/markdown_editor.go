@@ -16,19 +16,7 @@ func (d *Dashboard) editMarkdown(content string) (string, bool) {
 		return "", false
 	}
 	defer func() { _ = os.Remove(file.Name()) }()
-	_, err = file.WriteString(content)
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil && !d.Suspend(func() {
-		command := exec.Command("vim", "-n", "-c", "setlocal filetype=markdown", "-c", "syntax enable", "--", file.Name())
-		command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
-		err = command.Run()
-	}) {
-		err = fmt.Errorf("terminal cannot be suspended")
-	}
-	if err != nil {
+	if err := d.runMarkdownVim(file, content); err != nil {
 		d.status.SetText("Whirlwind | edit cancelled; saved plan unchanged")
 		return "", false
 	}
@@ -48,4 +36,27 @@ func (d *Dashboard) editMarkdown(content string) (string, bool) {
 		return "", false
 	}
 	return string(edited), true
+}
+
+func (d *Dashboard) runMarkdownVim(file *os.File, content string) error {
+	return d.runVim(file, content, "-n", "-c", "setlocal filetype=markdown", "-c", "syntax enable")
+}
+
+func (d *Dashboard) runVim(file *os.File, content string, flags ...string) error {
+	_, err := file.WriteString(content)
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if !d.Suspend(func() {
+		command := exec.Command("vim", append(flags, "--", file.Name())...)
+		command.Stdin, command.Stdout, command.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err = command.Run()
+	}) {
+		return fmt.Errorf("terminal cannot be suspended")
+	}
+	return err
 }

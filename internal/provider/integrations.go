@@ -2,7 +2,6 @@ package provider
 
 import (
 	"fmt"
-	"strings"
 
 	"whirlwind/internal/model"
 )
@@ -57,5 +56,3 @@ func validateConnectedIntegrations(catalog []model.Integration) error {
 	}
 	return nil
 }
-
-func IntegrationRefName(ref string) string { return strings.TrimPrefix(ref, "mcp://") }

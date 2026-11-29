@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -66,23 +65,7 @@ func (d *Dashboard) viewSavedMessage(index int) {
 		return
 	}
 	defer d.removeEditorFile(file.Name())
-	_, err = file.WriteString(d.inboxMessages[index])
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		if !d.Suspend(func() {
-			command := exec.Command("vim", "-R", "--", file.Name())
-			command.Stdin = os.Stdin
-			command.Stdout = os.Stdout
-			command.Stderr = os.Stderr
-			err = command.Run()
-		}) {
-			err = fmt.Errorf("terminal cannot be suspended")
-		}
-	}
-	if err != nil {
+	if err := d.runVim(file, d.inboxMessages[index], "-R"); err != nil {
 		d.status.SetText("Whirlwind | Vim failed: " + err.Error())
 	}
 }

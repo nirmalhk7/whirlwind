@@ -3,7 +3,6 @@ package dashboard
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 )
 
@@ -21,23 +20,7 @@ func (d *Dashboard) editDecision(details string, actions []string) (string, stri
 		return "", "", false
 	}
 	defer d.removeEditorFile(file.Name())
-	_, err = file.WriteString(original)
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		if !d.Suspend(func() {
-			command := exec.Command("vim", "-n", "-c", "setlocal filetype=markdown", "-c", "syntax enable", "--", file.Name())
-			command.Stdin = os.Stdin
-			command.Stdout = os.Stdout
-			command.Stderr = os.Stderr
-			err = command.Run()
-		}) {
-			err = fmt.Errorf("terminal cannot be suspended")
-		}
-	}
-	if err != nil {
+	if err := d.runMarkdownVim(file, original); err != nil {
 		d.status.SetText("Whirlwind | decision cancelled; Vim exited without a successful review")
 		return "", "", false
 	}

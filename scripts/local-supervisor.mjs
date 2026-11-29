@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import {
+  drainOwnedProcesses,
   ownedProcesses,
   readLegacyState,
   signal,
@@ -319,20 +320,10 @@ async function stopLocked(config) {
     return stopLegacyLauncher(legacyStateFile, join(config.commandDirectory, "whirlwind.log"));
   }
   const state = await readSupervisorState(config);
-  let processes = await ownedProcesses(state, supervisorToken);
+  const processes = await ownedProcesses(state, supervisorToken);
   if (processes.length) {
     signal(state.pid, "SIGTERM");
-    const deadline = Date.now() + 12_000;
-    while (processes.length && Date.now() < deadline) {
-      await wait(100);
-      processes = await ownedProcesses(state, supervisorToken);
-    }
-    for (const group of new Set(processes.map(({ group }) => group))) signal(-group, "SIGKILL");
-    for (let attempt = 0; processes.length && attempt < 30; attempt++) {
-      await wait(100);
-      processes = await ownedProcesses(state, supervisorToken);
-    }
-    if (processes.length)
+    if (!(await drainOwnedProcesses(state, processes, supervisorToken)))
       throw new Error(`Managed supervisor remains active. Inspect ${config.log}`);
   }
   await rm(config.state, { force: true });
