@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -186,39 +187,70 @@ func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, com
 	if err != nil {
 		return profile, err
 	}
-	profile.RuntimeDir = filepath.Join(r.root.Name(), "runtime", command.Name)
+	runtimePath := filepath.Join("runtime", command.Name)
+	profile.RuntimeDir = filepath.Join(r.root.Name(), runtimePath)
+	qlty := isQltyCheckCommand(command.Command) && r.manifest.Quality != nil
+	if qlty {
+		// Before preparing any modes, make sure the job owns both runtime
+		// directory components and neither redirects outside its root.
+		for _, path := range []string{"runtime", runtimePath} {
+			info, err := r.root.Lstat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil || !info.IsDir() {
+				return profile, errors.New("Qlty command runtime must use real job-owned directories")
+			}
+		}
+	}
 	if err := os.MkdirAll(profile.RuntimeDir, 0700); err != nil {
 		return profile, err
 	}
-	if isQltyCheckCommand(command.Command) && r.manifest.Quality != nil && r.manifest.Quality.Identity != nil {
-		if err := r.installApprovedQltyRuntime(ctx, stage, &profile); err != nil {
+	if qlty {
+		if err := r.prepareQltyRuntime(ctx, stage, &profile); err != nil {
 			return profile, err
 		}
 	}
-	keys := make([]string, 0, len(command.Environment))
-	for key := range command.Environment {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(command.Environment))
 	profile.Environment = append(profile.Environment, keys...)
 	deadline := time.Now().Add(time.Duration(command.TimeoutSeconds) * time.Second).UTC().Format(time.RFC3339Nano)
 	return execution.PinRuntime(ctx, profile, r.manifest.JobID+"-"+command.Name, 1, deadline, filepath.Join(r.root.Name(), "executions"))
 }
 
-func (r *jobRunner) installApprovedQltyRuntime(ctx context.Context, stage string, profile *execution.Profile) error {
-	quality := r.manifest.Quality
-	approved := quality.Identity
-	if err := validateApprovedQltyRuntimePath(quality.Root, approved.ToolRuntimePath); err != nil {
+func (r *jobRunner) prepareQltyRuntime(ctx context.Context, stage string, profile *execution.Profile) error {
+	tools := filepath.Join(profile.RuntimeDir, "home", ".qlty", "cache", "tools")
+	var frozen execution.FrozenQltyRuntime
+	if approved := r.manifest.Quality.Identity; approved != nil {
+		if err := validateApprovedQltyRuntimePath(r.manifest.Quality.Root, approved.ToolRuntimePath); err != nil {
+			return err
+		}
+		if qualityPathsOverlap(stage, approved.ToolRuntimePath) {
+			return errors.New("approved Qlty runtime path overlaps candidate source")
+		}
+		if err := copyApprovedQualityTree(ctx, approved.ToolRuntimePath, tools, approved.ToolRuntimeHash); err != nil {
+			return fmt.Errorf("prepare approved Qlty scanner runtime: %w", err)
+		}
+		frozen.ApprovedRoot = approved.ToolRuntimePath
+		profile.ReadRoots = append(profile.ReadRoots, approved.ToolRuntimePath)
+	} else if _, err := os.Lstat(tools); errors.Is(err, os.ErrNotExist) {
+		return nil // Ordinary project setup may still provision an empty runtime.
+	} else if err != nil {
 		return err
 	}
-	if qualityPathsOverlap(stage, approved.ToolRuntimePath) {
-		return errors.New("approved Qlty runtime path overlaps candidate source")
+	canonicalRuntime, err := filepath.EvalSymlinks(profile.RuntimeDir)
+	if err != nil {
+		return err
 	}
-	destination := filepath.Join(profile.RuntimeDir, "home", ".qlty", "cache", "tools")
-	if err := copyApprovedQualityTree(ctx, approved.ToolRuntimePath, destination, approved.ToolRuntimeHash); err != nil {
-		return fmt.Errorf("prepare approved Qlty scanner runtime: %w", err)
+	realTools, err := filepath.EvalSymlinks(tools)
+	if err != nil || realTools != filepath.Join(canonicalRuntime, "home", ".qlty", "cache", "tools") {
+		return errors.New("Qlty tools cache must stay under the command runtime")
 	}
-	profile.ReadRoots = append(profile.ReadRoots, approved.ToolRuntimePath)
+	locks, err := prepareQltyToolLocks(realTools)
+	if err != nil {
+		return err
+	}
+	frozen.Locks = locks
+	profile.FrozenQltyRuntime = &frozen
 	return nil
 }
 

@@ -2,13 +2,10 @@ package control
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -29,33 +26,6 @@ const (
 	ipcTimeout    = 15 * time.Second
 )
 
-// Request is the bounded local supervisor protocol. Operation is a named
-// command, never an HTTP path or arbitrary method dispatch.
-type Request struct {
-	RequestID       string          `json:"request_id"`
-	Operation       string          `json:"operation"`
-	ProjectID       string          `json:"project_id,omitempty"`
-	PlanID          string          `json:"plan_id,omitempty"`
-	ResourceID      string          `json:"resource_id,omitempty"`
-	ExpectedVersion int             `json:"expected_version,omitempty"`
-	ContentHash     string          `json:"content_hash,omitempty"`
-	IdempotencyKey  string          `json:"idempotency_key,omitempty"`
-	EventCursor     int64           `json:"event_cursor,omitempty"`
-	DiffOffset      int64           `json:"diff_offset,omitempty"`
-	Limit           int             `json:"limit,omitempty"`
-	Payload         json.RawMessage `json:"payload,omitempty"`
-}
-
-type Response struct {
-	RequestID string `json:"request_id"`
-	Result    any    `json:"result,omitempty"`
-	Error     string `json:"error,omitempty"`
-}
-
-type Dispatcher interface {
-	Handle(context.Context, Request) (Response, error)
-}
-
 type LocalServer struct {
 	listener net.Listener
 	path     string
@@ -65,68 +35,57 @@ type LocalServer struct {
 	closed   bool
 }
 
-type Client struct{ path string }
-
-var allowedOperations = map[string]bool{
-	DispatchHealthOperation: true,
-	"idea.reconsider":       true, "idea.update": true, "idea.approve": true, "idea.archive": true, "idea.retry_planning": true, "planner.cancel": true,
-	"plan.document.read": true, "plan.document.save": true, "plan.approve": true, "plan.request_changes": true, "plan.reject": true,
-	"inspect.snapshot": true, "inspect.records": true, "inspect.events": true, "inspect.plan": true, "inspect.artifact": true, "supervisor.stop": true,
-	"project.register": true, "project.setup.retry": true, "ideation.start": true,
-	"project.policy.preview": true, "project.policy.approve": true,
-	"provider.status":  true,
-	"runners.toggle":   true,
-	"direction.select": true, "direction.approve": true,
-	"direction.reject": true, "plan.review": true,
-	"direction.reconsider": true, "direction.delete": true,
-	"question.answer": true, "permission.decide": true,
-	"inspect.memory": true, "memory.remember": true, "memory.clear": true,
-	"plan.pause": true, "plan.resume": true,
-	finalizationInspectOperation: true, "finalization.approve": true,
-	RoleQueuePushOperation: true, RoleQueuePopOperation: true,
-}
-
 // Listen creates a private local control socket. It refuses to repair a
 // directory whose permissions are already broader than the current user.
 func Listen(path string, dispatcher Dispatcher) (*LocalServer, error) {
 	if dispatcher == nil {
 		return nil, errors.New("local supervisor dispatcher is required")
 	}
-	absolute, err := filepath.Abs(path)
+	listener, absolute, info, err := listenPrivateSocket(path)
 	if err != nil {
-		return nil, err
-	}
-	if err = os.MkdirAll(filepath.Dir(absolute), 0700); err != nil {
-		return nil, fmt.Errorf("create private control directory: %w", err)
-	}
-	dir, err := os.Lstat(filepath.Dir(absolute))
-	if err != nil {
-		return nil, err
-	}
-	if dir.Mode()&os.ModeSymlink != 0 || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 || !ownedByCurrentUser(dir) {
-		return nil, fmt.Errorf("control directory %s must be an owned private directory (mode 0700)", filepath.Dir(absolute))
-	}
-	if err = removeStaleSocket(absolute); err != nil {
-		return nil, err
-	}
-	listener, err := net.Listen("unix", absolute)
-	if err != nil {
-		return nil, fmt.Errorf("listen on local control socket: %w", err)
-	}
-	if err = os.Chmod(absolute, 0600); err != nil {
-		_ = listener.Close()
-		_ = os.Remove(absolute)
-		return nil, fmt.Errorf("secure local control socket: %w", err)
-	}
-	info, err := os.Lstat(absolute)
-	if err != nil {
-		_ = listener.Close()
-		_ = os.Remove(absolute)
 		return nil, err
 	}
 	server := &LocalServer{listener: listener, path: absolute, info: info, conns: make(map[net.Conn]struct{})}
 	go server.serve(dispatcher)
 	return server, nil
+}
+
+func listenPrivateSocket(path string) (*net.UnixListener, string, os.FileInfo, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if err = os.MkdirAll(filepath.Dir(absolute), 0700); err != nil {
+		return nil, "", nil, fmt.Errorf("create private control directory: %w", err)
+	}
+	dir, err := os.Lstat(filepath.Dir(absolute))
+	if err != nil {
+		return nil, "", nil, err
+	}
+	if dir.Mode()&os.ModeSymlink != 0 || !dir.IsDir() || dir.Mode().Perm()&0077 != 0 || !ownedByCurrentUser(dir) {
+		return nil, "", nil, fmt.Errorf("control directory %s must be an owned private directory (mode 0700)", filepath.Dir(absolute))
+	}
+	if err = removeStaleSocket(absolute); err != nil {
+		return nil, "", nil, err
+	}
+	address := &net.UnixAddr{Name: absolute, Net: "unix"}
+	listener, err := net.ListenUnix("unix", address)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("listen on local control socket: %w", err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err = os.Chmod(absolute, 0600); err != nil {
+		_ = listener.Close()
+		_ = os.Remove(absolute)
+		return nil, "", nil, fmt.Errorf("secure local control socket: %w", err)
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		_ = listener.Close()
+		_ = os.Remove(absolute)
+		return nil, "", nil, err
+	}
+	return listener, absolute, info, nil
 }
 
 func ownedByCurrentUser(info os.FileInfo) bool {
@@ -142,7 +101,7 @@ func removeStaleSocket(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSocket == 0 {
+	if info.Mode()&os.ModeSocket == 0 || !ownedByCurrentUser(info) || info.Mode().Perm()&0077 != 0 {
 		return fmt.Errorf("refusing to replace non-socket control path %s", path)
 	}
 	conn, dialErr := net.DialTimeout("unix", path, 250*time.Millisecond)
@@ -150,7 +109,10 @@ func removeStaleSocket(path string) error {
 		_ = conn.Close()
 		return fmt.Errorf("local supervisor already owns control socket %s", path)
 	}
-	if err := os.Remove(path); err != nil {
+	if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+		return fmt.Errorf("cannot verify stale control socket: %w", dialErr)
+	}
+	if err := removeOwnedSocket(path, info); err != nil {
 		return fmt.Errorf("remove stale control socket: %w", err)
 	}
 	return nil
@@ -237,63 +199,16 @@ func (s *LocalServer) Close() error {
 	}
 	s.mu.Unlock()
 	err := s.listener.Close()
-	if current, statErr := os.Lstat(s.path); statErr == nil && os.SameFile(current, s.info) {
-		if removeErr := os.Remove(s.path); err == nil {
-			err = removeErr
-		}
+	if removeErr := removeOwnedSocket(s.path, s.info); err == nil {
+		err = removeErr
 	}
 	return err
 }
 
-func NewClient(path string) *Client { return &Client{path: path} }
-
-// SocketPath selects the private local supervisor endpoint inside the state directory.
-func SocketPath(dataDirectory string) string {
-	absolute, err := filepath.Abs(dataDirectory)
-	if err != nil {
-		absolute = filepath.Clean(dataDirectory)
+func removeOwnedSocket(path string, expected os.FileInfo) error {
+	current, err := os.Lstat(path)
+	if err == nil && os.SameFile(current, expected) {
+		return os.Remove(path)
 	}
-	sum := sha256.Sum256([]byte(absolute))
-	return filepath.Join("/tmp", fmt.Sprintf("whirlwind-%d", os.Getuid()), hex.EncodeToString(sum[:8])+".sock")
-}
-
-func (c *Client) Call(ctx context.Context, request Request) (Response, error) {
-	if err := validateRequest(request); err != nil {
-		return Response{}, err
-	}
-	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.path)
-	if err != nil {
-		return Response{}, fmt.Errorf("connect to local supervisor at %s: %w", c.path, err)
-	}
-	defer func() {
-		// The server may already have committed a decision. Report a socket
-		// cleanup error without invalidating its received receipt.
-		if err := conn.Close(); err != nil {
-			log.Printf("close supervisor connection: %v", err)
-		}
-	}()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	} else {
-		_ = conn.SetDeadline(time.Now().Add(ipcTimeout))
-	}
-	if err = json.NewEncoder(conn).Encode(request); err != nil {
-		return Response{}, err
-	}
-	if unixConn, ok := conn.(*net.UnixConn); ok {
-		if err = unixConn.CloseWrite(); err != nil {
-			return Response{}, err
-		}
-	}
-	var response Response
-	if err = json.NewDecoder(io.LimitReader(conn, maxIPCMessage)).Decode(&response); err != nil {
-		return Response{}, err
-	}
-	if response.RequestID != request.RequestID {
-		return Response{}, errors.New("local supervisor response request_id mismatch")
-	}
-	if response.Error != "" {
-		return Response{}, errors.New(response.Error)
-	}
-	return response, nil
+	return nil
 }

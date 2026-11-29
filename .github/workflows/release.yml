@@ -113,9 +113,41 @@ jobs:
           "$bin/qlty" --version
           echo "$bin" >> "$GITHUB_PATH"
           npm ci --prefix bridges/sandbox --ignore-scripts --no-audit --no-fund
+      - name: Provision pinned Qlty scanner on the macOS host
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          provision="$RUNNER_TEMP/qlty-provision"
+          mkdir -p "$provision/home" "$provision/repository/.qlty"
+          git -C "$provision/repository" init --quiet --template=
+          cat > "$provision/repository/.qlty/qlty.toml" <<'EOF'
+          config_version = "0"
+          [[source]]
+          name = "default"
+          default = true
+          [[plugin]]
+          name = "gitleaks"
+          version = "8.29.1"
+          EOF
+          (
+            cd "$provision/repository"
+            env -i PATH="$PATH" HOME="$provision/home" CI=true qlty install --no-progress --filter gitleaks
+          )
+          scanner="$provision/home/.qlty/cache/tools/gitleaks/8.29.1-cc562a26256f/gitleaks"
+          echo "6b4a0d6f46c72e3154f22223fcae893a72ae6ac951ea2d5736c5d7b001df9029  $scanner" | shasum -a 256 -c
+          echo "WHIRLWIND_TEST_QLTY_TOOLS=$provision/home/.qlty/cache/tools" >> "$GITHUB_ENV"
       - name: Run macOS sandbox suites
         if: runner.os == 'macOS'
         run: node --test bridges/nono/*.test.mjs bridges/sandbox/launch.test.mjs bridges/sandbox/node-path.test.mjs
+      - name: Run Basera workflow smoke
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          GOCACHE="$(go env GOCACHE)"
+          GOMODCACHE="$(go env GOMODCACHE)"
+          export GOCACHE GOMODCACHE
+          go mod download
+          python3 scripts/basera-smoke.py
       - name: Run full Go race suite on macOS
         if: runner.os == 'macOS' && !cancelled() && steps.macos-tools.outcome == 'success'
         run: go test -mod=readonly -race -count=1 -timeout=25m ./...
