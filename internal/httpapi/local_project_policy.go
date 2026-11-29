@@ -79,8 +79,14 @@ func (s *Server) readPolicyApproval(ctx context.Context, command LocalCommand) (
 		return preview, project, document, err
 	}
 	rules, hash, err := policy.ParseManagedPolicy(project.ID, input.Content)
+	if err == nil {
+		err = policy.CheckManagedNativeQualityRoot(rules, project.Path)
+	}
+	if err != nil {
+		return preview, project, document, err
+	}
 	project.Policy = rules
-	return localPolicyPreview{project.ID, project.Path, version, hash}, project, model.ProjectPolicyDocument{ProjectID: project.ID, Content: input.Content}, err
+	return localPolicyPreview{project.ID, project.Path, version, hash}, project, model.ProjectPolicyDocument{ProjectID: project.ID, Content: input.Content}, nil
 }
 
 func (s *Server) managedPolicyVersion(ctx context.Context, projectID string) (int, error) {

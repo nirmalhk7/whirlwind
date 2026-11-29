@@ -8,12 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
+	"whirlwind/prompts/agents"
 )
+
+const invalidPlannerDocument = "the assigned plan.md is not publishable; correct the reported problem and retry planning: "
 
 // Intake is reconstructed from all historical runs. The deterministic resource
 // name and conditional creation prevent duplicate plans after polling/restarts.
@@ -92,9 +96,10 @@ func (step *taskStep) prepareIdeaPlanPublication() (string, error) {
 	}
 	plan, err := step.parseIdeaPlannerDocument(content)
 	if err != nil {
-		return "", fmt.Errorf("the assigned plan.md is not publishable; correct the reported problem and retry planning: %w", err)
+		return "", fmt.Errorf("%s%w", invalidPlannerDocument, err)
 	}
 	step.task.Plan, step.task.LastAttemptID = &plan, attemptID
+	step.task.PlannerRetryDiagnostic = ""
 	if err := step.Store.PlannerRunLocation(step.ctx, attemptID, workspace.publication); err != nil {
 		return "", err
 	}
@@ -157,6 +162,10 @@ func (e *Engine) intakeApprovedIdea(ctx context.Context, record model.Record, id
 			return nil
 		}
 		existing.PlanVersion++
+		existing.PlannerRetryDiagnostic = ""
+		if diagnostic, invalid := strings.CutPrefix(existing.Error, invalidPlannerDocument); invalid {
+			existing.PlannerRetryDiagnostic = diagnostic
+		}
 		existing.Stage, existing.ResumeStage, existing.Error = "planning", "", ""
 		existing.Plan, existing.PlanDocument, existing.LastAttemptID = nil, nil, ""
 		authorization := *existing.Selection
@@ -225,11 +234,19 @@ func (step *taskStep) prepareIdeaPlannerWorkspace() (ideaPlannerWorkspace, error
 }
 
 func (step *taskStep) ideaPlannerInput(idea model.Idea, workspace ideaPlannerWorkspace) (provider.Input, func(), error) {
-	prompt, err := step.planningPrompt()
+	var checkNames []string
+	for _, check := range step.project.Policy.Checks {
+		checkNames = append(checkNames, check.Name)
+	}
+	prompt, err := agents.Render("idea-plan.md", map[string]string{
+		"OutputPath": jsonText(filepath.Join(workspace.output, "plan.md")),
+		"Idea":       jsonText(idea), "Selection": jsonText(step.task.Selection),
+		"Checks": jsonText(checkNames), "Diagnostic": jsonText(step.task.PlannerRetryDiagnostic),
+		"Retry": step.task.PlannerRetryDiagnostic,
+	})
 	if err != nil {
 		return provider.Input{}, nil, err
 	}
-	prompt += "\nApproved idea (supervisor-owned identity and complete content):\n" + jsonText(idea) + "\nWrite real Markdown in the parseable plan-document format to exactly " + filepath.Join(workspace.output, "plan.md") + ". The repository is read-only. Only the assigned output directory is writable. Include sections What, Why, Benefit, Where, Scope, Exclusions, Acceptance criteria, Implementation steps, Implementation, Requirements, Checks, Repository test commands, Repository build commands, Repository test command inventory and Repository build command inventory. Requirements, Checks and Implementation must use the existing JSON code-block document format. Return a short completion confirmation. Do not approve or execute the plan."
 	input, cleanup, err := step.planningIntegrationInput(workspace.worktree, prompt)
 	if err != nil {
 		return provider.Input{}, nil, err

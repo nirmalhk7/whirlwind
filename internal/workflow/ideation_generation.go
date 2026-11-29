@@ -11,6 +11,8 @@ import (
 	"whirlwind/internal/store"
 )
 
+var errIncompleteIdeation = errors.New("ideation incomplete")
+
 func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, day string) error {
 	prompt, previous, snapshot, unchanged, err := e.prepareDiscovery(ctx, p)
 	if err != nil {
@@ -40,6 +42,10 @@ func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, d
 	}
 	saveErr := e.saveGeneratedDirections(ctx, p, day, directions, snapshot)
 	if err != nil {
+		// An interruption remains a run error even when useful ideas survived.
+		if errors.Is(saveErr, errIncompleteIdeation) {
+			return err
+		}
 		return errors.Join(err, saveErr)
 	}
 	return saveErr
@@ -49,7 +55,7 @@ func (e *Engine) pauseUnchangedIdeation(ctx context.Context, project model.Proje
 	if err := e.Store.SaveDirectionsForSlot(ctx, project.ID, day, ideationScheduleSlot(ctx, day), nil); err != nil {
 		return err
 	}
-	err := fmt.Errorf("ideation incomplete: no new evidence-backed directions; missing categories: %s", strings.Join(directionCategories, ", "))
+	err := fmt.Errorf("%w: no new evidence-backed directions; missing categories: %s", errIncompleteIdeation, strings.Join(directionCategories, ", "))
 	notice := e.Store.Notify(ctx, "", "ideation_paused", fmt.Sprintf("%s: %v", project.Name, err))
 	return errors.Join(err, notice)
 }
@@ -73,7 +79,7 @@ func (e *Engine) saveGeneratedDirections(ctx context.Context, p model.Project, d
 		return err
 	}
 	if missing := missingDirectionCategories(directions); len(missing) > 0 {
-		return fmt.Errorf("ideation incomplete: no worthwhile new direction for categories: %s", strings.Join(missing, ", "))
+		return fmt.Errorf("%w: no worthwhile new direction for categories: %s", errIncompleteIdeation, strings.Join(missing, ", "))
 	}
 	return validateCompleteDirections(directions)
 }
@@ -82,7 +88,11 @@ func (e *Engine) notifyGeneratedDirections(ctx context.Context, project model.Pr
 	if len(directions) > 0 {
 		message := fmt.Sprintf("%s: %d evidence-backed ideas await your selection", project.Name, len(directions))
 		if missing := missingDirectionCategories(directions); len(missing) > 0 {
-			message = fmt.Sprintf("%s: partial ideation saved; no worthwhile new direction for categories: %s", project.Name, strings.Join(missing, ", "))
+			noun := "ideas"
+			if len(directions) == 1 {
+				noun = "idea"
+			}
+			message = fmt.Sprintf("%s: partial ideation saved %d evidence-backed %s; no qualifying idea for %s", project.Name, len(directions), noun, strings.Join(missing, ", "))
 		}
 		return e.Store.Notify(ctx, "", "ideas_ready", message)
 	}

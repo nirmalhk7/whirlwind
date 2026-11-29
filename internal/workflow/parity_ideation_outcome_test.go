@@ -37,7 +37,7 @@ func TestParityQueuedIdeationPreservesPartialOutcome(t *testing.T) {
 	saved, err := f.engine.Store.Get(ctx, "operations", outcomePartialRunID)
 	requireWorkflowSuccess(t, err)
 	result, _ := store.Decode[model.Operation](saved)
-	if result.Stage != "partial" {
+	if result.Stage != "partial" || result.FailureKind != model.IdeationNoQualifyingDirection {
 		t.Fatalf("accepted direction lost in aggregate outcome: %+v", result)
 	}
 	var count int

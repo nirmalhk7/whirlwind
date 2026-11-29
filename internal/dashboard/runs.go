@@ -162,9 +162,9 @@ func operationRunLabel(operation ideationRunView) string {
 		return "Project setup: " + phase + " · " + operation.Stage
 	}
 	if operation.RegistrationIdeation() {
-		return "Auto ideation · " + operation.Stage
+		return "Auto ideation · " + ideationRunStatus(operation)
 	}
-	return "Ideation · " + operation.Stage
+	return "Ideation · " + ideationRunStatus(operation)
 }
 
 func runStatus(attempt model.Attempt) string {

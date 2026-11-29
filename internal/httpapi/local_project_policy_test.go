@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -17,10 +18,17 @@ func TestManagedPolicyApprovalAtomicallySchedulesQualification(t *testing.T) {
 	requireAPISuccess(t, server.Store.Put(ctx, "projects", project.ID, project, 0))
 	old := model.Operation{Kind: "project_setup", Subject: project.ID, Stage: "running"}
 	requireAPISuccess(t, server.Store.Put(ctx, "operations", "old-setup", old, 0))
-	const document = "allowed_paths: [result.txt]\nrisk_rules: [{level: low, paths: [result.txt]}]\nchecks: [{name: result, command: [test, -f, result.txt]}]\n"
+	const policyWithoutQualityRoot = "allowed_paths: [result.txt]\nrisk_rules: [{level: low, paths: [result.txt]}]\nchecks: [{name: result, command: [test, -f, result.txt]}]\n"
+	missingRoot, err := json.Marshal(map[string]string{"content": policyWithoutQualityRoot})
+	requireAPISuccess(t, err)
+	command := LocalCommand{Operation: "project.policy.preview", ProjectID: project.ID, Payload: missingRoot}
+	if _, err := server.ExecuteLocal(ctx, command); err == nil || !strings.Contains(err.Error(), "set quality.root to an absolute") {
+		t.Fatalf("native preview accepted a policy without remediation for missing quality.root: %v", err)
+	}
+	document := policyWithoutQualityRoot + "quality:\n  root: " + t.TempDir() + "\n"
 	payload, err := json.Marshal(map[string]string{"content": document})
 	requireAPISuccess(t, err)
-	command := LocalCommand{Operation: "project.policy.preview", ProjectID: project.ID, Payload: payload}
+	command.Payload = payload
 	body, err := server.ExecuteLocal(ctx, command)
 	requireAPISuccess(t, err)
 	var preview localPolicyPreview

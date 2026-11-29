@@ -112,9 +112,12 @@ func (e *Engine) finishIdeationOperation(ctx context.Context, id string, failure
 		return store.ErrConflict
 	}
 	op := saved
-	op.Stage = "complete"
+	op.Stage, op.Error, op.FailureKind = "complete", "", ""
 	if failure != nil {
 		op.Stage, op.Error = "failed", failure.Error()
+		if errors.Is(failure, errIncompleteIdeation) {
+			op.FailureKind = model.IdeationNoQualifyingDirection
+		}
 		var accepted int
 		if err := e.Store.DB.QueryRowContext(context.WithoutCancel(ctx), "SELECT count(*) FROM ideas WHERE run_id=?", id).Scan(&accepted); err != nil {
 			return err

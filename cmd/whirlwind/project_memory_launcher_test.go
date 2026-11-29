@@ -110,7 +110,7 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 		t.Fatalf("expected memory to be disabled before approval: %+v", view)
 	}
 	policyPath := filepath.Join(root, "reviewed-policy.yaml")
-	mustSeedTerminal(t, os.WriteFile(policyPath, []byte("project_memory: true\nallowed_paths: [README.md]\nrisk_rules: [{level: low, paths: ['**']}]\nchecks: [{name: baseline, command: ['true']}]\n"), 0600))
+	mustSeedTerminal(t, os.WriteFile(policyPath, []byte("quality:\n  root: "+filepath.Join(root, "quality")+"\nproject_memory: true\nallowed_paths: [README.md]\nrisk_rules: [{level: low, paths: ['**']}]\nchecks: [{name: baseline, command: ['true']}]\n"), 0600))
 	preview := launcher("policy", "preview", id, policyPath)
 	fields := regexp.MustCompile(`Version (\d+)\nSHA256 ([a-f0-9]{64})`).FindStringSubmatch(preview)
 	if len(fields) != 3 {
