@@ -52,7 +52,7 @@ async function fixture(t, timeout = 90000) {
   return { data, env, run, runAt };
 }
 
-async function waitGone(pid) {
+async function waitGone(pid, readStat = linuxProcessStat) {
   for (let i = 0; i < 100; i++) {
     try {
       process.kill(pid, 0);
@@ -63,10 +63,10 @@ async function waitGone(pid) {
     // A container's PID 1 can leave exited orphans in the process table.
     if (process.platform === "linux") {
       try {
-        const [state] = await linuxProcessStat(pid);
+        const [state] = await readStat(pid);
         if (state === "Z" || state === "X") return;
       } catch (error) {
-        if (error.code === "ENOENT") return;
+        if (error.code === "ENOENT" || error.code === "ESRCH") return;
         throw error;
       }
     }
@@ -92,6 +92,26 @@ function processAlive(pid) {
     throw error;
   }
 }
+
+test(
+  "waitGone handles a worker exiting during the Linux stat read",
+  {
+    skip: process.platform !== "linux",
+  },
+  async () => {
+    const exited = Object.assign(new Error("process exited"), { code: "ESRCH" });
+    await waitGone(process.pid, async () => {
+      throw exited;
+    });
+    const denied = Object.assign(new Error("permission denied"), { code: "EACCES" });
+    await assert.rejects(
+      waitGone(process.pid, async () => {
+        throw denied;
+      }),
+      (error) => error === denied,
+    );
+  },
+);
 
 test("help and invalid commands describe the local terminal supervisor", async (t) => {
   const { run } = await fixture(t);
