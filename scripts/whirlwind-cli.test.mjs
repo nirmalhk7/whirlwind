@@ -241,12 +241,23 @@ test("managed policy approval binds the file and project without touching either
     }),
   );
   const file = join(data, "reviewed.yaml");
-  const policy =
+  const policyWithoutQualityRoot =
     "allowed_paths: [result.txt]\nrisk_rules: [{level: low, paths: [result.txt]}]\nchecks: [{name: result, command: [test, -f, result.txt]}]\n";
-  await writeFile(file, policy);
+  await writeFile(file, policyWithoutQualityRoot);
   const start = await run("start");
   assert.equal(start.code, 0, start.output);
 
+  const incomplete = await run("policy", "preview", first, file);
+  assert.equal(incomplete.code, 1, incomplete.output);
+  assert.match(incomplete.output, /set quality\.root to an absolute, dedicated directory/);
+  const withQualityRoot = (path) => policyWithoutQualityRoot + `quality:\n  root: ${path}\n`;
+  await writeFile(file, withQualityRoot(join(first, "quality")));
+  const overlapping = await run("policy", "preview", first, file);
+  assert.equal(overlapping.code, 1, overlapping.output);
+  assert.match(overlapping.output, /quality\.root and the project checkout must not overlap/);
+
+  const policy = withQualityRoot(join(data, "project-quality"));
+  await writeFile(file, policy);
   const preview = await run("policy", "preview", first, file);
   assert.equal(preview.code, 0, preview.output);
   assert.ok(preview.output.includes(policy));

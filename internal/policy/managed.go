@@ -67,6 +67,24 @@ func validateManagedOfflinePolicy(rules model.Policy) error {
 	return nil
 }
 
+// CheckManagedNativeQualityRoot validates the operator's requested layout
+// before approval. Native setup checks the actual filesystem before writing.
+func CheckManagedNativeQualityRoot(rules model.Policy, checkout string) error {
+	if rules.OfflineDockerImage != "" {
+		return nil
+	}
+	const guidance = "set quality.root to an absolute, dedicated directory outside the project checkout, then preview the policy again"
+	if rules.Quality == nil || !filepath.IsAbs(rules.Quality.Root) {
+		return errors.New("native Qlty qualification requires an explicit external quality.root; " + guidance)
+	}
+	for _, paths := range [][2]string{{checkout, rules.Quality.Root}, {rules.Quality.Root, checkout}} {
+		if relative, err := filepath.Rel(paths[0], paths[1]); err != nil || filepath.IsLocal(relative) {
+			return errors.New("quality.root and the project checkout must not overlap; " + guidance)
+		}
+	}
+	return nil
+}
+
 func CheckManagedPolicyLocation(state, checkout string) error {
 	root, err := filepath.EvalSymlinks(state)
 	if err != nil {
