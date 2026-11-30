@@ -33,9 +33,14 @@ func TestAcceptQltyIdentityPreservesCommandErrorAndSavedStderr(t *testing.T) {
 	var result JobResult
 	result.Status, result.Error, result.Diagnostics = "fail", "exit status 3", "scanner stderr"
 	runner.acceptQltyIdentity(&result, nil, t.TempDir(), jobQltyEvidence{})
-	if result.Status != "error" || result.Passed || result.QualityIdentity != nil ||
-		!strings.Contains(result.Error, "Qlty command produced no SARIF on stdout") ||
-		!strings.Contains(result.Error, "exit status 3") || result.Diagnostics != "scanner stderr" {
-		t.Fatalf("missing identity did not preserve error and stderr: %+v", result)
+	if result.Status != "error" || result.Passed || result.QualityIdentity != nil {
+		t.Fatalf("missing identity did not fail closed: %+v", result)
+	}
+	if !strings.Contains(result.Error, "Qlty command produced no SARIF on stdout") ||
+		!strings.Contains(result.Error, "exit status 3") {
+		t.Fatalf("missing identity did not preserve the command error: %q", result.Error)
+	}
+	if result.Diagnostics != "scanner stderr" {
+		t.Fatalf("missing identity did not preserve stderr: %q", result.Diagnostics)
 	}
 }
