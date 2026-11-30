@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/rivo/tview"
+
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
-	"whirlwind/internal/workflow"
 )
 
 func (d *Dashboard) showAgentInspection() {
@@ -56,6 +56,15 @@ func writeRoleQueues(text *strings.Builder, snapshot control.Snapshot, names map
 		text.WriteString("No configured role queues.\n")
 		return
 	}
+	roles, byRole := orderedRoleQueues(configs)
+	for _, role := range roles {
+		if config, ok := byRole[role]; ok {
+			writeRoleQueue(text, config, names)
+		}
+	}
+}
+
+func orderedRoleQueues(configs []model.AgentConfig) ([]string, map[string]model.AgentConfig) {
 	roles := model.AgentRoles()
 	byRole := make(map[string]model.AgentConfig, len(configs))
 	var extra []string
@@ -66,38 +75,42 @@ func writeRoleQueues(text *strings.Builder, snapshot control.Snapshot, names map
 		}
 	}
 	sort.Strings(extra)
-	for _, role := range append(roles, extra...) {
-		config, ok := byRole[role]
-		if !ok {
-			continue
-		}
-		label := agentInspectionRoleLabel(role)
-		if config.InheritedFrom != "" {
-			label += " (inherits " + agentInspectionRoleLabel(config.InheritedFrom) + ")"
-		}
-		fmt.Fprintf(text, "%s:\n", label)
-		if len(config.Chain) == 0 {
-			text.WriteString("  No configured choices.\n")
-		}
-		for i, choice := range config.Chain {
-			provider := names[choice.Provider]
-			if provider == "" {
-				provider = choice.Provider + " (not configured)"
-			}
-			modelName := choice.Model
-			if modelName == "" {
-				modelName = "provider default"
-			}
-			reasoning := "provider default"
-			if choice.Thinking != nil && choice.Thinking.Value != "" {
-				reasoning = choice.Thinking.Value
-				if choice.Thinking.ConfigID != "" {
-					reasoning += " (" + choice.Thinking.ConfigID + ")"
-				}
-			}
-			fmt.Fprintf(text, "  %d. %s / %s / reasoning: %s\n", i+1, provider, modelName, reasoning)
+	return append(roles, extra...), byRole
+}
+
+func writeRoleQueue(text *strings.Builder, config model.AgentConfig, names map[string]string) {
+	label := agentInspectionRoleLabel(config.Role)
+	if config.InheritedFrom != "" {
+		label += " (inherits " + agentInspectionRoleLabel(config.InheritedFrom) + ")"
+	}
+	fmt.Fprintf(text, "%s:\n", label)
+	if len(config.Chain) == 0 {
+		text.WriteString("  No configured choices.\n")
+	}
+	for i, choice := range config.Chain {
+		provider, modelName, reasoning := roleQueueChoiceLabels(choice, names)
+		fmt.Fprintf(text, "  %d. %s / %s / reasoning: %s\n", i+1, provider, modelName, reasoning)
+	}
+}
+
+func roleQueueChoiceLabels(choice model.AgentChoice, names map[string]string) (provider, modelName, reasoning string) {
+	const defaultLabel = "provider default"
+	provider = names[choice.Provider]
+	if provider == "" {
+		provider = choice.Provider + " (not configured)"
+	}
+	modelName = choice.Model
+	if modelName == "" {
+		modelName = defaultLabel
+	}
+	reasoning = defaultLabel
+	if choice.Thinking != nil && choice.Thinking.Value != "" {
+		reasoning = choice.Thinking.Value
+		if choice.Thinking.ConfigID != "" {
+			reasoning += " (" + choice.Thinking.ConfigID + ")"
 		}
 	}
+	return provider, modelName, reasoning
 }
 
 func agentInspectionRoleLabel(role string) string {
@@ -117,12 +130,12 @@ func writeAgentConnectionChecks(text *strings.Builder, snapshot control.Snapshot
 		text.WriteString("No configured providers.\n")
 		return
 	}
-	checks, err := decodeRecords[workflow.ProviderStatus](snapshot["provider_status"])
+	checks, err := decodeRecords[model.ProviderStatus](snapshot["provider_status"])
 	if err != nil {
 		text.WriteString("Cannot read connection checks: " + err.Error() + "\n")
 		return
 	}
-	byProvider := make(map[string]workflow.ProviderStatus, len(checks))
+	byProvider := make(map[string]model.ProviderStatus, len(checks))
 	for _, check := range checks {
 		byProvider[check.ID] = check
 	}
@@ -133,21 +146,23 @@ func writeAgentConnectionChecks(text *strings.Builder, snapshot control.Snapshot
 }
 
 func agentCheckInterval(snapshot control.Snapshot) time.Duration {
-	settings := workflow.DefaultSettings()
+	seconds := model.DefaultProviderStatusCheckSeconds
 	for _, record := range snapshot["settings"] {
 		if record.ID != "global" {
 			continue
 		}
-		var saved workflow.Settings
+		var saved struct {
+			ProviderStatusCheckSeconds int `json:"provider_status_check_seconds"`
+		}
 		if json.Unmarshal(record.Data, &saved) == nil && saved.ProviderStatusCheckSeconds > 0 && saved.ProviderStatusCheckSeconds <= 86400 {
-			settings.ProviderStatusCheckSeconds = saved.ProviderStatusCheckSeconds
+			seconds = saved.ProviderStatusCheckSeconds
 		}
 		break
 	}
-	return time.Duration(settings.ProviderStatusCheckSeconds) * time.Second
+	return time.Duration(seconds) * time.Second
 }
 
-func describeAgentCheck(check workflow.ProviderStatus, now time.Time, interval time.Duration) string {
+func describeAgentCheck(check model.ProviderStatus, now time.Time, interval time.Duration) string {
 	label := "up"
 	switch check.Status {
 	case "working":

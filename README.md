@@ -37,7 +37,9 @@ The launcher resolves its checkout from the executable, so its absolute path or 
 
 If a legacy browser/HTTP instance still owns the data directory, `start` stops with an ownership message. Run `./bin/whirlwind stop` to stop only its registered processes, then start the supervisor. Whirlwind never kills an unrelated process or silently replaces the running instance. `make run` runs the local supervisor in the foreground; `make dev` opens the TUI.
 
-Add absolute local Git repository paths to `projects` in `settings.yaml` to onboard them for normal workflows:
+Preview build and test candidates for a local checkout with `./bin/whirlwind onboard /path/to/checkout`. See [zero-config onboarding](docs/repo-onboarding.md) for the evidence format and explicit offline smoke checks.
+
+Add absolute local Git repository paths to `projects` in `settings.yaml` to register them for normal workflows:
 
 ```yaml
 projects:
@@ -65,7 +67,7 @@ See [local supervisor and terminal setup](docs/local-supervisor.md), [nono setup
 
 ## Engineering loops
 
-- Onboard a local Git repository without replacing its files or existing state. Each ideation run handles one project and proposes Expand, Optimize, Harden, and Simplify directions using current evidence and bounded proposal history. Idea uniqueness comparison is deferred; repeated ideas are allowed and are not labeled as verified unique. A checkout without a remote uses local Git evidence. The legacy hosted workflow checks GitHub issue read access through `gh` before accepting an ideation request.
+- Onboard a local Git repository without replacing its files or existing state. Each ideation run handles one project and looks for evidence-backed ideas across Expand, Optimize, Harden, and Simplify. It saves up to one qualifying idea per direction. Runs may find fewer than four or none. The dashboard reports how many ideas were saved, and each saved idea can be approved on its own. Idea uniqueness comparison is deferred; repeated ideas are allowed and are not labeled as verified unique. A checkout without a remote uses local Git evidence. The legacy hosted workflow checks GitHub issue read access through `gh` before accepting an ideation request.
 - Select and approve a direction, then review and separately approve its detailed plan. Plans live in `~/.whirlwind/plans/`. The Planner run for an idea is complete only when its validated Markdown has been saved for review. Approval freezes the requirements and version; later specification changes require another approval. Wait for active approved execution to finish, or explicitly pause it, before saving a changed plan. Saving unchanged content leaves active work running.
 - Configure independent ordered ACP agent/model/thinking queues for Ideation, Planner, Coding, Reviewer, and Finalizer in YAML. Bundled Claude, Codex, and Cursor profiles still require compatible installed, authenticated runtimes. Unsupported selections produce errors rather than silent substitutions.
 - Every agent runs inside nono in its own Git worktree. Trusted annotations in `prompts/agents/*.md` select already authorized connections; inserted issue or repository text cannot grant access. General public web access does not authorize additional integrations.
@@ -112,9 +114,15 @@ qlty smells --all
 qlty check --all
 ```
 
+See [development setup](docs/development.md) for the pinned formatters and source checks.
+Run the [Basera smoke test](docs/basera-smoke.md) for the shipped launcher, dashboard decisions, and workflow fixtures.
+
 On macOS with the pinned runtime, the native suites can exercise real nono filesystem, network and ACP terminal boundaries. Linux launcher tests cover refusal of the native path. The [offline verifier checks](docs/offline-docker-verifier.md#reproduce-on-the-cloud-runner) exercise the separate Linux backend with a pinned local image. Controlled OpenShell fixtures cover legacy recovery. See [nono setup](docs/nono-setup.md) for native boundary checks.
 
 Settings-driven live provider outcomes and reproduction are recorded in [configured ACP acceptance](docs/acp-configured-acceptance.md). Skipped or incomplete checks do not certify authenticated inference.
+
+See [Releasing Whirlwind](docs/releasing.md) for branch checks, release
+dispatch, and artifact verification.
 
 ## Repository
 

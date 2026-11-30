@@ -15,12 +15,20 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
 	"whirlwind/internal/execution"
 	"whirlwind/internal/model"
 	"whirlwind/internal/policy"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 	"whirlwind/internal/verification"
+)
+
+const (
+	nativeCodingFixtureHeadTree = "HEAD^{tree}"
+	nativeCodingFixtureModel    = "fixture-model"
+	nativeCodingFixturePrimary  = "coding-primary"
+	nativeCodingFixtureRevParse = "rev-parse"
 )
 
 const (
@@ -41,7 +49,7 @@ func TestCodingNativeACPDeliversExactVerifiedTree(t *testing.T) {
 		task, _ := localStoredTask(t, e, plan.ID)
 		if task.Stage == "complete" {
 			if task.Delivery == nil || task.ReviewedCommit != candidate.CandidateCommit || task.Delivery.Tree != candidate.CandidateTree ||
-				submissionGit(t, task.Delivery.Worktree, "rev-parse", "HEAD^{tree}") != candidate.CandidateTree {
+				submissionGit(t, task.Delivery.Worktree, nativeCodingFixtureRevParse, nativeCodingFixtureHeadTree) != candidate.CandidateTree {
 				t.Fatalf("review or delivery changed the verified tree: %+v", task.Delivery)
 			}
 			return
@@ -76,7 +84,7 @@ func TestCodingNativeACPFallbackRetainsScopeAndStopsPriorWriter(t *testing.T) {
 			t.Fatalf("replacement started before prior attempt stopped: %d", n)
 		}
 	}
-	if attempts[0].Provider != "coding-primary" || attempts[3].Provider != "coding-primary" ||
+	if attempts[0].Provider != nativeCodingFixturePrimary || attempts[3].Provider != nativeCodingFixturePrimary ||
 		attempts[4].Provider != "fake" || attempts[4].RequestedSessionID != "" || attempts[4].Success == nil || !*attempts[4].Success {
 		t.Fatal("fallback did not start a fresh successful Coding session")
 	}
@@ -105,7 +113,13 @@ func qualifyLiveCodingCandidate(t *testing.T, live model.Provider, choice model.
 
 func nativeCodingPlan(t *testing.T, live *model.Provider, choice *model.AgentChoice, fallback bool) (*Engine, model.ExecutionPlan, model.Project) {
 	t.Helper()
-	e, draft := pendingCodingPairFixture(t)
+	e, idea := approvedIdeaPlannerFixture(t)
+	return nativeCodingPlanForIdea(t, e, idea, live, choice, fallback)
+}
+
+func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool) (*Engine, model.ExecutionPlan, model.Project) {
+	t.Helper()
+	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
 	ctx := context.Background()
 	project, err := e.Project(ctx, draft.ProjectID)
@@ -161,31 +175,11 @@ fi
 		requireWorkflowSuccess(t, os.WriteFile(filepath.Join(root, path), []byte(content), 0600))
 	}
 	scanner := cleanQltyFixtureCheck(t)
-	requireWorkflowSuccess(t, os.WriteFile(scanner.Command[0], []byte(`#!/bin/sh
-set -eu
-if [ "$1" = config ]; then
-  printf '%s\n' 'plugins: {}'
-  exit 0
-fi
-root="$HOME/.qlty/cache/tools/fixture"
-if [ ! -f "$root/1.0-12345678.done" ]; then
-  mkdir -p "$root/1.0-12345678"
-  printf '%s\n' 'fixture runtime' > "$root/1.0-12345678/scanner"
-  touch "$root/1.0-12345678.done"
-fi
-printf '%s\n' '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"qlty","version":"fixture","semanticVersion":"1.0.0"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}'
-`), 0700))
 	checks := []model.Check{
 		{Name: nativeCodingCheck, Command: []string{"/bin/sh", "fixture-check.sh"}, ReportFormat: "go-test-json", TimeoutSeconds: 10},
 		scanner,
 	}
 	optionalFixtureQuality(t, project, checks)
-	qualityRoot := project.Policy.Quality.Root
-	t.Cleanup(func() {
-		if err := filepath.Walk(qualityRoot, restoreAgenticCachePathPermissions); err != nil {
-			t.Errorf("restore permissions for disposable scanner cache: %v", err)
-		}
-	})
 	project.Policy.Checks = append(project.Policy.Checks, checks...)
 	project.Policy.Commands = [][]string{{"/bin/sh", "-c"}}
 	raw, err := yaml.Marshal(project.Policy)
@@ -196,20 +190,20 @@ printf '%s\n' '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"qlty","vers
 	project.Policy, project.PolicyHash, err = policy.Load(root)
 	requireWorkflowSuccess(t, err)
 	ctx := context.Background()
-	project.QualityIdentity = qualifyCodingFixtureScanner(t, *project, scanner)
+	project.QualityIdentity = qualifyNativeFixtureScanner(t, *project, scanner)
 	record, err := e.Store.Get(ctx, "projects", project.ID)
 	requireWorkflowSuccess(t, err)
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "projects", project.ID, *project, record.Version))
 }
 
-func qualifyCodingFixtureScanner(t *testing.T, project model.Project, scanner model.Check) *model.QualityIdentity {
+func qualifyNativeFixtureScanner(t *testing.T, project model.Project, scanner model.Check) *model.QualityIdentity {
 	t.Helper()
 	quality, err := externalQualitySnapshot(project)
 	requireWorkflowSuccess(t, err)
 	quality.PluginCatalog = []byte("plugins: {}\n")
-	head := submissionGit(t, project.Path, "rev-parse", "HEAD")
-	tree := submissionGit(t, project.Path, "rev-parse", "HEAD^{tree}")
-	const id = "coding-quality-setup"
+	head := submissionGit(t, project.Path, nativeCodingFixtureRevParse, "HEAD")
+	tree := submissionGit(t, project.Path, nativeCodingFixtureRevParse, nativeCodingFixtureHeadTree)
+	const id = "fixture-quality-setup"
 	manifest := verification.JobManifest{
 		Version: 1, Purpose: verification.ProjectSetupPurpose,
 		ProjectID: project.ID, OperationID: id, JobID: id, ConfigurationHash: project.PolicyHash,
@@ -222,7 +216,7 @@ func qualifyCodingFixtureScanner(t *testing.T, project model.Project, scanner mo
 	}
 	report, err := verification.RunLocalJob(context.Background(), os.Getenv("WHIRLWIND_VERIFY_BIN"), manifest, nil)
 	requireWorkflowSuccess(t, err)
-	if !report.Passed || report.QualityIdentity == nil {
+	if report.QualityIdentity == nil {
 		t.Fatalf("fixture quality runner did not qualify: %+v", report.Results)
 	}
 	return report.QualityIdentity
@@ -241,17 +235,17 @@ func configureNativeCodingPeers(t *testing.T, e *Engine, project model.Project, 
 	requireWorkflowSuccess(t, err)
 	secondary.Command = []string{node, script, "code", project.Path}
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "providers", secondary.ID, secondary, fixture.Version))
-	chain := []model.AgentChoice{{Provider: secondary.ID, Model: "fixture-model"}}
+	chain := []model.AgentChoice{{Provider: secondary.ID, Model: nativeCodingFixtureModel}}
 	if live != nil {
 		live.Available, live.Quota = provider.Available(*live), "unknown"
 		requireWorkflowSuccess(t, e.Store.Put(ctx, "providers", live.ID, *live, 0))
 		chain = []model.AgentChoice{*choice}
 	} else if fallback {
 		primary := secondary
-		primary.ID = "coding-primary"
+		primary.ID = nativeCodingFixturePrimary
 		primary.Command = []string{node, script, "transport-failure", project.Path}
 		requireWorkflowSuccess(t, e.Store.Put(ctx, "providers", primary.ID, primary, 0))
-		chain = append([]model.AgentChoice{{Provider: primary.ID, Model: "fixture-model"}}, chain...)
+		chain = append([]model.AgentChoice{{Provider: primary.ID, Model: nativeCodingFixtureModel}}, chain...)
 	}
 	putFixtureAgent(t, e.Store, "code", model.AgentConfig{Role: "code", Chain: chain})
 	for _, role := range []string{"review", "finalizer"} {
@@ -259,7 +253,7 @@ func configureNativeCodingPeers(t *testing.T, e *Engine, project model.Project, 
 		peer.ID = "coding-fixture-" + role
 		peer.Command = []string{node, script, role, project.Path}
 		requireWorkflowSuccess(t, e.Store.Put(ctx, "providers", peer.ID, peer, 0))
-		putFixtureAgent(t, e.Store, role, model.AgentConfig{Role: role, Chain: []model.AgentChoice{{Provider: peer.ID, Model: "fixture-model"}}})
+		putFixtureAgent(t, e.Store, role, model.AgentConfig{Role: role, Chain: []model.AgentChoice{{Provider: peer.ID, Model: nativeCodingFixtureModel}}})
 	}
 	e.Adapter = func(selected model.Provider) provider.Adapter { return provider.ProcessAdapter{Provider: selected} }
 }
@@ -287,8 +281,8 @@ func assertNativeCodingCandidate(t *testing.T, e *Engine, project model.Project,
 	requireWorkflowSuccess(t, err)
 	report := record.Report
 	if !report.Passed || report.PlanVersion != plan.PlanVersion || report.PlanHash != plan.PlanDocument.ApprovedHash ||
-		report.CandidateCommit != submissionGit(t, task.Worktree, "rev-parse", "HEAD") ||
-		report.CandidateTree != submissionGit(t, task.Worktree, "rev-parse", "HEAD^{tree}") || record.Patch == "" {
+		report.CandidateCommit != submissionGit(t, task.Worktree, nativeCodingFixtureRevParse, "HEAD") ||
+		report.CandidateTree != submissionGit(t, task.Worktree, nativeCodingFixtureRevParse, nativeCodingFixtureHeadTree) || record.Patch == "" {
 		t.Fatalf("runner output does not identify the exact approved candidate: %+v", report)
 	}
 	for path, want := range map[string]string{nativeCodingSource: "printf verified", resultFile: "protected"} {

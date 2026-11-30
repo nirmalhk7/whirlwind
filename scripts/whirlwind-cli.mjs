@@ -1,8 +1,14 @@
-import { startSupervisor, stopSupervisor, restartSupervisor, supervisorStatus } from "./local-supervisor.mjs";
+import {
+  startSupervisor,
+  stopSupervisor,
+  restartSupervisor,
+  supervisorStatus,
+} from "./local-supervisor.mjs";
+import { launcherPaths } from "./launcher-paths.mjs";
 import { dashboard } from "./launcher-dashboard.mjs";
 import { logs } from "./launcher-logs.mjs";
 import { localConfiguration, request } from "./local-supervisor.mjs";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { open } from "node:fs/promises";
 import { promisify } from "node:util";
 
@@ -16,32 +22,117 @@ const help = `Usage: whirlwind <command>
   restart   Restart the local supervisor
   doctor    Check local supervisor prerequisites
   logs [--follow] Print all logs; optionally follow new output
+  onboard [--json] [--smoke ID --approve FINGERPRINT --image IMAGE@sha256:DIGEST] PROJECT
   policy preview PROJECT FILE
   policy approve PROJECT FILE VERSION HASH
+  memory list PROJECT ROLE
+  memory remember PROJECT ROLE ATTEMPT TEXT
+  memory clear PROJECT ROLE
+  trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
 
 The dashboard is available with ./bin/whirlwind dashboard.
 The supervisor uses a private local socket; it starts no browser or UI server.
 `;
 
 export async function runCLI(args) {
-  const helpRequested = !args.length || (args.length === 1 && ["--help", "-h", "help"].includes(args[0]));
+  const helpRequested =
+    !args.length || (args.length === 1 && ["--help", "-h", "help"].includes(args[0]));
   if (helpRequested) console.log(help);
   const policyRequested = args[0] === "policy";
-  const valid = policyRequested || (args.length === 1 && ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) || (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
+  const onboardRequested = args[0] === "onboard";
+  const memoryRequested = args[0] === "memory";
+  const traceRequested = args[0] === "trace";
+  const valid =
+    policyRequested ||
+    onboardRequested ||
+    memoryRequested ||
+    traceRequested ||
+    (args.length === 1 &&
+      ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
+    (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
   if (!helpRequested && !valid) console.error(help);
   if (helpRequested || !valid) return helpRequested ? 0 : 1;
-  if (!["darwin", "linux"].includes(process.platform)) throw new Error("Whirlwind launcher supports macOS and Linux.");
+  if (!["darwin", "linux"].includes(process.platform))
+    throw new Error("Whirlwind launcher supports macOS and Linux.");
+  if (onboardRequested) return onboard(args.slice(1));
   if (policyRequested) return projectPolicy(args.slice(1));
-  const commands = { dashboard, start: startSupervisor, status: supervisorStatus, stop: stopSupervisor, restart: restartSupervisor, doctor, logs: () => logs({ follow: args[1] === "--follow" }) };
+  if (memoryRequested) return projectMemory(args.slice(1));
+  if (traceRequested) return traceDelivery(args.slice(1));
+  const commands = {
+    dashboard,
+    start: startSupervisor,
+    status: supervisorStatus,
+    stop: stopSupervisor,
+    restart: restartSupervisor,
+    doctor,
+    logs: () => logs({ follow: args[1] === "--follow" }),
+  };
   return commands[args[0]]();
+}
+
+async function onboard(args) {
+  const { root } = await launcherPaths();
+  // Run trusted Whirlwind source from its checkout. The backend resolves the
+  // repository argument against the caller, not against the launcher checkout.
+  return new Promise((resolveExit, reject) => {
+    const child = spawn("go", ["run", "./cmd/whirlwind-onboard", ...args], {
+      cwd: root,
+      env: { ...process.env, WHIRLWIND_ONBOARD_CALLER: process.cwd() },
+      stdio: "inherit",
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => resolveExit(code ?? 1));
+  });
+}
+
+async function projectMemory(args) {
+  const [action, project, role, attempt, note] = args;
+  const remember = action === "remember" && args.length === 5 && attempt && note;
+  if (
+    !project ||
+    !["ideate", "plan", "code", "review"].includes(role) ||
+    (!remember && !(["list", "clear"].includes(action) && args.length === 3))
+  ) {
+    throw new Error(
+      "Use memory list PROJECT ROLE, memory remember PROJECT ROLE ATTEMPT TEXT, or memory clear PROJECT ROLE",
+    );
+  }
+  const config = await localConfiguration();
+  const scope = { project_id: project, resource_id: role };
+  const { result: memory } = await request(config, "inspect.memory", scope);
+  let result = memory;
+  if (action === "clear") {
+    ({ result } = await request(config, "memory.clear", {
+      ...scope,
+      expected_version: memory.version,
+    }));
+  } else if (remember) {
+    if (!memory.enabled)
+      throw new Error(
+        "Project memory requires an approved external policy with project_memory enabled",
+      );
+    ({ result } = await request(config, "memory.remember", {
+      ...scope,
+      expected_version: memory.version,
+      content_hash: memory.policy_hash,
+      payload: { attempt_id: attempt, note },
+    }));
+  }
+  console.log(JSON.stringify(result, null, 2));
+  return 0;
 }
 
 async function projectPolicy(args) {
   const [action, project, file, version, hash] = args;
   const preview = action === "preview" && args.length === 3;
-  const approve = action === "approve" && args.length === 5 && /^[1-9]\d*$/.test(version) &&
-    Number.isSafeInteger(Number(version)) && /^[0-9a-f]{64}$/.test(hash);
-  if ((!preview && !approve) || !project || !file) throw new Error("Use policy preview PROJECT FILE or policy approve PROJECT FILE VERSION HASH");
+  const approve =
+    action === "approve" &&
+    args.length === 5 &&
+    /^[1-9]\d*$/.test(version) &&
+    Number.isSafeInteger(Number(version)) &&
+    /^[0-9a-f]{64}$/.test(hash);
+  if ((!preview && !approve) || !project || !file)
+    throw new Error("Use policy preview PROJECT FILE or policy approve PROJECT FILE VERSION HASH");
   const document = await open(file, "r");
   let content;
   try {
@@ -54,8 +145,12 @@ async function projectPolicy(args) {
       length += bytesRead;
     }
     if (length === buffer.length) throw new Error("Managed policy exceeds 64 KiB");
-    content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, length));
-  } finally { await document.close(); }
+    content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      buffer.subarray(0, length),
+    );
+  } finally {
+    await document.close();
+  }
   const { result } = await request(await localConfiguration(), `project.policy.${action}`, {
     project_id: project,
     expected_version: approve ? Number(version) : undefined,
@@ -63,18 +158,55 @@ async function projectPolicy(args) {
     payload: { content },
   });
   if (preview) {
-    console.log(`Project ${result.project_id}\nCheckout ${result.path}\nVersion ${result.version}\nSHA256 ${result.hash}\n\n${content}`);
+    console.log(
+      `Project ${result.project_id}\nCheckout ${result.path}\nVersion ${result.version}\nSHA256 ${result.hash}\n\n${content}`,
+    );
   } else {
-    console.log(`Approved policy ${result.hash} for project ${result.project_id} at version ${result.version}.`);
+    console.log(
+      `Approved policy ${result.hash} for project ${result.project_id} at version ${result.version}.`,
+    );
   }
   return 0;
 }
 
 async function doctor() {
   const config = await localConfiguration();
-  console.log(`Checkout: ${config.root}\nData: ${config.data}\nSupervisor socket: ${config.socket}`);
-  try { console.log((await exec("go", ["version"], { cwd: config.root, timeout: 15000 })).stdout.trim()); }
-  catch { console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod."); return 1; }
+  console.log(
+    `Checkout: ${config.root}\nData: ${config.data}\nSupervisor socket: ${config.socket}`,
+  );
+  try {
+    console.log(
+      (await exec("go", ["version"], { cwd: config.root, timeout: 15000 })).stdout.trim(),
+    );
+  } catch {
+    console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod.");
+    return 1;
+  }
   console.log("OK Local supervisor can start without browser or frontend dependencies.");
+  return 0;
+}
+
+async function traceDelivery(args) {
+  const [plan, version, commit, path, side, line] = args;
+  const hunk = args.length === 7 && args[6] === "--hunk";
+  const positiveInteger = (value) =>
+    /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value));
+  if (
+    (args.length !== 6 && !hunk) ||
+    !plan ||
+    !positiveInteger(version) ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ||
+    !path ||
+    !["old", "new"].includes(side) ||
+    !positiveInteger(line)
+  ) {
+    throw new Error("Use trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]");
+  }
+  const { result } = await request(await localConfiguration(), "inspect.flight", {
+    plan_id: plan,
+    expected_version: Number(version),
+    payload: { commit, path, side, line: Number(line), hunk },
+  });
+  console.log(JSON.stringify(result, null, 2));
   return 0;
 }

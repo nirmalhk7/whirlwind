@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
 	"whirlwind/internal/model"
 )
 
@@ -225,5 +226,18 @@ func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	}
 	if report.Attempts != 1 || report.TotalTokens != 10 || report.UnknownRuntimeAttempts != 0 {
 		t.Fatalf("legacy reconciliation doublecounted: %+v", report)
+	}
+}
+
+func TestUsageCompletionRejectsReplayForDifferentTask(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	entry := model.UsageEntry{AttemptID: "attempt", TaskID: "original"}
+	if err := s.SettleUsage(ctx, entry); err != nil {
+		t.Fatal(err)
+	}
+	entry.TaskID = "different"
+	if err := s.SettleUsage(ctx, entry); !errors.Is(err, ErrConflict) {
+		t.Fatalf("completion for another task should conflict: %v", err)
 	}
 }

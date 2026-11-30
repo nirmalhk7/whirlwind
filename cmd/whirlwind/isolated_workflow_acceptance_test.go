@@ -257,7 +257,6 @@ func (f *isolatedWorkflowFixture) requireNativeIdeationRefusal() {
 		t.Fatalf("expected the native launch gate to refuse Linux: %v", platformErr)
 	}
 	t.Logf("native role launch gate: %s", platformErr)
-
 }
 
 func (f *isolatedWorkflowFixture) approvePlan() (model.ExecutionPlan, int) {
@@ -417,7 +416,9 @@ func (f *isolatedWorkflowFixture) requireUnchangedSourceAndReview(planID, green 
 			t.Fatal("checks-green candidate did not omit the separately approved review marker")
 		}
 		t.Log("checks-green candidate lacks the approved review marker; continuing with deterministic Reviewer output")
-		exerciseSeededOfflineHandoffs(t, db, data, project, planID, candidate, green, nono, git)
+		exerciseSeededOfflineHandoffs(t, db, seededOfflineHandoff{
+			data: data, project: project, planID: planID, candidate: candidate, green: green, nono: nono, git: git,
+		})
 		if git(candidate, "show", "HEAD:result.txt") != "ready\nreview-correction" {
 			t.Fatal("accepted repair did not restore the approved review marker")
 		}

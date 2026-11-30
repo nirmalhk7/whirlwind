@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,12 +9,13 @@ import (
 	"testing"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 	"whirlwind/internal/verification"
 )
 
 func TestFinalizationVerificationKeepsRecordedPrerequisiteFailure(t *testing.T) {
-	e, plan, project, _ := acceptedDeliveryFixture(t)
+	e, plan, project, record := acceptedDeliveryFixture(t)
 	ctx := t.Context()
 	row, err := e.Store.Get(ctx, "verification", plan.VerificationID)
 	requireWorkflowSuccess(t, err)
@@ -26,10 +28,53 @@ func TestFinalizationVerificationKeepsRecordedPrerequisiteFailure(t *testing.T) 
 	if accepted || err == nil || !strings.Contains(err.Error(), "qualified scanner runtime was not recorded") {
 		t.Fatalf("acceptance lost its precise verification prerequisite: accepted=%v err=%v", accepted, err)
 	}
+	step := taskStep{Engine: e, ctx: ctx, task: plan, project: project, record: record}
+	if _, err := step.submitting(); err == nil || !strings.Contains(err.Error(), "qualified scanner runtime was not recorded") || step.task.Delivery != nil {
+		t.Fatalf("Finalizer did not refuse the failed verification: delivery=%+v error=%v", step.task.Delivery, err)
+	}
 	refs := submissionGit(t, project.Path, "for-each-ref", "--format=%(refname)", "refs/heads/codex/delivery")
 	if refs != "" {
 		t.Fatalf("invalid evidence created a delivery ref: %s", refs)
 	}
+}
+
+func TestFinalizerRejectsFailedMandatoryStaticCheck(t *testing.T) {
+	e, plan, project, _ := acceptedDeliveryFixture(t)
+	ctx := t.Context()
+	_, _, accepted, err := e.LoadAcceptedReviewReport(ctx, plan.ID)
+	requireWorkflowSuccess(t, err)
+	if !accepted {
+		t.Fatal("the green fixture must be eligible for finalization")
+	}
+	row, err := e.Store.Get(ctx, "verification", plan.VerificationID)
+	requireWorkflowSuccess(t, err)
+	evidence, err := store.Decode[map[string]any](row)
+	requireWorkflowSuccess(t, err)
+	var saved struct {
+		Report verification.Report `json:"report"`
+	}
+	requireWorkflowSuccess(t, json.Unmarshal(row.Data, &saved))
+	report := saved.Report
+	static := &report.Results[qltyResultIndex(t, report)]
+	static.Passed, static.ExitCode = false, intPointer(1)
+	report.Passed = false
+	evidence["report"] = report
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "verification", row.ID, evidence, row.Version))
+
+	var workerStarted bool
+	e.Adapter = func(model.Provider) provider.Adapter {
+		workerStarted = true
+		return localDeliverySummaryAdapter{}
+	}
+	err = e.Step(ctx, plan.ID)
+	blocked, _ := localStoredTask(t, e, plan.ID)
+	if err == nil || blocked.Delivery != nil || workerStarted {
+		t.Fatalf("Finalizer accepted failed %s evidence: delivery=%+v worker started=%t error=%v", static.Name, blocked.Delivery, workerStarted, err)
+	}
+	if refs := submissionGit(t, project.Path, "for-each-ref", "--format=%(refname)", "refs/heads/codex/delivery"); refs != "" {
+		t.Fatalf("failed static check created a delivery ref: %s", refs)
+	}
+	t.Logf("Finalizer refused %s exit=%d, verification=%s, candidate=%s", static.Name, *static.ExitCode, row.ID, plan.ReviewedCommit)
 }
 
 func TestFinalizationVerificationNamesMissingConfiguredRunner(t *testing.T) {
@@ -46,7 +91,7 @@ func TestFinalizationVerificationPersistsBaselineSetupFailure(t *testing.T) {
 	project, err := e.Project(ctx, plan.ProjectID)
 	requireWorkflowSuccess(t, err)
 	plan.Worktree = project.Path
-	plan.Base = submissionGit(t, project.Path, "rev-parse", "HEAD")
+	plan.Base = submissionGit(t, project.Path, gitRevParseCommand, "HEAD")
 	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(project.Path, "result.txt"), []byte("candidate fixture\n"), 0600))
 	submissionGit(t, project.Path, "add", "result.txt")
 	submissionGit(t, project.Path, "commit", "-m", "verified candidate fixture")
@@ -102,15 +147,15 @@ func TestFinalizationVerificationQualificationIsRequiredWithoutRunningAHostComma
 	if quality == nil || quality.Identity != nil {
 		t.Fatal("fixture no longer represents approved config without qualified tools")
 	}
-	head := submissionGit(t, project.Path, "rev-parse", "HEAD")
-	tree := submissionGit(t, project.Path, "rev-parse", "HEAD^{tree}")
+	head := submissionGit(t, project.Path, gitRevParseCommand, "HEAD")
+	tree := submissionGit(t, project.Path, gitRevParseCommand, "HEAD^{tree}")
 	const jobID = "finalization-fixture"
 	manifest := verification.JobManifest{Version: 1, JobID: jobID, PlanID: plan.ID, PlanVersion: plan.PlanVersion,
 		PlanHash: plan.PlanDocument.ApprovedHash, ConfigurationHash: verificationConfigurationHash(plan), CandidateCommit: head, BaseCommit: head, CandidateTree: tree,
 		Root: filepath.Join(quality.Root, "jobs", jobID), Repository: project.Path, Launcher: "/fixture/launcher", Quality: quality,
 		Commands: []verification.JobCommand{{Name: scanner.Name, Command: scanner.Command, Mode: scanner.Mode, TimeoutSeconds: scanner.TimeoutSeconds, ReportFormat: scanner.ReportFormat}}}
 	err = (verification.JobReport{}).Validate(manifest)
-	if err == nil || !strings.Contains(err.Error(), "Qlty verification requires an approved runtime identity") {
+	if err == nil || !strings.Contains(err.Error(), "verification with Qlty requires an approved runtime identity") {
 		t.Fatalf("could not isolate the missing native fixture prerequisite: %v", err)
 	}
 }

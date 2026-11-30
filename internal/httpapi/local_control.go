@@ -28,8 +28,8 @@ func localPayload(payload json.RawMessage) json.RawMessage {
 // versioned and idempotent domain handlers. It starts no HTTP listener.
 func (s *Server) ExecuteLocal(ctx context.Context, command LocalCommand) (json.RawMessage, error) {
 	switch command.Operation {
-	case "runners.toggle":
-		return s.executeRunnerActivity(ctx, command)
+	case control.RoleQueuePushOperation, control.RoleQueuePopOperation, "runners.toggle":
+		return s.executeRunnerControl(ctx, command)
 	case "ideation.start":
 		return s.executeIdeationStart(ctx, command)
 	case "plan.pause", "plan.resume":
@@ -48,8 +48,10 @@ func (s *Server) ExecuteLocal(ctx context.Context, command LocalCommand) (json.R
 		return s.registerLocalProject(ctx, command)
 	case "project.setup.retry":
 		return s.retryLocalProjectSetup(ctx, command)
-	case "project.policy.preview", "project.policy.approve":
-		return s.executeLocalProjectPolicy(ctx, command)
+	case "project.policy.preview", "project.policy.approve", "inspect.memory", "memory.remember", "memory.clear":
+		return s.executeLocalProjectData(ctx, command)
+	case "inspect.flight":
+		return s.inspectFlightTrace(ctx, command)
 	case "finalization.inspect":
 		return s.inspectFinalization(ctx, command)
 	case "finalization.approve":

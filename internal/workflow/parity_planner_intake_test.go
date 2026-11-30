@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/google/uuid"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
@@ -368,9 +370,11 @@ func assertPlannerMetric(t *testing.T, e *Engine, id string, pending bool, succe
 
 func TestParityPlannerRejectsInvalidMarkdownWithoutRecordingSuccess(t *testing.T) {
 	e, idea := approvedIdeaPlannerFixture(t)
+	const badDraft = "# Cover edge cases\n\n## What\n\nAdd cases.\n\n## Why\n\nCoverage is incomplete.\n\n## Benefit\n\nCatch regressions.\n\n## Where\n\nEdit total_test.go:TestSum only.\n\n## Acceptance criteria\n\n- Tests cover edge cases.\n\n## Implementation\n\nExtend the tests.\n"
+	const diagnostic = "plan Where: each entry must be a Markdown list item"
 	e.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
-			return provider.Output{Text: "Draft written"}, os.WriteFile(filepath.Join(in.PlannerOutputDirectory, "plan.md"), []byte("Not a valid plan."), 0600)
+			return provider.Output{Text: "Draft written"}, os.WriteFile(filepath.Join(in.PlannerOutputDirectory, "plan.md"), []byte(badDraft), 0600)
 		})
 	}
 	e.dispatch(t.Context())
@@ -379,7 +383,7 @@ func TestParityPlannerRejectsInvalidMarkdownWithoutRecordingSuccess(t *testing.T
 	requireWorkflowSuccess(t, err)
 	saved, err := store.Decode[model.Idea](record)
 	requireWorkflowSuccess(t, err)
-	if saved.DecisionStatus != "error" || saved.PlanID != "" || !strings.Contains(saved.ErrorReason, "assigned plan.md is not publishable") {
+	if saved.DecisionStatus != "error" || saved.PlanID != "" || !strings.Contains(saved.ErrorReason, diagnostic) {
 		t.Fatalf("invalid document did not block publication with a specific recovery reason: %+v", saved)
 	}
 	var id, intended string
@@ -392,6 +396,36 @@ func TestParityPlannerRejectsInvalidMarkdownWithoutRecordingSuccess(t *testing.T
 		t.Fatalf("attempt result did not retain the invalid plan error: %+v", attempt)
 	}
 	assertPlannerMetric(t, e, id, false, false)
+	assertPlannerMarkdownRepair(t, e, record, saved, diagnostic)
+}
+
+func assertPlannerMarkdownRepair(t *testing.T, e *Engine, record model.Record, idea model.Idea, diagnostic string) {
+	t.Helper()
+	idea.DecisionStatus, idea.ErrorReason = "approved", ""
+	requireWorkflowSuccess(t, e.Store.Put(t.Context(), "ideas", idea.ID, idea, record.Version))
+	var launches atomic.Int32
+	e.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(ctx context.Context, in provider.Input, hooks provider.Hooks) (provider.Output, error) {
+			if !strings.Contains(in.Prompt, diagnostic) || !strings.Contains(in.Prompt, "## Where\n\n- total_test.go") ||
+				!strings.Contains(in.Prompt, "## Requirements\n\n- {") || strings.Contains(in.Prompt, "Return only JSON matching") {
+				t.Error("Planner retry did not provide the specific diagnostic and valid Markdown structure")
+			}
+			return markdownPlannerAdapter(t, &launches).Run(ctx, in, hooks)
+		})
+	}
+	e.dispatch(t.Context())
+	e.background.Wait()
+	current, err := e.Store.Get(t.Context(), "ideas", idea.ID)
+	requireWorkflowSuccess(t, err)
+	saved, err := store.Decode[model.Idea](current)
+	requireWorkflowSuccess(t, err)
+	planRecord, err := e.Store.Get(t.Context(), "execution_plans", saved.PlanID)
+	requireWorkflowSuccess(t, err)
+	plan, err := store.Decode[model.ExecutionPlan](planRecord)
+	requireWorkflowSuccess(t, err)
+	if launches.Load() != 1 || plan.Stage != "plan_approval" || plan.Approved || plan.PlannerRetryDiagnostic != "" {
+		t.Fatalf("repaired plan did not stop at separate approval: %+v", plan)
+	}
 }
 
 func plannerTestAttempt(t *testing.T, e *Engine, id string) model.Attempt {

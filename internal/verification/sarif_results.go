@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -94,7 +95,7 @@ func baselineSARIF(output string) ([]baselineFinding, error) {
 // invocations and structurally valid findings. It does not require zero findings.
 func ValidateJobSARIF(output []byte) error {
 	if len(output) == 0 {
-		return errors.New("Qlty SARIF evidence is empty")
+		return errors.New("empty Qlty SARIF evidence")
 	}
 	if _, err := baselineSARIF(string(output)); err != nil {
 		return fmt.Errorf("invalid Qlty SARIF evidence: %w", err)
@@ -196,11 +197,7 @@ func (result baselineSARIFResult) identity(message string) (string, error) {
 }
 
 func (result baselineSARIFResult) fingerprint() string {
-	keys := make([]string, 0, len(result.PartialFingerprints))
-	for key := range result.PartialFingerprints {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(result.PartialFingerprints))
 	identity := ""
 	for _, key := range keys {
 		identity += key + "=" + result.PartialFingerprints[key] + ";"

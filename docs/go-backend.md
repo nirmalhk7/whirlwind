@@ -71,9 +71,14 @@ does not establish complete finding coverage across plugins or scan scopes.
 
 ## Project policy
 
-Example for a Go project:
+This example configures a Go project for native Qlty qualification.
 
 ```yaml
+quality:
+  root: /absolute/path/outside/checkout/project-qlty
+sandbox:
+  # Example grants for downloading the default Gitleaks distribution.
+  allowed_domains: [github.com, api.github.com, release-assets.githubusercontent.com]
 checks:
   - name: formatting
     command: [sh, -c, 'test -z "$(gofmt -l cmd internal)"']
@@ -99,6 +104,14 @@ risk_rules:
 providers: [codex, claude, cursor]
 project_slots: 2
 ```
+
+Set `quality.root` to an absolute, dedicated path in a separate directory tree
+from the checkout. Native external policy preview requires this setting. Setup creates the managed files under that directory and verifies the
+scanner identity before marking the project ready. If provisioning needs
+network access, explicitly approve the distribution hosts required by your
+scanner. Cached or different scanner distributions may need different grants.
+After a policy change, preview and approve the updated file to start fresh
+qualification.
 
 Commands are explicit argument arrays; a shell command must name its
 interpreter. Declare the project's own checks, file scopes, and build/test

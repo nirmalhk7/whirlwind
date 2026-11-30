@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,12 +22,23 @@ import (
 )
 
 const (
+	terminalFixtureCancelledAttempt = "cancel-attempt"
+	terminalFixtureEditIdea         = "idea.update"
+	terminalFixtureProvider         = "fixture-acp"
+	terminalFixtureRequestsFile     = "requests.jsonl"
+	terminalFixtureResult           = "result.txt"
+	terminalFixtureRunStart         = "2026-01-01T10:00:00Z"
+)
+
+const (
 	fixtureProject       = "terminal-project"
 	fixtureDraftIdea     = "draft-idea"
 	fixtureCancelIdea    = "cancel-idea"
+	fixtureArchiveIdea   = "rejected-idea"
 	fixtureDraftPlan     = "draft-plan"
 	fixturePausedPlan    = "paused-plan"
 	fixtureCompletedPlan = "delivered-plan"
+	fixtureRejectedPlan  = "rejected-plan"
 	fixtureQuestion      = "terminal-question"
 	fixtureAttempt       = "paused-attempt"
 	fixtureDeadline      = "2099-01-01T10:05:00Z"
@@ -51,16 +63,40 @@ func TestSeededHumanWorkflowThroughPTY(t *testing.T) {
 	cmd := exec.Command(python, "../../scripts/dashboard-seeded-pty.py", data)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		requests, _ := os.ReadFile(filepath.Join(data, "requests.jsonl"))
+		requests, _ := os.ReadFile(filepath.Join(data, terminalFixtureRequestsFile))
 		t.Fatalf("seeded terminal failed: %v\n%s\nrequests:\n%s", err, output, requests)
 	}
 	t.Logf("%s", output)
 	assertSeededTerminalDecisions(t, s, data, hash)
+	assertTerminalQueueCommands(t, s, data)
+}
+
+func assertTerminalQueueCommands(t *testing.T, s *store.Store, data string) {
+	t.Helper()
+	client := control.NewClient(control.SocketPath(data))
+	for _, tc := range []struct {
+		key, operation, project string
+		version                 int
+		wantError               bool
+	}{
+		{"push-current", control.RoleQueuePushOperation, fixtureProject, 3, false},
+		{"push-current", control.RoleQueuePushOperation, fixtureProject, 3, false},
+		{"push-stale", control.RoleQueuePushOperation, fixtureProject, 2, true},
+		{"pop-stale", control.RoleQueuePopOperation, fixtureProject, 2, true},
+		{"push-scope", control.RoleQueuePushOperation, "other-project", 3, true},
+	} {
+		response, err := client.Call(t.Context(), control.Request{RequestID: tc.key, IdempotencyKey: tc.key, Operation: tc.operation,
+			ProjectID: tc.project, PlanID: fixtureDraftPlan, ExpectedVersion: tc.version, Payload: json.RawMessage(`{"queue":"coding_tasks"}`)})
+		if (err != nil) != tc.wantError {
+			t.Fatalf("%s: response=%+v error=%v", tc.key, response, err)
+		}
+	}
+	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureDraftPlan, 3)
 }
 
 func startSeededTerminalControl(t *testing.T, s *store.Store, w *workflow.Engine, data string) {
 	t.Helper()
-	logFile, err := os.OpenFile(filepath.Join(data, "requests.jsonl"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+	logFile, err := os.OpenFile(filepath.Join(data, terminalFixtureRequestsFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
 	mustSeedTerminal(t, err)
 	t.Cleanup(func() { _ = logFile.Close() })
 	dispatcher := &seededTerminalDispatcher{
@@ -97,7 +133,7 @@ func (d *seededTerminalDispatcher) Handle(ctx context.Context, request control.R
 	defer d.mu.Unlock()
 	// Let a concurrent write win after the form loads so the dispatcher
 	// has to reject the stale version through its normal command path.
-	if request.Operation == "idea.update" && request.ExpectedVersion == 1 {
+	if request.Operation == terminalFixtureEditIdea && request.ExpectedVersion == 1 {
 		if err := bumpSeededIdea(ctx, d.store); err != nil {
 			return control.Response{}, err
 		}
@@ -166,10 +202,10 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	repoPolicy, hash := seedTerminalRepository(t, repo)
 	project := model.Project{ID: fixtureProject, Name: "Terminal Fixture", Path: repo, PolicyHash: hash, Policy: repoPolicy}
 	save("projects", project.ID, project)
-	save("operations", "seeded-ideation", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "complete", StartedAt: "2026-01-01T10:00:00Z"})
-	save("providers", "fixture-acp", model.Provider{ID: "fixture-acp", Kind: "acp", Command: []string{"/usr/bin/true"}})
+	save("operations", "seeded-ideation", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "complete", StartedAt: terminalFixtureRunStart})
+	save("providers", terminalFixtureProvider, model.Provider{ID: terminalFixtureProvider, Kind: "acp", Command: []string{"/usr/bin/true"}})
 	for _, role := range model.AgentRoles() {
-		save("agents", role, model.AgentConfig{Role: role, Chain: []model.AgentChoice{{Provider: "fixture-acp", Model: "fixture-model"}}})
+		save("agents", role, model.AgentConfig{Role: role, Chain: []model.AgentChoice{{Provider: terminalFixtureProvider, Model: "fixture-model"}}})
 	}
 	idea := model.Idea{ID: fixtureDraftIdea, ProjectID: project.ID, RunID: "seeded-ideation",
 		Title: "Draft export idea", Direction: "expand", What: "Export results", Why: "Keep reliable totals",
@@ -182,12 +218,16 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	cancelling := model.ExecutionPlan{ID: model.PlanID("idea:" + idea.ID), ProjectID: project.ID, IdeaID: idea.ID, IdeationRunID: idea.RunID,
 		Issue: model.Issue{Title: "Cancel fixture planning"}, Stage: "planning", PlanVersion: 1}
 	save("execution_plans", cancelling.ID, cancelling)
-	save("sessions", "cancel-attempt", model.Attempt{AttemptID: "cancel-attempt", Task: cancelling.ID,
+	save("sessions", terminalFixtureCancelledAttempt, model.Attempt{AttemptID: terminalFixtureCancelledAttempt, Task: cancelling.ID,
 		ProjectID: project.ID, IdeaID: idea.ID, OperationID: idea.RunID, Role: "plan", Status: "running",
-		StartedAt: "2026-01-01T10:00:00Z", DeadlineAt: fixtureDeadline, PlanVersion: 1})
+		StartedAt: terminalFixtureRunStart, DeadlineAt: fixtureDeadline, PlanVersion: 1})
+
+	idea.ID, idea.Title, idea.Direction, idea.DecisionStatus = fixtureArchiveIdea, "Decline fixture proposal", "optimize", "draft"
+	save("ideas", idea.ID, idea)
 
 	draft := model.ExecutionPlan{ID: fixtureDraftPlan, ProjectID: project.ID, Mode: model.AgenticMode, PlanVersion: 1,
-		Issue: model.Issue{Title: fixtureDraftTitle, Body: "Make result useful"}, Plan: seededTerminalSpecification()}
+		Issue: model.Issue{Title: fixtureDraftTitle, Body: "Make result useful"}, Plan: seededTerminalSpecification(),
+		Selection: &model.SelectionAuthorization{CandidateID: "draft-selection", CandidateVersion: 1, SelectedAt: terminalFixtureRunStart}}
 	mustSeedTerminal(t, w.WriteLocalPlan(ctx, project, &draft))
 	save("execution_plans", draft.ID, draft)
 
@@ -197,7 +237,7 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	save("execution_plans", paused.ID, paused)
 	save("sessions", fixtureAttempt, model.Attempt{AttemptID: fixtureAttempt, Task: paused.ID, ProjectID: project.ID,
 		Role: "code", PlanVersion: paused.PlanVersion, Finished: true, Status: "awaiting_human",
-		StartedAt: "2026-01-01T10:00:00Z", DeadlineAt: fixtureDeadline, RestartCount: 2})
+		StartedAt: terminalFixtureRunStart, DeadlineAt: fixtureDeadline, RestartCount: 2})
 	save("questions", fixtureQuestion, model.QuestionSet{ID: fixtureQuestion, TaskID: paused.ID, AttemptID: fixtureAttempt,
 		PlanVersion: paused.PlanVersion, Status: "pending", Questions: []model.Question{{ID: "encoding", Text: "Which fixture encoding?"}}})
 
@@ -211,6 +251,14 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	save("verification", delivered.VerificationID, map[string]any{
 		"plan_id": delivered.ID, "passed": true, "checks": []map[string]any{{"name": "fixture-regression", "passed": true}},
 	})
+	rejected := draft
+	rejected.ID = fixtureRejectedPlan
+	rejected.Issue.Title = "Reject fixture plan"
+	rejected.Plan = seededTerminalSpecification()
+	rejected.Plan.Objective = rejected.Issue.Title
+	rejected.PlanDocument = nil
+	mustSeedTerminal(t, w.WriteLocalPlan(ctx, project, &rejected))
+	save("execution_plans", rejected.ID, rejected)
 	return draft.PlanDocument.Hash
 }
 
@@ -218,8 +266,8 @@ func seedTerminalRepository(t *testing.T, repo string) (model.Policy, string) {
 	t.Helper()
 	const committed = "risk_rules: [{level: high, paths: [other.txt]}]\nallowed_paths: [result.txt]\nchecks:\n  - name: result-content\n    command: [sh, -c, 'test \"$(cat result.txt)\" = correct']\n"
 	mustSeedTerminal(t, os.WriteFile(filepath.Join(repo, ".whirlwind.yml"), []byte(committed), 0600))
-	mustSeedTerminal(t, os.WriteFile(filepath.Join(repo, "result.txt"), []byte("incorrect\n"), 0600))
-	for _, args := range [][]string{{"init", "--template="}, {"add", ".whirlwind.yml", "result.txt"}, {"-c", "user.name=Terminal Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-m", "Seed fixture"}} {
+	mustSeedTerminal(t, os.WriteFile(filepath.Join(repo, terminalFixtureResult), []byte("incorrect\n"), 0600))
+	for _, args := range [][]string{{"init", "--template="}, {"add", ".whirlwind.yml", terminalFixtureResult}, {"-c", "user.name=Terminal Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-m", "Seed fixture"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repo
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
@@ -235,14 +283,14 @@ func seedTerminalRepository(t *testing.T, repo string) (model.Policy, string) {
 func seededTerminalSpecification() *model.PlanSpecification {
 	return &model.PlanSpecification{
 		Objective: fixtureDraftTitle, What: "Correct the fixture result.", Why: "Result incomplete.", Benefit: "Useful output.",
-		Where: []string{"result.txt"}, Scope: []string{"Correct the result value."}, Exclusions: []string{"Keep the result file format."},
+		Where: []string{terminalFixtureResult}, Scope: []string{"Correct the result value."}, Exclusions: []string{"Keep the result file format."},
 		Steps:                    []string{"Add a failing assertion.", "Correct the result and rerun the assertion."},
 		RepositoryTestInventory:  "None configured: the fixture has no repository test commands.",
 		RepositoryBuildInventory: "None configured: the fixture has no repository build commands.",
 		AcceptanceCriteria:       []string{"Result parses correctly."}, Requirements: []model.Requirement{{ID: "REQ-RESULT",
 			Outcome: "result.txt contains correct.", EvidenceMethod: "Run result-content and inspect its exit status."}},
 		Checks: []model.Check{{Name: "result-content", Command: []string{"sh", "-c", "test \"$(cat result.txt)\" = correct"}}},
-		Units:  []model.Unit{{ID: "main", Objective: "Test and implement result", AllowedPaths: []string{"result.txt"}}},
+		Units:  []model.Unit{{ID: "main", Objective: "Test and implement result", AllowedPaths: []string{terminalFixtureResult}}},
 	}
 }
 
@@ -265,7 +313,65 @@ func bumpSeededIdea(ctx context.Context, s *store.Store) error {
 
 func assertSeededTerminalDecisions(t *testing.T, s *store.Store, data, initialHash string) {
 	t.Helper()
-	contents, err := os.ReadFile(filepath.Join(data, "requests.jsonl"))
+	writes := assertSeededTerminalJournal(t, data)
+	idea := terminalFixtureRecord[model.Idea](t, s, "ideas", fixtureDraftIdea, 4)
+	if idea.DecisionStatus != "approved" || idea.Why != "Background update preserved" ||
+		strings.Contains(idea.What, "STALE") || !strings.Contains(idea.What, "APPROVED") {
+		t.Fatalf("draft write, stale protection, or distinct idea approval lost: %+v", idea)
+	}
+	cancelled := terminalFixtureRecord[model.Idea](t, s, "ideas", fixtureCancelIdea, 4)
+	if cancelled.DecisionStatus != "error" || cancelled.ErrorReason != "user_cancelled" {
+		t.Fatalf("planner cancellation did not persist: %+v", cancelled)
+	}
+	cancelledPlan := terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", model.PlanID("idea:"+fixtureCancelIdea), 2)
+	cancelledAttempt := terminalFixtureRecord[model.Attempt](t, s, "sessions", terminalFixtureCancelledAttempt, 2)
+	if cancelledPlan.Stage != "cancelled" || cancelledAttempt.Status != "cancelled" || !cancelledAttempt.Finished {
+		t.Fatalf("planner cancellation left plan or attempt active: stage=%s attempt=%s", cancelledPlan.Stage, cancelledAttempt.Status)
+	}
+	archived := terminalFixtureRecord[model.Idea](t, s, "ideas", fixtureArchiveIdea, 2)
+	if archived.ArchivedAt == "" || archived.ArchiveReason != "Outside this smoke test" || archived.PlanID != "" {
+		t.Fatalf("archiving an idea did not record the refusal: %+v", archived)
+	}
+	plans, err := s.List(t.Context(), "execution_plans")
+	mustSeedTerminal(t, err)
+	for _, record := range plans {
+		plan, err := store.Decode[model.ExecutionPlan](record)
+		mustSeedTerminal(t, err)
+		if plan.IdeaID == archived.ID {
+			t.Fatalf("archived idea created plan %s", plan.ID)
+		}
+	}
+	plan := terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureDraftPlan, 3)
+	save, approve := writes[5].Request, writes[6].Request
+	if save.ContentHash != initialHash || approve.ContentHash == initialHash ||
+		plan.PlanDocument.ApprovedHash != approve.ContentHash ||
+		plan.Plan.Objective != fixtureEditedTitle || plan.Stage != "coding" {
+		t.Fatalf("Vim save/approval did not bind separate document identities: %+v; %+v", plan, writes[5:7])
+	}
+	q := terminalFixtureRecord[model.QuestionSet](t, s, "questions", fixtureQuestion, 2)
+	if q.Status != "answered" || q.Answers["encoding"] != "UTF-8" {
+		t.Fatalf("saved clarification not answered: %+v", q)
+	}
+	attemptRecord, err := s.Get(context.Background(), "sessions", fixtureAttempt)
+	mustSeedTerminal(t, err)
+	attempt, err := store.Decode[model.Attempt](attemptRecord)
+	mustSeedTerminal(t, err)
+	if attempt.DeadlineAt != fixtureDeadline || attempt.RestartCount != 2 {
+		t.Fatalf("reopening or answering reset attempt deadline/retry history: %+v", attempt)
+	}
+	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureCompletedPlan, 1)
+	rejected := terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureRejectedPlan, 2)
+	if rejected.Stage != "cancelled" || rejected.PlanDocument.ApprovedHash != "" || rejected.Worktree != "" {
+		t.Fatalf("a rejected plan became runnable: %+v", rejected)
+	}
+	if _, err := s.Get(t.Context(), "plan_versions", fixtureRejectedPlan+":1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("rejected plan froze an approved version: %v", err)
+	}
+}
+
+func assertSeededTerminalJournal(t *testing.T, data string) []terminalJournalEntry {
+	t.Helper()
+	contents, err := os.ReadFile(filepath.Join(data, terminalFixtureRequestsFile))
 	mustSeedTerminal(t, err)
 	var writes []terminalJournalEntry
 	seen := map[string]bool{}
@@ -283,13 +389,15 @@ func assertSeededTerminalDecisions(t *testing.T, s *store.Store, data, initialHa
 		version                   int
 		stale                     bool
 	}{
-		{"idea.update", fixtureDraftIdea, "", 1, true},
-		{"idea.update", fixtureDraftIdea, "", 2, false},
+		{terminalFixtureEditIdea, fixtureDraftIdea, "", 1, true},
+		{terminalFixtureEditIdea, fixtureDraftIdea, "", 2, false},
 		{"idea.approve", fixtureDraftIdea, "", 3, false},
 		{"planner.cancel", fixtureCancelIdea, "", 3, false},
+		{"idea.archive", fixtureArchiveIdea, "", 1, false},
 		{"plan.document.save", "", fixtureDraftPlan, 1, false},
 		{"plan.review", "", fixtureDraftPlan, 2, false},
 		{"question.answer", fixtureQuestion, fixturePausedPlan, 1, false},
+		{"plan.review", "", fixtureRejectedPlan, 1, false},
 	}
 	if len(writes) != len(expected) {
 		t.Fatalf("unexpected mutations/replay: %+v", writes)
@@ -302,38 +410,7 @@ func assertSeededTerminalDecisions(t *testing.T, s *store.Store, data, initialHa
 			t.Fatalf("decision %d: got %+v want %+v", i, got, want)
 		}
 	}
-	idea := terminalFixtureRecord[model.Idea](t, s, "ideas", fixtureDraftIdea, 4)
-	if idea.DecisionStatus != "approved" || idea.Why != "Background update preserved" ||
-		strings.Contains(idea.What, "STALE") || !strings.Contains(idea.What, "APPROVED") {
-		t.Fatalf("draft write, stale protection, or distinct idea approval lost: %+v", idea)
-	}
-	cancelled := terminalFixtureRecord[model.Idea](t, s, "ideas", fixtureCancelIdea, 4)
-	if cancelled.DecisionStatus != "error" || cancelled.ErrorReason != "user_cancelled" {
-		t.Fatalf("planner cancellation did not persist: %+v", cancelled)
-	}
-	cancelledPlan := terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", model.PlanID("idea:"+fixtureCancelIdea), 2)
-	cancelledAttempt := terminalFixtureRecord[model.Attempt](t, s, "sessions", "cancel-attempt", 2)
-	if cancelledPlan.Stage != "cancelled" || cancelledAttempt.Status != "cancelled" || !cancelledAttempt.Finished {
-		t.Fatalf("planner cancellation left plan or attempt active: stage=%s attempt=%s", cancelledPlan.Stage, cancelledAttempt.Status)
-	}
-	plan := terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureDraftPlan, 3)
-	if writes[4].Request.ContentHash != initialHash || writes[5].Request.ContentHash == initialHash ||
-		plan.PlanDocument.ApprovedHash != writes[5].Request.ContentHash ||
-		plan.Plan.Objective != fixtureEditedTitle || plan.Stage != "coding" {
-		t.Fatalf("Vim save/approval did not bind separate document identities: %+v; %+v", plan, writes[4:6])
-	}
-	q := terminalFixtureRecord[model.QuestionSet](t, s, "questions", fixtureQuestion, 2)
-	if q.Status != "answered" || q.Answers["encoding"] != "UTF-8" {
-		t.Fatalf("saved clarification not answered: %+v", q)
-	}
-	attemptRecord, err := s.Get(context.Background(), "sessions", fixtureAttempt)
-	mustSeedTerminal(t, err)
-	attempt, err := store.Decode[model.Attempt](attemptRecord)
-	mustSeedTerminal(t, err)
-	if attempt.DeadlineAt != fixtureDeadline || attempt.RestartCount != 2 {
-		t.Fatalf("reopening or answering reset attempt deadline/retry history: %+v", attempt)
-	}
-	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureCompletedPlan, 1)
+	return writes
 }
 
 func terminalFixtureRecord[T any](t *testing.T, s *store.Store, kind, id string, wantVersion int) T {

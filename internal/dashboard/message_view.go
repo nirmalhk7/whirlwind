@@ -3,11 +3,12 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/rivo/tview"
+	"maps"
 	"os"
-	"os/exec"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/rivo/tview"
 )
 
 // Preserve full multiline strings and literal terminal markup in the editor.
@@ -15,11 +16,7 @@ func messageText(message any) string {
 	encoded, _ := json.Marshal(message)
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(encoded, &fields)
-	keys := make([]string, 0, len(fields))
-	for key := range fields {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(fields))
 	var text strings.Builder
 	for _, key := range keys {
 		var value string
@@ -67,24 +64,8 @@ func (d *Dashboard) viewSavedMessage(index int) {
 		d.status.SetText("Whirlwind | cannot open message: " + err.Error())
 		return
 	}
-	defer os.Remove(file.Name())
-	_, err = file.WriteString(d.inboxMessages[index])
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		if !d.Suspend(func() {
-			command := exec.Command("vim", "-R", "--", file.Name())
-			command.Stdin = os.Stdin
-			command.Stdout = os.Stdout
-			command.Stderr = os.Stderr
-			err = command.Run()
-		}) {
-			err = fmt.Errorf("terminal cannot be suspended")
-		}
-	}
-	if err != nil {
+	defer d.removeEditorFile(file.Name())
+	if err := d.runVim(file, d.inboxMessages[index], "-R"); err != nil {
 		d.status.SetText("Whirlwind | Vim failed: " + err.Error())
 	}
 }
