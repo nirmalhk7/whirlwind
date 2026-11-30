@@ -6,6 +6,8 @@ See [seeded terminal acceptance](seeded-terminal-acceptance.md) to verify human 
 
 ## Start
 
+If you're upgrading from a pre-parity build, [check for existing state](#existing-state-and-legacy-service-cutover) before starting.
+
 Run `./bin/whirlwind doctor` to check Go, the selected state paths and parity identity, and the selected settings YAML (or its parent directory for first-start seeding). The preflight compiles the Go checker and leaves state and settings untouched. Supervisor startup, the verifier build, private socket connectivity, and native sandbox/provider readiness remain unverified.
 
 ```sh
@@ -52,7 +54,13 @@ existing run-evidence retention.
 
 ## Existing state and legacy service cutover
 
-The supervisor opens the SQLite database in its selected data directory. It accepts supported [state formats](persistence.md#state-compatibility-and-rollback) and leaves unsupported databases intact. Dashboard reads do not initialize, recover, or create a database.
+The launcher, supervisor, and dashboard default to `~/.local/share/whirlwind/parity-v1`. The SQLite database is `whirlwind.db` in that directory. Set `WHIRLWIND_DATA_DIR` to select a different state directory.
+
+Before first start after an upgrade, run `./bin/whirlwind status` with `WHIRLWIND_DATA_DIR` unset. If the supervisor is stopped, the current database path is absent, and a regular file exists at the former default `~/.local/share/whirlwind/whirlwind.db`, status prints both paths and the available next steps. Status leaves both directories untouched.
+
+The pre-parity database and its pending work stay in the old directory. This build starts with a separate database and refuses a database directory without the expected parity identity. To access the old work, keep the original state and use its compatible older build with that state isolated from parity-v1. For supported parity-v1 schemas and snapshot rollback, see [state compatibility and rollback](persistence.md#state-compatibility-and-rollback).
+
+Dashboard reads do not initialize, recover, or create a database.
 
 If an older browser/HTTP instance owns the same state directory, `start` fails with an actionable message. Stop that owned instance explicitly with `./bin/whirlwind stop`, then run `start`. Process ownership uses the saved launcher token; unrelated listeners and processes are left alone.
 

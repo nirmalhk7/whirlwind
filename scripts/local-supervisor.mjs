@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -276,6 +276,27 @@ export async function isHealthy(config) {
   }
 }
 
+async function stateEntry(path) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function reportPreParityState(data) {
+  const directory = await stateEntry(data);
+  if (directory && !directory.isDirectory()) return;
+  if (await stateEntry(join(data, "whirlwind.db"))) return;
+
+  const previous = join(dirname(data), "whirlwind.db");
+  if (!(await stateEntry(previous))?.isFile()) return;
+  console.error(
+    `Pre-parity database found at ${previous}.\nKeep the old state and use an older Whirlwind build compatible with it to access pending work.\nTo start fresh in ${data}, run ./bin/whirlwind start.`,
+  );
+}
+
 export async function supervisorStatus() {
   const config = await localConfiguration();
   if (await isHealthy(config)) {
@@ -287,6 +308,7 @@ export async function supervisorStatus() {
   console.log(
     `Whirlwind supervisor: ${processes.length ? "orphaned; socket unavailable" : "stopped"}\nState: ${config.data}`,
   );
+  if (!processes.length && !process.env.WHIRLWIND_DATA_DIR) await reportPreParityState(config.data);
   return 1;
 }
 
