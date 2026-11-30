@@ -23,3 +23,5 @@ Node launchers share `scripts/launcher-paths.mjs`; embedded prompts are listed i
 
 Current operation: [supervisor](local-supervisor.md), [workflow](workflow-modes.md), [sandbox](nono-setup.md).
 Historical plans and acceptance records are provenance, not current behavior or standing authorization.
+
+The [Coding efficiency evaluation](coding-efficiency-evaluation.md) describes the offline report and its versioned evidence input.

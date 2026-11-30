@@ -29,6 +29,7 @@ const help = `Usage: whirlwind <command>
   memory remember PROJECT ROLE ATTEMPT TEXT
   memory clear PROJECT ROLE
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
+  eval coding-efficiency FILE
 
 The dashboard is available with ./bin/whirlwind dashboard.
 The supervisor uses a private local socket; it starts no browser or UI server.
@@ -41,12 +42,14 @@ export async function runCLI(args) {
   const policyRequested = args[0] === "policy";
   const onboardRequested = args[0] === "onboard";
   const memoryRequested = args[0] === "memory";
+  const codingEfficiencyRequested = args[0] === "eval" && args[1] === "coding-efficiency";
   const traceRequested = args[0] === "trace";
   const valid =
     policyRequested ||
     onboardRequested ||
     memoryRequested ||
     traceRequested ||
+    codingEfficiencyRequested ||
     (args.length === 1 &&
       ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
     (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
@@ -57,6 +60,10 @@ export async function runCLI(args) {
   if (onboardRequested) return onboard(args.slice(1));
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
+  if (codingEfficiencyRequested) {
+    const { codingEfficiency } = await import("./coding-efficiency.mjs");
+    return codingEfficiency(args.slice(2));
+  }
   if (traceRequested) return traceDelivery(args.slice(1));
   const commands = {
     dashboard,
