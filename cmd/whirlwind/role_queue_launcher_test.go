@@ -50,15 +50,17 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 6 * time.Second, Transport: transport}
 	for _, tc := range []struct {
-		action, body, status string
-		code                 int
+		path, body, status string
+		code               int
 	}{
-		{"push", "{}", "queued", http.StatusOK},
-		{"pop", "{}", "waiting", http.StatusOK},
-		{"push", `{"plan_id":"missing","version":1}`, "", http.StatusConflict},
-		{"ack", "{}", "", http.StatusNotFound},
+		{"/api/v1/queues/planner_tasks/push", "{}", "queued", http.StatusOK},
+		{"/api/v1/queues/planner_tasks/pop", "{}", "waiting", http.StatusOK},
+		{"/api/v1/queues/planner_tasks/push", `{"plan_id":"missing","version":1}`, "", http.StatusConflict},
+		{"/api/v1/queues/planner_tasks/ack", "{}", "", http.StatusNotFound},
+		{"/api/v1/projects", "{}", "", http.StatusNotFound},
+		{"/webhooks/github", "{}", "", http.StatusNotFound},
 	} {
-		resp, err := client.Post("http://localhost/api/v1/queues/planner_tasks/"+tc.action, "application/json", strings.NewReader(tc.body))
+		resp, err := client.Post("http://localhost"+tc.path, "application/json", strings.NewReader(tc.body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +70,7 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 		if err != nil || resp.StatusCode != tc.code || body.Status != tc.status {
-			t.Fatalf("%s got status %d and body %+v: %v", tc.action, resp.StatusCode, body, err)
+			t.Fatalf("%s got status %d and body %+v: %v", tc.path, resp.StatusCode, body, err)
 		}
 	}
 }

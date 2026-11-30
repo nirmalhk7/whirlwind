@@ -102,7 +102,8 @@ listener. For the Go supervisor executable, `--listen` is a compatibility
 argument that still requires a host-and-port value with a loopback host.
 Its value does not open a listener. `--webhook-listen` is accepted and ignored.
 Setting `WHIRLWIND_WEBHOOK_SECRET` does not enable webhook ingress.
-The Go executable's help still displays the legacy listener descriptions.
+The Go executable describes these flags as compatibility options in its help
+and prints a warning to standard error for each one supplied.
 The `./bin/whirlwind` launcher does not accept these flags. The
 [historical REST and webhook reference](../API.md#historical-rest-and-webhook-reference)
 records the former routes.
