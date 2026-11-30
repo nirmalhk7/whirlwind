@@ -109,7 +109,8 @@ func (p *integrationPick) finish(ctx context.Context, head, pending string) erro
 	if pending != "" && (pending != p.source || head != p.state.Parent) {
 		return errors.New("pending cherry-pick differs from the recorded integration")
 	}
-	if head == p.state.Parent {
+	reconciling := head != p.state.Parent
+	if !reconciling {
 		if pending == "" {
 			if err := p.start(ctx); err != nil {
 				return err
@@ -123,7 +124,7 @@ func (p *integrationPick) finish(ctx context.Context, head, pending string) erro
 			return err
 		}
 	}
-	if err := p.validateResult(ctx, head); err != nil {
+	if err := p.validateResult(ctx, head, reconciling); err != nil {
 		return err
 	}
 	p.state.Commit = head
@@ -149,21 +150,39 @@ func (p *integrationPick) start(ctx context.Context) error {
 	return p.resolve(ctx)
 }
 
-func (p *integrationPick) validateResult(ctx context.Context, head string) error {
+func (p *integrationPick) validateResult(ctx context.Context, head string, reconciling bool) error {
 	parents, err := p.git(ctx, "rev-list", "--parents", "-n1", head)
 	if err != nil || parents != head+" "+p.state.Parent {
 		return errors.Join(err, errors.New("integration result does not descend directly from the recorded parent"))
 	}
 	if p.state.Tree != "" {
-		tree, err := p.git(ctx, gitRevParseCommand, head+"^{tree}")
-		if err != nil || tree != p.state.Tree {
-			return errors.Join(err, errors.New("integration result differs from the staged resolution"))
-		}
-		return nil
+		return p.validateResultTree(ctx, head, p.state.Tree)
 	}
 	message, err := p.git(ctx, "show", "-s", "--format=%B", head)
 	if err != nil || !strings.HasSuffix(message, "(cherry picked from commit "+p.source+")") {
 		return errors.Join(err, errors.New("integration result has no matching source commit"))
+	}
+	if !reconciling {
+		return nil
+	}
+	// A source trailer alone does not identify the tree created by the
+	// interrupted pick. Reconstruct the clean result without moving any ref
+	// or modifying the worktree or index.
+	base, err := p.git(ctx, gitRevParseCommand, p.source+"^")
+	if err != nil {
+		return fmt.Errorf("reconcile integration source parent: %w", err)
+	}
+	tree, err := p.git(ctx, "merge-tree", "--write-tree", "--no-messages", "--merge-base="+base, p.state.Parent, p.source)
+	if err != nil {
+		return fmt.Errorf("cannot establish a clean integration result for the recorded parent and source: %w", err)
+	}
+	return p.validateResultTree(ctx, head, tree)
+}
+
+func (p *integrationPick) validateResultTree(ctx context.Context, head, expected string) error {
+	tree, err := p.git(ctx, gitRevParseCommand, head+"^{tree}")
+	if err != nil || tree != expected {
+		return errors.Join(err, errors.New("integration result tree differs from the recorded operation"))
 	}
 	return nil
 }
