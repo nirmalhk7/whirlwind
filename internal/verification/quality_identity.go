@@ -97,8 +97,8 @@ func captureQualityIdentityWithCatalog(output, runtimeDir, executable string, sn
 }
 
 func captureQualityIdentityWithCatalogPath(output, runtimeDir, executable string, snapshot *model.QualitySnapshot, expectedBinarySHA256, observedCatalogHash, pathValue string) (*model.QualityIdentity, error) {
-	if snapshot == nil || len(output) == 0 || len(output) > 1<<20 || runtimeDir == "" {
-		return nil, errors.New("missing frozen configuration, SARIF, or isolated runtime directory")
+	if err := validateQualityIdentityInput(output, runtimeDir, snapshot); err != nil {
+		return nil, err
 	}
 	if err := validateFrozenRuleSources(snapshot.Files); err != nil {
 		return nil, err

@@ -345,7 +345,7 @@ func (r *jobRunner) acceptQltyIdentity(result *JobResult, output []byte, runtime
 		// Preserve the integrity error recorded above.
 	case err != nil:
 		result.Passed, result.Status = false, "error"
-		result.Error = "quality runtime identity unavailable: " + err.Error()
+		result.Error = qualityIdentityFailure(err, result.Error)
 	case expected != nil && !model.SameQualityIdentity(expected, identity):
 		result.Passed, result.Status = false, "error"
 		result.Error = "quality runtime identity changed; rerun project setup and approval"
