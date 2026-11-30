@@ -13,6 +13,7 @@ import (
 )
 
 type Engine struct {
+	candidatePilot           candidatePilotVerifier
 	dispatchHealth           atomic.Pointer[model.DispatchHealth]
 	Store                    *store.Store
 	GitHub                   github.Client

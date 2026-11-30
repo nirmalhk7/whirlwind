@@ -254,7 +254,7 @@ func acceptedDeliveryFixtureWith(t *testing.T, requirements []model.Requirement,
 	return acceptedDeliveryFixtureOptions(t, requirements, judgments, prompt, true)
 }
 
-func acceptedDeliveryFixtureOptions(t *testing.T, requirements []model.Requirement, judgments []model.RequirementResult, prompt *string, includeQlty bool) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
+func acceptedDeliveryFixtureOptions(t *testing.T, requirements []model.Requirement, judgments []model.RequirementResult, prompt *string, includeQlty bool, beforeCandidate ...func(*Engine, model.Project, *model.ExecutionPlan)) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
 	t.Helper()
 	openshell.Install(t)
 	ctx := context.Background()
@@ -273,6 +273,9 @@ func acceptedDeliveryFixtureOptions(t *testing.T, requirements []model.Requireme
 	project, err := e.Project(ctx, task.ProjectID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, prepare := range beforeCandidate {
+		prepare(e, project, &task)
 	}
 	base := submissionGit(t, project.Path, deliveryFixtureRevParse, "HEAD")
 	if err := os.WriteFile(filepath.Join(project.Path, deliveryFixturePath), []byte("reviewed candidate\n"), 0600); err != nil {
