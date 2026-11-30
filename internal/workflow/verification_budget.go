@@ -68,7 +68,7 @@ func (run verificationBudgetRun) finish() error {
 	run.cancel()
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer saveCancel()
-	entry := model.UsageEntry{Kind: "verification", AttemptID: run.id, TaskID: run.task.ID, ProjectID: run.project.ID, Role: "verify", ElapsedMS: elapsed}
+	entry := model.UsageEntry{Kind: "verification", AttemptID: run.id, TaskID: run.task.ID, ProjectID: run.project.ID, OperationID: operationID(run.ctx), Stage: run.task.Stage, PlanVersion: run.task.PlanVersion, Role: "verify", ElapsedMS: elapsed}
 	if err := run.engine.Store.SettleUsage(saveCtx, entry); err != nil {
 		return fmt.Errorf(persistenceErrorFormat, store.ErrPersistence, err)
 	}

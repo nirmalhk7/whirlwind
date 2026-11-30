@@ -10,6 +10,9 @@ type UsageEntry struct {
 	TaskID           string `json:"plan_id"`
 	ProjectID        string `json:"project_id"`
 	OperationID      string `json:"operation_id,omitempty"`
+	Stage            string `json:"stage,omitempty"`
+	Purpose          string `json:"purpose,omitempty"`
+	UnitID           string `json:"unit_id,omitempty"`
 	Provider         string `json:"provider"`
 	Model            string `json:"model"`
 	Role             string `json:"role"`

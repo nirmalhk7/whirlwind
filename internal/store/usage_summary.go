@@ -170,7 +170,7 @@ func addLegacyUsage(ctx context.Context, tx *sql.Tx, task string, seen map[strin
 		report.Attempts++
 		report.UnknownTokenAttempts++
 		report.UnknownCostAttempts++
-		entry := model.UsageEntry{Kind: "legacy", AttemptID: id, TaskID: task, ProjectID: attempt.ProjectID, Provider: attempt.Provider, Model: attempt.Model, Role: attempt.Role, SessionID: attempt.SessionID, Usage: attempt.Usage}
+		entry := model.UsageEntry{Kind: "legacy", AttemptID: id, TaskID: task, ProjectID: attempt.ProjectID, OperationID: attempt.OperationID, Purpose: attempt.Purpose, UnitID: attempt.UnitID, PlanVersion: attempt.PlanVersion, Provider: attempt.Provider, Model: attempt.Model, Role: attempt.Role, SessionID: attempt.SessionID, Usage: attempt.Usage}
 		if attempt.ElapsedMS != nil && *attempt.ElapsedMS >= 0 {
 			entry.ElapsedMS = *attempt.ElapsedMS
 			report.ElapsedMS += *attempt.ElapsedMS

@@ -147,7 +147,7 @@ func (a *agentRun) recordPrelaunchFailure(attempt *agentAttempt, chosen model.Pr
 func preflightUsageEntry(a *agentRun, attempt *agentAttempt, chosen model.Provider) model.UsageEntry {
 	zero := int64(0)
 	zeroCost := float64(0)
-	return model.UsageEntry{Kind: "preflight", AttemptID: attempt.id, TaskID: a.task.ID, ProjectID: a.project.ID, Provider: chosen.ID, Model: a.input.Model, Role: a.input.Role, Usage: &model.Usage{Scope: "attempt", TotalTokens: &zero, Cost: &zeroCost, Source: "harness_preflight", Completeness: "no_inference_started"}}
+	return model.UsageEntry{Kind: "preflight", AttemptID: attempt.id, TaskID: a.task.ID, ProjectID: a.project.ID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, UnitID: a.input.UnitID, PlanVersion: a.task.PlanVersion, Provider: chosen.ID, Model: a.input.Model, Role: a.input.Role, Usage: &model.Usage{Scope: "attempt", TotalTokens: &zero, Cost: &zeroCost, Source: "harness_preflight", Completeness: "no_inference_started"}}
 }
 
 func (a *agentRun) failedAttemptChanges(ctx context.Context, attemptID string, failure error) []store.Change {
