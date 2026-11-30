@@ -99,6 +99,8 @@ func normalizeMemoryNote(note string) (string, error) {
 	return note, nil
 }
 
+var errInvalidMemorySource = errors.New("memory source must be a completed attempt for the same project and role")
+
 type lessonSource struct {
 	attempt model.Attempt
 	version int
@@ -111,7 +113,7 @@ func (e *Engine) memoryLessonSource(ctx context.Context, source, projectID, role
 	}
 	attempt, err := store.Decode[model.Attempt](record)
 	if err != nil || !memorySourceMatches(attempt, source, projectID, role) || !completedMemorySource(attempt) {
-		return lessonSource{}, errors.New("memory source must be a completed attempt for the same project and role")
+		return lessonSource{}, errInvalidMemorySource
 	}
 	return lessonSource{attempt: attempt, version: record.Version}, nil
 }

@@ -295,3 +295,73 @@ func setTestMemoryPolicy(t *testing.T, engine *Engine, project model.Project, en
 	save("projects", project)
 	return project
 }
+
+func TestProjectMemoryRecallRevalidatesAttemptProvenance(t *testing.T) {
+	ctx := t.Context()
+	engine, task, _ := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+
+	const note = "Use the indexing fixture"
+	source := model.Attempt{
+		AttemptID: "indexing-attempt", ProjectID: project.ID, Role: "code",
+		Task: task.ID, PlanVersion: 4, PolicyHash: project.PolicyHash, ContextCommit: "fixture-source-revision",
+		Finished: true, FinishedAt: "2026-01-02T00:00:00Z",
+	}
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, source, 0))
+	version, err := engine.RememberProjectLesson(ctx, project.ID, source.Role, source.AttemptID, note, project.PolicyHash, 0)
+	requireWorkflowSuccess(t, err)
+	if _, err := engine.RememberProjectLesson(ctx, project.ID, source.Role, source.AttemptID, "Check the indexing fixture", project.PolicyHash, version); err == nil {
+		t.Fatal("conflicting duplicate replaced the original lesson")
+	}
+
+	task.Issue.Title = memoryTestIssue
+	recall := func(t *testing.T) projectMemoryRecall {
+		t.Helper()
+		run := &agentRun{Engine: engine, ctx: ctx, project: project, task: task, input: provider.Input{Role: source.Role}}
+		got, err := run.projectMemoryPrompt()
+		requireWorkflowSuccess(t, err)
+		return got
+	}
+	if got := recall(t); !strings.Contains(got.Prompt, note) {
+		t.Fatalf("valid lesson was omitted: %+v", got)
+	}
+
+	requireInvalidSource := func(t *testing.T, got projectMemoryRecall) {
+		t.Helper()
+		if got.Prompt != "" || len(got.Decisions) != 1 ||
+			got.Decisions[0] != (memoryRecallDecision{AttemptID: source.AttemptID, Reason: recallInvalidSource}) {
+			t.Fatalf("expected the lesson to be omitted for invalid provenance: %+v", got)
+		}
+	}
+
+	for _, test := range []struct {
+		name   string
+		change func(*model.Attempt)
+	}{
+		{"source revision", func(a *model.Attempt) { a.ContextCommit = "replaced-revision" }},
+		{"source policy", func(a *model.Attempt) { a.PolicyHash = "replaced-policy" }},
+		{"plan version", func(a *model.Attempt) { a.PlanVersion++ }},
+		{"project", func(a *model.Attempt) { a.ProjectID = "another-project" }},
+		{"role", func(a *model.Attempt) { a.Role = "review" }},
+		{"unfinished", func(a *model.Attempt) { a.Finished = false }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record, err := engine.Store.Get(ctx, "sessions", source.AttemptID)
+			requireWorkflowSuccess(t, err)
+			changed := source
+			test.change(&changed)
+			requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, changed, record.Version))
+			requireInvalidSource(t, recall(t))
+		})
+	}
+	_, err = engine.Store.DB.ExecContext(ctx, "DELETE FROM resources WHERE kind='sessions' AND id=?", source.AttemptID)
+	requireWorkflowSuccess(t, err)
+	requireInvalidSource(t, recall(t))
+	view, err := engine.ReadProjectMemory(ctx, project.ID, source.Role)
+	requireWorkflowSuccess(t, err)
+	if len(view.Lessons) != 1 || view.Lessons[0].Note != note {
+		t.Fatalf("operator could not inspect the original lesson: %+v", view)
+	}
+}

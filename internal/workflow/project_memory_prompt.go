@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -26,6 +27,7 @@ type projectMemoryRecall struct {
 const (
 	recallIncluded      = "included"
 	recallUnmatched     = "unmatched"
+	recallInvalidSource = "invalid_source"
 	recallContextBudget = "context_budget"
 )
 
@@ -47,7 +49,38 @@ func (a *agentRun) projectMemoryPrompt() (projectMemoryRecall, error) {
 	if a.input.Role == "ideate" {
 		query = a.ideationMemoryQuery
 	}
-	return renderProjectMemory(view.Lessons, query)
+	eligible := make([]model.RoleLesson, 0, len(view.Lessons))
+	var omitted []memoryRecallDecision
+	for _, lesson := range view.Lessons {
+		valid, err := a.validateMemoryLessonSource(lesson)
+		if err != nil {
+			return projectMemoryRecall{}, err
+		}
+		if valid {
+			eligible = append(eligible, lesson)
+		} else {
+			omitted = append(omitted, memoryRecallDecision{AttemptID: lesson.AttemptID, Reason: recallInvalidSource})
+		}
+	}
+	recall, err := renderProjectMemory(eligible, query)
+	recall.Decisions = append(recall.Decisions, omitted...)
+	return recall, err
+}
+
+func (a *agentRun) validateMemoryLessonSource(lesson model.RoleLesson) (bool, error) {
+	source, err := a.memoryLessonSource(a.ctx, lesson.AttemptID, a.project.ID, a.input.Role)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, errInvalidMemorySource) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	attempt := source.attempt
+	return attempt.Task == lesson.PlanID &&
+		attempt.PlanVersion == lesson.PlanVersion &&
+		attempt.OperationID == lesson.OperationID &&
+		attempt.PolicyHash == lesson.SourcePolicy &&
+		attempt.ContextCommit == lesson.SourceCommit, nil
 }
 
 func (r *projectMemoryRecall) recordContextBudget(included bool) {
