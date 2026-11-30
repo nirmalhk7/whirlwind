@@ -224,11 +224,7 @@ func (d *Dashboard) chooseTask() {
 	d.plans.SetSelectedFunc(func(index int, _, _ string, _ rune) {
 		d.focus = 3
 		d.closeModal()
-		d.selectPlan(index, "", "", 0)
-		d.taskView = true
-		d.detail.SetTitle(" Task details · Esc to close ")
-		d.modal = d.detail
-		d.SetRoot(d.detail, true).SetFocus(d.detail)
+		d.openTaskDetails(index)
 	})
 	d.SetRoot(d.plans, true).SetFocus(d.plans)
 }

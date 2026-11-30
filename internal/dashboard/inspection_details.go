@@ -16,6 +16,19 @@ const (
 
 const listBulletFormat = "- %s\n"
 
+func (d *Dashboard) openTaskDetails(index int) {
+	d.plans.SetCurrentItem(index)
+	d.selectPlan(index, "", "", 0)
+	d.taskView = true
+	title := " Task details · Esc to close "
+	if d.planRows[index].Delivery != nil {
+		title = " Task details · v open reviewed diff in Vim · Esc to close "
+	}
+	d.detail.SetTitle(title)
+	d.modal = d.detail
+	d.SetRoot(d.detail, true).SetFocus(d.detail)
+}
+
 func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	if d.updating || index < 0 || index >= len(d.planRows) {
 		return
