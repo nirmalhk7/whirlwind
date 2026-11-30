@@ -4,6 +4,8 @@ import { join, relative } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localConfiguration } from "./local-supervisor.mjs";
 
+const prefixLimit = 4 * 1024;
+
 async function write(chunk) {
   if (!process.stdout.write(chunk)) await once(process.stdout, "drain");
 }
@@ -21,6 +23,13 @@ async function readLog(path, state, render) {
     if (!stat.isFile()) return false;
     const identity = `${stat.dev}:${stat.ino}`;
     let offset = state.identity === identity && stat.size >= state.offset ? state.offset : 0;
+    const prefix = Buffer.alloc(Math.min(stat.size, prefixLimit));
+    if (offset > 0) {
+      // Copy-truncate rotation can refill the same inode before the next poll.
+      const current = prefix.subarray(0, state.prefix.length);
+      const { bytesRead } = await file.read(current, 0, current.length, 0);
+      if (bytesRead !== current.length || !current.equals(state.prefix)) offset = 0;
+    }
     const buffer = Buffer.alloc(64 * 1024);
     while (offset < stat.size) {
       const { bytesRead } = await file.read(
@@ -30,11 +39,15 @@ async function readLog(path, state, render) {
         offset,
       );
       if (!bytesRead) break;
+      if (offset < prefix.length) {
+        buffer.copy(prefix, offset, 0, Math.min(bytesRead, prefix.length - offset));
+      }
       await render(path, buffer.subarray(0, bytesRead));
       offset += bytesRead;
     }
     state.identity = identity;
     state.offset = offset;
+    state.prefix = prefix.subarray(0, offset);
     return true;
   } finally {
     await file.close();
