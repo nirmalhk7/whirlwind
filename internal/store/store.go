@@ -47,6 +47,13 @@ func Open(path string) (*Store, error) {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return nil, e
 	}
+	// Closing a writable connection can checkpoint an existing WAL. Refuse
+	// unsupported state using a read-only connection before opening a writer.
+	if path != ":memory:" {
+		if e := preflightStateSchema(path); e != nil {
+			return nil, e
+		}
+	}
 	dsn, e := sqliteURI(path, false)
 	if e != nil {
 		return nil, e
@@ -57,13 +64,12 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{DB: db, runLogs: newRunLogStorage(path)}
-	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON", "PRAGMA busy_timeout=5000"} {
-		if _, e = db.Exec(q); e != nil {
-			_ = db.Close()
-			return nil, e
-		}
-	}
 	if e = s.initializeSchema(); e != nil {
+		_ = db.Close()
+		return nil, e
+	}
+	// Check compatibility before changing the persistent journal mode.
+	if _, e = db.Exec("PRAGMA journal_mode=WAL"); e != nil {
 		_ = db.Close()
 		return nil, e
 	}

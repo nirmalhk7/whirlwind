@@ -3,9 +3,40 @@
 Whirlwind keeps workflow aggregates in SQLite `resources`, with version-checked
 writes and ordered SSE events. A single current schema creates the physical
 `projects`, `ideas`, and `plans` tables, plus supporting workflow/evidence tables.
-Schema versions and data migrations are not supported. Opening an obsolete
-layout discards all state in that database and creates the current layout in one
-transaction. Reopening the current layout preserves saved payloads and events.
+
+## State compatibility and rollback
+
+The directory identity marker `parity-v1.state` and SQLite's `PRAGMA user_version`
+identify different layers. The supervisor requires the existing parity-v1
+directory identity for a populated directory. Within it, this build supports:
+
+| SQLite version | Behavior |
+| --- | --- |
+| 0, empty database | Create schema 1. |
+| 0, recognized parity-v1 layout | Adopt as schema 1 in one transaction, preserving durable records. Read-only inspection leaves it at version 0. |
+| 1, recognized parity-v1 layout | Reopen it, preserving durable records. |
+| Other versions or unrecognized layouts | Refuse access in read-only preflight, preserving the database and committed WAL frames. |
+
+The recognized layout has the parity-v1 physical `projects`, `ideas`, `plans`,
+and `resources` column sets in their original order. There is no migration from
+pre-parity or obsolete development layouts. Keep the original state and use its
+compatible build in a separate data directory.
+
+Keep record changes additive within a supported schema. Readers must accept old
+payloads with absent optional fields, such as usage cost, and leave those values
+unknown. Retain evidence IDs and bytes, usage and reservations, task waits,
+scope, and approval identity. Existing evidence checks still govern whether work
+may resume or requires explicit revalidation. An incompatible physical change
+requires a new schema version and an explicit upgrade policy with frozen fixtures.
+
+For rollback, stop the supervisor and use a pre-upgrade snapshot with the matching
+older build in a separate data directory. The snapshot must include the database,
+its directory identity, and the referenced files and paths the workflow needs.
+A live SQLite database can have committed changes in its WAL. The upgrade fixture
+uses a closed SQLite database with evidence held inside it. Use a consistent
+snapshot for operator state and keep the candidate and prior state separate.
+The fixture in `internal/store/testdata/compatibility/unversioned-parity-v1`
+covers that database-only rollback boundary.
 
 ## Project, idea, and plan tables
 

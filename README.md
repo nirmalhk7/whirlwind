@@ -86,7 +86,7 @@ SQLite retains execution records, fenced ownership, pending decisions, mutation 
 - GitHub labels: `whirlwind:ready` and `whirlwind:work`.
 - Optional webhook secret: `WHIRLWIND_WEBHOOK_SECRET`.
 
-Whirlwind creates one current SQLite schema directly, without schema versions or data migrations. Reopening a current database preserves its records. Opening an obsolete development layout deletes its database state and recreates the current schema, including `projects`, `ideas`, and `plans`. See [local supervisor setup](docs/local-supervisor.md) and [SQL persistence details](docs/persistence.md).
+Whirlwind preserves records when reopening a supported SQLite schema. It adopts compatible unversioned parity-v1 databases and refuses unrecognized layouts or versions. See [state compatibility and rollback](docs/persistence.md#state-compatibility-and-rollback).
 
 Target repositories may use any language and supply their own approved commands to the local verifier. Native managed Qlty setup selects only Gitleaks from the catalog and qualifies the installed scanner before recording readiness. The approved Qlty command runs in isolated staging with the approved base exposed as `HEAD`, and scanner state lives outside the checkout. See [project quality setup](docs/go-backend.md#project-quality-setup) for the command and evidence requirements.
 
