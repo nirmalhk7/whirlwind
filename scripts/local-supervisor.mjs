@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import {
   drainOwnedProcesses,
@@ -77,17 +78,22 @@ export async function request(config, operation, fields = {}) {
       request.idempotency_key = randomBytes(24).toString("hex");
     const message = JSON.stringify(request);
     return await new Promise((resolve, reject) => {
+      const decoder = new StringDecoder("utf8");
+      let receivedBytes = 0;
       let output = "";
       socket.setTimeout(3000, () => reject(new Error("Supervisor response timed out")));
       socket.on("data", (chunk) => {
-        output += chunk;
-        if (output.length > 1_048_576) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > 1_048_576) {
           reject(new Error("Supervisor response exceeded 1 MiB"));
           return;
         }
-        if (!output.includes("\n")) return;
+        const decoded = decoder.write(chunk);
+        output += decoded;
+        if (!decoded.includes("\n")) return;
         try {
-          const response = JSON.parse(output);
+          // Include any incomplete trailing bytes from the chunk that ended the frame.
+          const response = JSON.parse(output + decoder.end());
           if (response.request_id !== request.request_id)
             throw new Error("Supervisor response request_id mismatch");
           if (response.error) reject(new Error(response.error));
