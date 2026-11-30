@@ -43,7 +43,11 @@ func (a *agentRun) projectMemoryPrompt() (projectMemoryRecall, error) {
 	if !view.Enabled || view.PolicyHash != a.project.PolicyHash || len(view.Lessons) == 0 {
 		return projectMemoryRecall{}, nil
 	}
-	return renderProjectMemory(view.Lessons, a.task.Issue.Title+" "+a.task.Issue.Body)
+	query := a.task.Issue.Title + " " + a.task.Issue.Body
+	if a.input.Role == "ideate" {
+		query = a.ideationMemoryQuery
+	}
+	return renderProjectMemory(view.Lessons, query)
 }
 
 func (r *projectMemoryRecall) recordContextBudget(included bool) {

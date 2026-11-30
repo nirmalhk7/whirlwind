@@ -19,6 +19,7 @@ type agentRun struct {
 	project              model.Project
 	task                 model.ExecutionPlan
 	input                provider.Input
+	ideationMemoryQuery  string
 	providers            []model.Provider
 	index                ctxengine.Index
 	resumeSource         string
@@ -31,18 +32,23 @@ type agentRun struct {
 	autofixReadRoots     []string
 }
 
-// agent reserves capacity for a named request, prepares its context, and retries unavailable providers.
 func (e *Engine) agent(ctx context.Context, p model.Project, t model.ExecutionPlan, input provider.Input) (provider.Output, error) {
-	ctx, release, err := e.projectRunnerContext(ctx, p.ID)
+	run := &agentRun{Engine: e, project: p, task: t, input: input}
+	return run.execute(ctx)
+}
+
+// execute reserves capacity, prepares context, and retries unavailable providers.
+func (a *agentRun) execute(ctx context.Context) (provider.Output, error) {
+	ctx, release, err := a.projectRunnerContext(ctx, a.project.ID)
 	if err != nil {
 		return provider.Output{}, err
 	}
 	defer release()
-	if input.OperationID == "" {
-		input.OperationID = operationID(ctx)
+	a.ctx = ctx
+	if a.input.OperationID == "" {
+		a.input.OperationID = operationID(ctx)
 	}
-	run := &agentRun{Engine: e, ctx: ctx, project: p, task: t, input: input}
-	return run.run()
+	return a.run()
 }
 func (a *agentRun) run() (provider.Output, error) {
 	cwd, err := filepath.EvalSymlinks(a.input.CWD)

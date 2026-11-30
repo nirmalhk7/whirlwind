@@ -234,8 +234,14 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	if durable && len(pending) == 0 {
 		return e.validateDirectionAttempt(ctx, request, recovered)
 	}
-	input := request.generationPrompt(durable, pending, rejected)
-	out, err := e.agent(ctx, request.project, model.ExecutionPlan{ID: request.budgetTaskID, Issue: model.Issue{Title: "innovation"}}, provider.Input{Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: input, ReadOnly: true})
+	run := &agentRun{
+		Engine:              e,
+		project:             request.project,
+		task:                model.ExecutionPlan{ID: request.budgetTaskID, Issue: model.Issue{Title: "innovation"}},
+		input:               provider.Input{Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: request.generationPrompt(durable, pending, rejected), ReadOnly: true},
+		ideationMemoryQuery: request.snapshot.memoryQuery,
+	}
+	out, err := run.execute(ctx)
 	if err != nil {
 		return nil, nil, false, err
 	}

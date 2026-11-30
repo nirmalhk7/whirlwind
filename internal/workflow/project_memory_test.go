@@ -90,6 +90,66 @@ func TestRenderProjectMemoryOmitsUnmatchedNotes(t *testing.T) {
 	}
 }
 
+func TestIdeationMemoryUsesRepositoryEvidenceInContextPack(t *testing.T) {
+	ctx := t.Context()
+	engine, task, repo := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+	other := project
+	other.ID = "separate-ideation-project"
+	other = setTestMemoryPolicy(t, engine, other, true)
+
+	const (
+		relevant  = "inventory-lesson"
+		unrelated = "typography-lesson"
+		note      = "Use inventory query fixtures"
+	)
+	remember := func(p model.Project, role, source, lesson string, version int) int {
+		t.Helper()
+		attempt := model.Attempt{AttemptID: source, ProjectID: p.ID, Role: role, Task: task.ID,
+			Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: p.PolicyHash}
+		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source, attempt, 0))
+		next, err := engine.RememberProjectLesson(ctx, p.ID, role, source, lesson, p.PolicyHash, version)
+		requireWorkflowSuccess(t, err)
+		return next
+	}
+	version := remember(project, "ideate", relevant, note, 0)
+	remember(project, "ideate", unrelated, "Typography innovation", version)
+	remember(project, "review", "review-lesson", note, 0)
+	remember(other, "ideate", "other-project-lesson", note, 0)
+
+	writeDiscoveryFile(t, repo, "src/storage.go", "package storage\n// The inventory query returns available stock.\n")
+	prompt, previous, snapshot, unchanged, err := engine.prepareDiscovery(ctx, project)
+	requireWorkflowSuccess(t, err)
+	if unchanged || !strings.Contains(prompt, "inventory query") {
+		t.Fatal("fixture source missing from the generation prompt")
+	}
+	// Stop after context assembly, before any adapter is invoked.
+	putFixtureAgent(t, engine.Store, "ideate", model.AgentConfig{Role: "ideate"})
+	request := newDirectionGenerationRequest(ctx, project, prompt, previous, snapshot)
+	request.scratch = t.TempDir()
+	if _, _, _, err := engine.generateDirectionAttempt(ctx, request, nil); err == nil || !strings.Contains(err.Error(), "no configured agent queue") {
+		t.Fatalf("generation did not reach the route boundary: %v", err)
+	}
+
+	records, err := engine.Store.List(ctx, "context_packs")
+	requireWorkflowSuccess(t, err)
+	if len(records) != 1 {
+		t.Fatalf("expected one generation context pack, got %d", len(records))
+	}
+	evidence, err := store.Decode[struct {
+		Pack   ctxengine.ContextPack  `json:"pack"`
+		Recall []memoryRecallDecision `json:"memory_recall"`
+	}](records[0])
+	requireWorkflowSuccess(t, err)
+	if evidence.Pack.Role != "ideate" || len(evidence.Recall) != 2 ||
+		evidence.Recall[0] != (memoryRecallDecision{AttemptID: relevant, Reason: recallIncluded}) ||
+		evidence.Recall[1] != (memoryRecallDecision{AttemptID: unrelated, Reason: recallUnmatched}) {
+		t.Fatalf("unexpected ideation memory evidence: %+v", evidence)
+	}
+}
+
 func TestMemoryRecallEvidenceDistinguishesOmissionsForTheSamePrompt(t *testing.T) {
 	engine, task, _ := testEngine(t)
 	run := &agentRun{Engine: engine, ctx: t.Context(), task: task}
