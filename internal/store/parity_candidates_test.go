@@ -78,8 +78,13 @@ func TestParityCandidatePublicationCommitsIdeaAndDirectionTogether(t *testing.T)
 	if err := s.DB.QueryRow("SELECT status,idea_id FROM ideation_directions WHERE run_id='source' AND direction='expand'").Scan(&status, &linked); err != nil || status != "completed" || linked != id {
 		t.Fatalf("direction/idea handoff missing: %s %s %v", status, linked, err)
 	}
-	if _, err := s.Get(ctx, "ideas", id); err != nil {
+	record, err := s.Get(ctx, "ideas", id)
+	if err != nil {
 		t.Fatal(err)
+	}
+	draft, err := Decode[model.Idea](record)
+	if err != nil || draft.NoveltyMethod != model.IdeaExactFingerprintMethod || draft.NoveltyOutcome != "unavailable" || draft.DecisionStatus != "draft" {
+		t.Fatalf("missing comparable content should retain an explicitly unchecked draft: %+v, %v", draft, err)
 	}
 	if _, _, err := s.ReserveIdeaCandidate(ctx, "source", "expand"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("accepted direction regenerated: %v", err)

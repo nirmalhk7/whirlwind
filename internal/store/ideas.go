@@ -41,7 +41,7 @@ func prepareIdea(id string, before, data []byte) ([]byte, error) {
 	} else if idea.DecisionStatus != "draft" {
 		return nil, ErrConflict
 	}
-	if idea.NoveltyMethod != "legacy_llm" && idea.NoveltyMethod != "not_checked" {
+	if idea.NoveltyMethod != "legacy_llm" && idea.NoveltyMethod != "not_checked" && idea.NoveltyMethod != model.IdeaExactFingerprintMethod {
 		return nil, fmt.Errorf("%w: unsupported novelty method", ErrConflict)
 	}
 	fingerprint := sha256.Sum256([]byte(ideaContent(idea)))

@@ -74,6 +74,16 @@ func ideaDetails(idea model.Idea) string {
 }
 
 func ideaUniquenessStatus(idea model.Idea) string {
+	if idea.NoveltyMethod == model.IdeaExactFingerprintMethod {
+		switch idea.NoveltyOutcome {
+		case "distinct":
+			return "Uniqueness: No exact match in project history"
+		case "reconsidered":
+			return "Uniqueness: Exact match with human reconsideration"
+		case "unavailable":
+			return "Uniqueness: Exact fingerprint unavailable"
+		}
+	}
 	if idea.NoveltyMethod == "legacy_llm" {
 		return "Uniqueness: Recorded legacy assessment (" + idea.NoveltyOutcome + ")"
 	}

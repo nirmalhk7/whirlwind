@@ -44,9 +44,10 @@ Component history uses the existing `proposals.components` JSON array.
 `proposal_components` and its lookup index are removed, including on reopen of a
 database that still contains that derived copy. Component filters and counts
 preserve whitespace normalization, per-proposal deduplication and project scope.
-The remaining proposal ledger, fingerprints and FTS index support durable history
-and evidence retrieval. They do not reject repeated ideas; all uniqueness
-comparison is deferred.
+The proposal ledger and FTS index support durable history and evidence retrieval.
+Generated draft publication checks the normalized fingerprint against project
+history in the same transaction that accepts or rejects the candidate. A linked
+human reconsideration consumes its authorization in that transaction.
 
 ## Attempts and inspection
 

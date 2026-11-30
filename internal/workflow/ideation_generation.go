@@ -151,6 +151,7 @@ func (e *Engine) acceptedDirectionRepairs(ctx context.Context, request direction
 
 func (e *Engine) repairDirections(ctx context.Context, request directionGenerationRequest, accepted []model.Direction, maxAttempts int) ([]model.Direction, error) {
 	var rejected error
+	var repeated bool
 	for attempt := 0; attempt < maxAttempts && len(missingDirectionCategories(accepted)) != 0; attempt++ {
 		request.accepted = accepted
 		request.attempt = attempt
@@ -161,14 +162,23 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 			return accepted, err
 		}
 		directions, nextRejection, done, err := e.runDirectionRepairAttempt(ctx, request, rejected)
+		if errors.Is(err, errIdeationHistoryBudget) && repeated {
+			return accepted, nil
+		}
 		if err != nil {
 			return accepted, err
 		}
-		if err := e.publishDirectionCandidates(ctx, request, directions); err != nil {
+		published, err := e.publishDirectionCandidates(ctx, request, directions)
+		if err != nil {
 			return accepted, err
 		}
-		if len(directions) >= len(accepted) {
-			accepted = directions
+		if len(published) < len(directions) {
+			repeated = true
+			done = false
+			nextRejection = errors.New("an exact fingerprint matched earlier project history")
+		}
+		if len(published) >= len(accepted) {
+			accepted = published
 		}
 		if done {
 			return accepted, nil
