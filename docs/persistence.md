@@ -161,9 +161,17 @@ accepted review/verification evidence. Missing or stale evidence requires fresh
 verification/review and, where applicable, approval. Current agent delivery is
 local and does not push or open a PR; see [workflow modes](workflow-modes.md#finalize-locally).
 
-## Read API
+## Local evidence inspection
 
-All endpoints use existing loopback/origin and no-cache protections.
+Use the dashboard, the [private command socket](local-supervisor.md#private-command-socket),
+or the [flight recorder](pr-flight-recorder.md) for delivered-commit evidence.
+The command socket exposes session records through `inspect.records` and
+plan-linked artifacts through `inspect.artifact`.
+
+### Historical HTTP reads
+
+The following routes describe the former TCP REST service and are unavailable
+through the shipped launcher.
 
 - `GET /api/v1/sessions/{id}/events?after=0&limit=100`: `{items,next_after}`;
   `after` is a non-negative safe integer sequence, `limit` is 1–500.
@@ -175,5 +183,4 @@ All endpoints use existing loopback/origin and no-cache protections.
 - Existing resource reads also expose `review_parts`, `audit`, `publications`,
   `mutations`, and `quota_observations`.
 
-Existing `/sessions`, `/operations`, mutation status codes, and replay behavior
-remain compatible. New fields are additive; historical absent values stay unknown.
+Historical records may lack newer fields. Absent values stay unknown.

@@ -15,9 +15,7 @@ Run `./bin/whirlwind doctor` to check Go, the selected state paths and parity id
 
 Use `status`, `restart`, and `stop` to manage the supervisor. `stop` sends a named local command; when the supervisor is unreachable, it only signals a process whose saved supervisor token matches. It never acts on a PID alone. `make run` starts the supervisor in the foreground. `make dev` opens the terminal dashboard. Browser/Next startup is retired.
 
-The supervisor socket lives under a per-user private directory in `/tmp`; the socket is mode `0600`, the containing directory mode `0700`, and the path is derived from the absolute data directory. Requests are bounded JSON messages with correlation IDs. Inspection operations use project-scoped pages of at most 100 records and event cursors capped at 500. The protocol accepts named domain operations only, not arbitrary HTTP paths.
-
-Human mutations include an idempotency key and expected resource version. Plan review also binds to the hash of the exact plan content shown in the approval form. The dashboard never mutates SQLite directly. Closing, redrawing, or reopening the terminal does not reset the supervisor, attempt deadline, retry counters, approvals, or pending questions.
+The dashboard never mutates SQLite directly. Closing, redrawing, or reopening the terminal does not reset the supervisor, attempt deadline, retry counters, approvals, or pending questions.
 
 From an approved or active idea, **Cancel planning** revokes that approval even if the Planner is still waiting for a slot. A later worker reply cannot write the cancelled plan into the plans directory. Use **Retry planning** to approve a fresh attempt. If Markdown already reached the plans directory, the supervisor resumes publication with the same file and attempt after interruption. Reopen the idea to inspect the completed plan.
 
@@ -60,6 +58,47 @@ If an older browser/HTTP instance owns the same state directory, `start` fails w
 
 The TUI can inspect saved SQLite state without nono. Native agents and nono-backed checks require macOS and nono 0.81.0. Agents also require the configured host ACP adapter. Linux supports [opt-in offline verification](support.md#verification-on-linux) alongside inspection. See [nono setup](nono-setup.md) for the native path.
 
+## Private command socket
+
+The launcher reports the command socket path in `./bin/whirlwind doctor`.
+The path is `/tmp/whirlwind-<uid>/<key>.sock`, where `<key>` is the first
+eight bytes of the SHA-256 of the absolute data directory path, encoded as
+hex. The supervisor creates an owned mode `0700` directory and a mode
+`0600` socket.
+
+Send one JSON request per Unix connection and close the write side to signal
+the end of the request. Read one newline-terminated JSON response with the
+same `request_id` and either `result` (when present) or `error`. For example,
+this reads up to 20 events after cursor 0.
+
+```json
+{"request_id":"events-1","operation":"inspect.events","event_cursor":0,"limit":20}
+```
+
+Use a nonempty `request_id` of at most 128 bytes and a named `operation`.
+`inspect.records` accepts `resource_id` for the record kind, an optional
+`project_id` filter and a page limit of up to 100. `inspect.events` uses
+an event ID cursor and a page limit of up to 500. Requests and responses
+are bounded to 1 MiB and command payloads to 512 KiB.
+
+Mutations require an `idempotency_key`. Versioned operations also require
+the current `expected_version`. Plan review and document mutations require
+the `content_hash` of the plan content. See the
+[operation list](../internal/control/protocol.go) and
+[request validation](../internal/control/request_validation.go).
+
+## Legacy HTTP and webhook flags
+
+The shipped supervisor starts no TCP REST, browser, or GitHub webhook
+listener. For the Go supervisor executable, `--listen` is a compatibility
+argument that still requires a host-and-port value with a loopback host.
+Its value does not open a listener. `--webhook-listen` is accepted and ignored.
+Setting `WHIRLWIND_WEBHOOK_SECRET` does not enable webhook ingress.
+The Go executable's help still displays the legacy listener descriptions.
+The `./bin/whirlwind` launcher does not accept these flags. The
+[historical REST and webhook reference](../API.md#historical-rest-and-webhook-reference)
+records the former routes.
+
 ## Private role queue commands
 
 The existing supervisor Unix socket supports `queue.push` and `queue.pop` for
@@ -89,11 +128,26 @@ command socket. Its filename replaces the command socket's `.sock` suffix
 with `-queues.sock`. The socket is mode `0600` in the same owned mode `0700`
 directory. It has no TCP listener.
 
-Send a single JSON object to `POST /api/v1/queues/{queue}/push` or
-`POST /api/v1/queues/{queue}/pop` with the host `localhost`. An empty push
-wakes dispatch, and an empty pop requests the oldest eligible revision for
-that role. Use `plan_id` and `version` to request an exact revision. The
-admission response reports `queued`, `scheduled`, or `waiting`.
+Send a single JSON object of at most 4 KiB as `application/json` to
+`POST /api/v1/queues/{queue}/push` or `POST /api/v1/queues/{queue}/pop`.
+Use `Host: localhost` without a query string, `Origin` or `Sec-Fetch-Site`
+headers. The four queue names are the same as on the command socket.
+
+An empty object (`{}`) on push wakes dispatch. On pop it requests the oldest
+eligible plan revision for the role. Use `plan_id` and its current `version`
+to request an exact plan revision. To push an approved idea awaiting Planner
+intake, use `idea_id`, `project_id`, and the idea's current `version`.
+
+The JSON response reports `queued` (push acknowledged), `scheduled` (pop
+admitted), or `waiting` (pop could not admit work). Stale or ineligible
+references return HTTP 409. For this example, set `COMMAND_SOCKET` to the
+command socket path printed by `./bin/whirlwind doctor`.
+
+```sh
+curl --unix-socket "${COMMAND_SOCKET%.sock}-queues.sock" \
+  --header 'Content-Type: application/json' --data '{}' \
+  http://localhost/api/v1/queues/planner_tasks/push
+```
 
 The plan transaction is the durable queue record. Dispatch rotates roles and
 projects and orders revisions by their persisted queue entry time. The

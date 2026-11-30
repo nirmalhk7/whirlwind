@@ -63,7 +63,7 @@ Project setup still runs. Operators can explicitly start ideation with `i` in Pr
 
 The Go/tview TUI displays saved plans, questions, permission requests, attempts, review and verification evidence, and local completion data. Inbox occupies the right pane; focus it and press `a` to choose a direction for approval or `h` for direction history. Direction approval and plan approval are separate. Decisions carry expected record versions and idempotency keys over a user-private Unix socket; the supervisor rechecks them before saving. Whirlwind has no browser frontend or UI server.
 
-See [local supervisor and terminal setup](docs/local-supervisor.md), [nono setup](docs/nono-setup.md), [project policy](docs/go-backend.md), and the [HTTP API contract](API.md) for integration and webhook interfaces.
+See [local supervisor and terminal setup](docs/local-supervisor.md), [nono setup](docs/nono-setup.md), [project policy](docs/go-backend.md), and the [local integration transports](API.md). The shipped supervisor uses private Unix sockets for commands and role-queue admission. The former TCP REST API and GitHub webhook listener are retired.
 
 ## Engineering loops
 
@@ -84,7 +84,6 @@ SQLite retains execution records, fenced ownership, pending decisions, mutation 
 - Database: `whirlwind.db` within the state directory.
 - Project policy is explicitly approved through `whirlwind policy preview` and `whirlwind policy approve`, then kept in Whirlwind state outside the checkout. Existing committed policies are also supported. See [project policy approval](docs/go-backend.md#project-policy-approval).
 - GitHub labels: `whirlwind:ready` and `whirlwind:work`.
-- Optional webhook secret: `WHIRLWIND_WEBHOOK_SECRET`.
 
 Whirlwind preserves records when reopening a supported SQLite schema. It adopts compatible unversioned parity-v1 databases and refuses unrecognized layouts or versions. See [state compatibility and rollback](docs/persistence.md#state-compatibility-and-rollback).
 
