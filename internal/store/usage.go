@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
 	"whirlwind/internal/model"
 )
 
@@ -48,16 +49,19 @@ func (s *Store) CompleteUsage(ctx context.Context, entry model.UsageEntry, chang
 	if err := s.Transaction(ctx, func(tx *sql.Tx) error { return completeUsageTx(ctx, tx, entry, changes) }); err != nil {
 		return err
 	}
-	return s.syncRunLogChanges(ctx, changes)
+	return s.syncCommittedRunLogs(ctx, changes)
 }
 
 func completeUsageTx(ctx context.Context, tx *sql.Tx, entry model.UsageEntry, changes []Change) error {
-	exists, err := usageEntryExists(ctx, tx, entry.AttemptID)
-	if err != nil {
-		return err
-	}
-	if exists {
+	completed, _, err := txResource[model.UsageEntry](ctx, tx, "usage", entry.AttemptID)
+	if err == nil {
+		if completed.TaskID != entry.TaskID {
+			return ErrConflict
+		}
 		return nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return err
 	}
 	if err := prepareUsageEntry(&entry); err != nil {
 		return err
@@ -86,17 +90,6 @@ func persistCompletedUsage(ctx context.Context, tx *sql.Tx, entry model.UsageEnt
 		return err
 	}
 	return nil
-}
-
-func usageEntryExists(ctx context.Context, tx *sql.Tx, attemptID string) (bool, error) {
-	_, _, err := txResource[model.UsageEntry](ctx, tx, "usage", attemptID)
-	if err == nil {
-		return true, nil
-	}
-	if errors.Is(err, ErrNotFound) {
-		return false, nil
-	}
-	return false, err
 }
 
 func recordUsageEntry(ctx context.Context, tx *sql.Tx, entry model.UsageEntry) error {

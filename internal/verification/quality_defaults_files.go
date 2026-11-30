@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"whirlwind/internal/policy"
 )
 
 func openDefaultQualityRoot(repository, destination string) (*os.Root, error) {
@@ -13,7 +15,7 @@ func openDefaultQualityRoot(repository, destination string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	canonical, err := proposedQualityDirectory(destination)
+	canonical, err := policy.CanonicalQualityRoot(destination)
 	if err != nil {
 		return nil, err
 	}
@@ -23,7 +25,7 @@ func openDefaultQualityRoot(repository, destination string) (*os.Root, error) {
 	if err := os.MkdirAll(destination, 0700); err != nil {
 		return nil, err
 	}
-	canonical, err = proposedQualityDirectory(destination)
+	canonical, err = policy.CanonicalQualityRoot(destination)
 	if err != nil {
 		return nil, err
 	}
@@ -39,31 +41,6 @@ func qualityPathsOverlap(left, right string) bool {
 		return err == nil && (relative == "." || filepath.IsLocal(relative))
 	}
 	return inside(left, right) || inside(right, left)
-}
-
-func proposedQualityDirectory(path string) (string, error) {
-	path = filepath.Clean(path)
-	cursor := path
-	var suffix []string
-	for {
-		info, err := os.Lstat(cursor)
-		if os.IsNotExist(err) {
-			suffix = append([]string{filepath.Base(cursor)}, suffix...)
-			cursor = filepath.Dir(cursor)
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if cursor == path && info.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("external quality directory cannot be a link")
-		}
-		canonical, err := filepath.EvalSymlinks(cursor)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Join(append([]string{canonical}, suffix...)...), nil
-	}
 }
 
 func publishDefaultQualityFile(root *os.Root, path, content string) (string, error) {

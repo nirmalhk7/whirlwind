@@ -17,14 +17,14 @@ import (
 )
 
 func (m JobManifest) validateOfflineDocker() error {
-	if !execution.IsOfflineDockerImage(m.OfflineDockerImage) || m.Launcher != "" || m.Quality != nil || m.Sandbox != nil {
+	if !model.IsOfflineDockerImage(m.OfflineDockerImage) || m.Launcher != "" || m.Quality != nil || m.Sandbox != nil {
 		return errors.New("offline Docker verification requires a digest-pinned image and an approved check manifest without native scanner or sandbox settings")
 	}
 	if err := m.validateOfflineAuthority(); err != nil {
 		return err
 	}
 	for _, check := range m.Commands {
-		if err := execution.ValidateOfflineDockerCheck(model.Check{Name: check.Name, Mode: check.Mode, Command: check.Command, OutputPaths: check.OutputPaths, Environment: check.Environment, ReportFormat: check.ReportFormat, Required: check.Required}); err != nil {
+		if err := model.ValidateOfflineDockerCheck(model.Check{Name: check.Name, Mode: check.Mode, Command: check.Command, OutputPaths: check.OutputPaths, Environment: check.Environment, ReportFormat: check.ReportFormat, Required: check.Required}); err != nil {
 			return err
 		}
 	}
@@ -160,6 +160,13 @@ func validateOfflineDockerResult(m JobManifest, index int, result JobResult) err
 	if (result.Status == "pass" || result.Status == "fail") && (result.Truncated || !result.Runtime.CleanupVerified || !execution.IsOfflineDockerIdentity(result.Runtime.SandboxID, result.Runtime.ImageID) || result.ExitCode == nil || *result.ExitCode < 0 || *result.ExitCode > 255 || (*result.ExitCode == 0) != (result.Status == "pass")) {
 		return errors.New("offline Docker verification lacks complete command and cleanup proof")
 	}
+	if err := validateOfflineDockerImage(m, result.Runtime.ImageID); err != nil {
+		return err
+	}
+	return validateOfflineDockerStreams(m.Root, index, result)
+}
+
+func validateOfflineDockerImage(m JobManifest, runtimeImage string) error {
 	root, err := os.OpenRoot(m.Root)
 	if err != nil {
 		return err
@@ -167,10 +174,14 @@ func validateOfflineDockerResult(m JobManifest, index int, result JobResult) err
 	raw, err := root.ReadFile("offline-image.json")
 	closeErr := root.Close()
 	var imageID string
-	if err := errors.Join(err, closeErr, json.Unmarshal(raw, &imageID)); err != nil || imageID == "" || imageID != result.Runtime.ImageID || m.OfflineImageID != "" && m.OfflineImageID != imageID {
+	if err := errors.Join(err, closeErr, json.Unmarshal(raw, &imageID)); err != nil || imageID == "" || imageID != runtimeImage || m.OfflineImageID != "" && m.OfflineImageID != imageID {
 		return errors.New("offline Docker verification image evidence mismatch")
 	}
-	stdout, stderr, err := ReadJobStreams(m.Root, index)
+	return nil
+}
+
+func validateOfflineDockerStreams(root string, index int, result JobResult) error {
+	stdout, stderr, err := ReadJobStreams(root, index)
 	if err != nil {
 		return err
 	}

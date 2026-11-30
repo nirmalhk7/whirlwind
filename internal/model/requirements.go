@@ -7,11 +7,22 @@ type Requirement struct {
 }
 
 type RequirementResult struct {
-	ID          string   `json:"id"`
-	Status      string   `json:"status"`
-	Code        []string `json:"code"`
-	Evidence    []string `json:"evidence"`
-	Explanation string   `json:"explanation"`
+	ID          string             `json:"id"`
+	Status      string             `json:"status"`
+	Code        []string           `json:"code"`
+	Evidence    []string           `json:"evidence"`
+	Explanation string             `json:"explanation"`
+	Trace       []RequirementTrace `json:"trace,omitempty"`
+}
+
+// RequirementTrace is a reviewer assertion on the pinned base-to-candidate
+// diff. Check names are resolved against host evidence at inspection time.
+type RequirementTrace struct {
+	Path   string   `json:"path"`
+	Side   string   `json:"side"`
+	Start  int      `json:"start"`
+	End    int      `json:"end"`
+	Checks []string `json:"checks,omitempty"`
 }
 
 type Adherence struct {

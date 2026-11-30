@@ -4,13 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
-	"whirlwind/internal/execution"
+
 	"whirlwind/internal/model"
 )
 
@@ -49,7 +51,7 @@ func ParseManagedPolicy(projectID, content string) (model.Policy, string, error)
 }
 
 func validateManagedOfflinePolicy(rules model.Policy) error {
-	if !execution.IsOfflineDockerImage(rules.OfflineDockerImage) || rules.Quality != nil || rules.Sandbox != nil {
+	if !model.IsOfflineDockerImage(rules.OfflineDockerImage) || rules.Quality != nil || rules.Sandbox != nil {
 		return errors.New("offline Docker requires a digest-pinned image and an external check policy without native scanner or sandbox settings")
 	}
 	checks := append([]model.Check(nil), rules.Checks...)
@@ -60,11 +62,64 @@ func validateManagedOfflinePolicy(rules model.Policy) error {
 		if check.Reusable {
 			return errors.New("managed offline checks require fresh execution evidence")
 		}
-		if err := execution.ValidateOfflineDockerCheck(check); err != nil {
+		if err := model.ValidateOfflineDockerCheck(check); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// CheckManagedNativeQualityRoot validates the operator's requested layout
+// before approval. Native setup checks the actual filesystem before writing.
+func CheckManagedNativeQualityRoot(rules model.Policy, checkout string) error {
+	if rules.OfflineDockerImage != "" {
+		return nil
+	}
+	const guidance = "set quality.root to an absolute, dedicated directory outside the project checkout, then preview the policy again"
+	if rules.Quality == nil || !filepath.IsAbs(rules.Quality.Root) {
+		return errors.New("native Qlty qualification requires an explicit external location. To continue, " + guidance)
+	}
+	source, err := filepath.EvalSymlinks(checkout)
+	if err != nil {
+		return err
+	}
+	root, err := CanonicalQualityRoot(rules.Quality.Root)
+	if err != nil {
+		return fmt.Errorf("invalid quality.root (%w). To continue, %s", err, guidance)
+	}
+	for _, paths := range [][2]string{{source, root}, {root, source}} {
+		if relative, err := filepath.Rel(paths[0], paths[1]); err != nil || filepath.IsLocal(relative) {
+			return errors.New("quality.root and the project checkout must not overlap. To continue, " + guidance)
+		}
+	}
+	return nil
+}
+
+// CanonicalQualityRoot resolves existing parent directories and allows a new leaf.
+// A pre-existing symbolic link at the leaf is rejected.
+func CanonicalQualityRoot(path string) (string, error) {
+	path = filepath.Clean(path)
+	cursor := path
+	var suffix []string
+	for {
+		info, err := os.Lstat(cursor)
+		if os.IsNotExist(err) {
+			suffix = append([]string{filepath.Base(cursor)}, suffix...)
+			cursor = filepath.Dir(cursor)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if cursor == path && info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("external quality directory cannot be a link")
+		}
+		canonical, err := filepath.EvalSymlinks(cursor)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(append([]string{canonical}, suffix...)...), nil
+	}
 }
 
 func CheckManagedPolicyLocation(state, checkout string) error {
@@ -78,7 +133,7 @@ func CheckManagedPolicyLocation(state, checkout string) error {
 	}
 	relative, err := filepath.Rel(repository, root)
 	if err != nil || filepath.IsLocal(relative) {
-		return errors.New("Whirlwind state must be outside the project checkout")
+		return errors.New("supervisor state must be outside the project checkout")
 	}
 	return nil
 }

@@ -5,10 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
+)
+
+const (
+	planContextFixtureSourceFile = "src/a.go"
 )
 
 const (
@@ -64,7 +69,7 @@ func TestDiscoveryRotatesTowardLessExploredRepositoryAreas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"src/a.go", "src/b.go"} {
+	for _, path := range []string{planContextFixtureSourceFile, "src/b.go"} {
 		fullPath := filepath.Join(project.Path, path)
 		if err := os.MkdirAll(filepath.Dir(fullPath), 0700); err != nil {
 			t.Fatal(err)
@@ -82,21 +87,23 @@ func TestDiscoveryRotatesTowardLessExploredRepositoryAreas(t *testing.T) {
 		t.Fatalf("commit repository fixture: %s: %v", output, err)
 	}
 	prior := []model.Direction{
-		{ID: "old-a", ProjectID: project.ID, Day: "2026-11-01", Category: "expand", Title: "Prior A", Problem: "Existing A issue", Mechanism: "Change A behavior", Components: []string{"src/a.go"}},
-		{ID: "old-a-2", ProjectID: project.ID, Day: "2026-11-02", Category: "optimize", Title: "Prior A 2", Problem: "Another A issue", Mechanism: "Tune A behavior", Components: []string{"src/a.go"}},
+		{ID: "old-a", ProjectID: project.ID, Day: "2026-11-01", Category: "expand", Title: "Prior A", Problem: "Existing A issue", Mechanism: "Change A behavior", Components: []string{planContextFixtureSourceFile}},
+		{ID: "old-a-2", ProjectID: project.ID, Day: "2026-11-02", Category: "optimize", Title: "Prior A 2", Problem: "Another A issue", Mechanism: "Tune A behavior", Components: []string{planContextFixtureSourceFile}},
 	}
 	if err := engine.Store.SaveDirections(ctx, project.ID, "2026-11-02", prior); err != nil {
 		t.Fatal(err)
 	}
-	prompt, _, _, _, err := engine.prepareDiscovery(WithFreshDiscovery(ctx, true), project)
+	prompt, _, snapshot, _, err := engine.prepareDiscovery(WithFreshDiscovery(ctx, true), project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(prompt, `"src/b.go"`) || !strings.Contains(prompt, `"src/a.go"`) {
-		t.Fatalf("ideation prompt omitted the tracked repository areas: %s", prompt)
+	first := slices.Index(snapshot.ExplorationAreas, "src/b.go")
+	second := slices.Index(snapshot.ExplorationAreas, planContextFixtureSourceFile)
+	if first < 0 || second < 0 || first >= second {
+		t.Fatalf("ideation did not rotate toward the less explored area: %v", snapshot.ExplorationAreas)
 	}
-	if strings.Index(prompt, `"src/b.go"`) > strings.Index(prompt, `"src/a.go"`) {
-		t.Fatalf("ideation did not rotate toward the less explored area: %s", prompt)
+	if !strings.Contains(prompt, `"src/b.go"`) || !strings.Contains(prompt, `"src/a.go"`) {
+		t.Fatalf("ideation prompt omitted the sampled repository areas: %s", prompt)
 	}
 }
 

@@ -24,13 +24,14 @@ const (
 // replacing it with legacy in-process runtime rows would hide this handoff bug.
 func acceptedParityDeliveryFixture(t *testing.T) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
 	t.Helper()
-	e, plan := approvedCodingPairFixture(t, cleanQltyFixtureCheck(t))
+	e, idea := approvedIdeaPlannerFixture(t)
+	checks := []model.Check{cleanQltyFixtureCheck(t)}
+	project := configureFixtureChecks(t, e, idea.ProjectID, checks)
+	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
+	project = qualifyConfiguredFixtureChecks(t, e, project, checks)
+	plan := approveCodingPair(t, e, draft)
 	ctx := context.Background()
-	project, err := e.Project(ctx, plan.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	plan.Worktree = project.Path
 	plan.Base = submissionGit(t, project.Path, finalizerFixtureRevParse, "HEAD")
 	if err := os.WriteFile(filepath.Join(project.Path, finalizerFixtureResultPath), []byte("accepted result\n"), 0600); err != nil {
@@ -44,7 +45,7 @@ func acceptedParityDeliveryFixture(t *testing.T) (*Engine, model.ExecutionPlan, 
 	}
 	plan.Stage, plan.ReviewID, plan.ChecksPassed = "submitting", plan.ID+":accepted-review", true
 	provenance := acceptedReviewProvenance(plan, project.PolicyHash)
-	review := model.Review{Provenance: &provenance, Requirements: []model.RequirementResult{{ID: "REQ-RESULT", Status: "pass", Code: []string{finalizerFixtureResultPath}, Evidence: []string{"Standalone runner passed approved test."}, Explanation: "Required result exists."}}}
+	review := model.Review{Provenance: &provenance, Requirements: []model.RequirementResult{{ID: "REQ-RESULT", Status: "pass", Code: []string{finalizerFixtureResultPath}, Evidence: []string{"Standalone runner passed approved test."}, Explanation: "Required result exists.", Trace: []model.RequirementTrace{{Path: finalizerFixtureResultPath, Side: "new", Start: 1, End: 1, Checks: []string{checks[0].Name}}}}}}
 	if err := e.Store.Put(ctx, "reviews", plan.ReviewID, review, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +220,19 @@ func TestParityFinalizerRecoversPublishedReferenceAfterLostCompletion(t *testing
 	saved, _ := localStoredTask(t, replacement, plan.ID)
 	if saved.Stage != "complete" || saved.Delivery.DeliveryCommit != original.Commit || submissionGit(t, project.Path, finalizerFixtureRevParse, finalizerFixtureHeadsPrefix+original.Branch) != original.Commit {
 		t.Fatal("restart failed to reconcile exact local delivery")
+	}
+	query := model.FlightQuery{Commit: original.Commit, Path: finalizerFixtureResultPath, Side: "new", Line: 1}
+	trace, err := replacement.TraceDelivery(t.Context(), plan.ID, plan.PlanVersion, query)
+	requireWorkflowSuccess(t, err)
+	if trace.Status != "mapped" || trace.ReviewedCommit == trace.Commit || trace.ReviewedCommit != plan.ReviewedCommit ||
+		len(trace.Associations) != 1 || len(trace.Associations[0].Checks) != 1 || trace.Associations[0].Checks[0].Status != "passed" {
+		t.Fatalf("scoped receipt did not trace final commit to reviewed tree and runner: %+v", trace)
+	}
+	query.Commit = plan.ReviewedCommit
+	reviewed, err := replacement.TraceDelivery(t.Context(), plan.ID, plan.PlanVersion, query)
+	requireWorkflowSuccess(t, err)
+	if reviewed.Reason != "delivery_commit_mismatch" {
+		t.Fatalf("reviewed SHA was accepted in place of scoped final SHA: %+v", reviewed)
 	}
 }
 

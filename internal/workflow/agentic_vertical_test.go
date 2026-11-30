@@ -21,6 +21,11 @@ import (
 )
 
 const (
+	agenticFixtureLegacyTestAtHead = "HEAD:legacy_test.go"
+	agenticFixtureResultAtHead     = "HEAD:result.go"
+)
+
+const (
 	agenticResultRequirement = "REQ-RESULT"
 )
 
@@ -71,9 +76,6 @@ func agenticFixtureCoding(ctx context.Context, in provider.Input, hooks provider
 	if preserveDebt {
 		checkID = "focused"
 	}
-	if err := os.WriteFile(filepath.Join(in.CWD, agenticResultFile), []byte("package result\n\nfunc Result() bool {\n\treturn false\n}\n"), 0600); err != nil {
-		return provider.Output{}, err
-	}
 	test := "package result\n\nimport \"testing\"\n\nfunc TestResult(t *testing.T) {\n\tif !Result() {\n\t\tt.Fatal(\"Result must return true\")\n\t}\n}\n"
 	if err := os.WriteFile(filepath.Join(in.CWD, agenticRegressionFile), []byte(test), 0600); err != nil {
 		return provider.Output{}, err
@@ -93,7 +95,107 @@ func agenticFixtureCoding(ctx context.Context, in provider.Input, hooks provider
 }
 
 func TestAgenticWorkflowCompletesWithoutGitHubCLI(t *testing.T) {
-	testAgenticWorkflow(t, false)
+	if runtime.GOOS != "darwin" {
+		testAgenticWorkflow(t, false)
+		return
+	}
+	run := nativeAgenticReviewCandidate(t)
+	run.finishDelivery(t)
+}
+
+type nativeAgenticRun struct {
+	engine     *Engine
+	task       model.ExecutionPlan
+	project    model.Project
+	marker     string
+	head, tree string
+}
+
+// The native local workflow qualifies Qlty and retains the standalone proof
+// required for review and delivery. Its test-first broker and ACP peers run
+// through the same supervised entry points used by approved ideas.
+func nativeAgenticReviewCandidate(t *testing.T) nativeAgenticRun {
+	t.Helper()
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "gh-called")
+	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\n' invoked >> '"+marker+"'\nexit 97\n"), 0700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	e, idea := approvedIdeaPlannerFixture(t)
+	e.GitHub = github.CLI{}
+	_, draft, project := nativeCodingPlanForIdea(t, e, idea, nil, nil, false)
+	e.dispatch(t.Context())
+	e.background.Wait()
+	verified := assertNativeCodingCandidate(t, e, project, draft)
+	candidate, _ := localStoredTask(t, e, draft.ID)
+	return nativeAgenticRun{engine: e, task: candidate, project: project, marker: marker, head: verified.CandidateCommit, tree: verified.CandidateTree}
+}
+
+func (run nativeAgenticRun) finishDelivery(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	for range 5 {
+		task, _ := localStoredTask(t, run.engine, run.task.ID)
+		if task.Stage == "complete" {
+			run.assertDelivery(t, task)
+			return
+		}
+		requireWorkflowSuccess(t, run.engine.Step(ctx, task.ID))
+	}
+	task, _ := localStoredTask(t, run.engine, run.task.ID)
+	t.Fatalf("workflow stopped before local delivery: stage=%s error=%q", task.Stage, task.Error)
+}
+
+func (run nativeAgenticRun) assertDelivery(t *testing.T, done model.ExecutionPlan) {
+	t.Helper()
+	delivery := done.Delivery
+	if delivery == nil || delivery.Stage != "complete" {
+		t.Fatalf("local delivery receipt missing: %+v", delivery)
+	}
+	if delivery.ReviewedCommit != run.head || delivery.Tree != run.tree || delivery.VerificationID != done.VerificationID {
+		t.Fatalf("delivery changed the verified candidate: commit=%s tree=%s verification=%s, want commit=%s tree=%s verification=%s",
+			delivery.ReviewedCommit, delivery.Tree, delivery.VerificationID, run.head, run.tree, done.VerificationID)
+	}
+	// Review may request fresh verification of the same immutable candidate.
+	// Validate the proof named by the delivery receipt against the original tree.
+	row, err := run.engine.Store.Get(t.Context(), "verification", delivery.VerificationID)
+	requireWorkflowSuccess(t, err)
+	saved, err := store.Decode[savedReviewRunnerReport](row)
+	requireWorkflowSuccess(t, err)
+	if saved.Stage != "complete" || !saved.Report.Passed || saved.Manifest.CandidateCommit != run.head || saved.Manifest.CandidateTree != run.tree {
+		t.Fatalf("delivery did not retain successful verification of the exact candidate: %+v", saved.Provenance)
+	}
+	requireWorkflowSuccess(t, saved.Report.Validate(saved.Manifest))
+	attemptRow, err := run.engine.Store.Get(t.Context(), "sessions", done.LastAttemptID)
+	requireWorkflowSuccess(t, err)
+	attempt, err := store.Decode[model.Attempt](attemptRow)
+	requireWorkflowSuccess(t, err)
+	_, prompt, err := run.engine.Store.Artifact(t.Context(), attempt.PromptArtifact)
+	requireWorkflowSuccess(t, err)
+	for _, expected := range []string{"REQ-RESULT", delivery.VerificationID, run.head, "No remote operations."} {
+		if !strings.Contains(string(prompt), expected) {
+			t.Fatalf("Finalizer prompt omitted %q", expected)
+		}
+	}
+	if attempt.Role != "finalizer" || strings.Contains(string(prompt), "create PR") {
+		t.Fatalf("local delivery used an unexpected Finalizer contract: %s", attempt.Role)
+	}
+	if got := submissionGit(t, delivery.Worktree, submissionRevParse, "HEAD^{tree}"); got != run.tree {
+		t.Fatalf("Finalizer worktree has tree %s, want %s", got, run.tree)
+	}
+	ref := submissionGit(t, run.project.Path, submissionRevParse, "refs/heads/"+delivery.Branch)
+	if ref != delivery.DeliveryCommit || submissionGit(t, run.project.Path, submissionRevParse, ref+"^{tree}") != run.tree {
+		t.Fatal("published local ref differs from the exact reviewed tree")
+	}
+	if _, err := os.Stat(run.marker); !os.IsNotExist(err) {
+		t.Fatalf("Agentic workflow invoked GitHub CLI: %v", err)
+	}
+	publications, err := run.engine.Store.List(t.Context(), "publications")
+	if err != nil || len(publications) != 0 || done.PR != "" {
+		t.Fatalf("local delivery attempted remote publication: PR=%q records=%d err=%v", done.PR, len(publications), err)
+	}
+	if got := submissionGit(t, run.project.Path, submissionRevParse, "HEAD"); got != run.task.Base {
+		t.Fatalf("local delivery moved the original checkout: %s", got)
+	}
 }
 
 func TestAgenticWorkflowPreservesExistingTestDebt(t *testing.T) {
@@ -224,17 +326,37 @@ func (f *agenticWorkflowFixture) verifyExistingTestDebtBlocksAcceptance() {
 	if blocked.Stage != "repair" || blocked.ChecksPassed || blocked.ReviewID != "" || blocked.Delivery != nil || blocked.VerificationID == "" {
 		t.Fatalf("failed configured test did not block review and local finalization: %+v", blocked)
 	}
-	record, err := engine.Store.Get(ctx, "verification", blocked.VerificationID)
-	if err != nil {
-		t.Fatal(err)
+	f.assertPreservedTestDebt(blocked)
+	assertNoFixtureReview(t, f, f.task.ID)
+	f.adapter.mu.Lock()
+	finalizerPrompt := f.adapter.prompt
+	f.adapter.mu.Unlock()
+	if finalizerPrompt != "" {
+		t.Fatalf("finalizer ran despite failed configured test: %q", finalizerPrompt)
 	}
+	legacySource := submissionGit(t, f.repo, "show", agenticFixtureLegacyTestAtHead)
+	if got := submissionGit(t, blocked.Worktree, "show", agenticFixtureLegacyTestAtHead); got != legacySource {
+		t.Fatal("candidate removed or changed the pre-existing failing test")
+	}
+	if got := submissionGit(t, blocked.Worktree, "show", agenticFixtureResultAtHead); !strings.Contains(got, "return true") {
+		t.Fatalf("candidate implementation state was not preserved: %s", got)
+	}
+	if got := submissionGit(t, f.repo, "show", agenticFixtureResultAtHead); !strings.Contains(got, "return false") {
+		t.Fatalf("coding changed original checkout: %s", got)
+	}
+	f.verifyTDD(blocked)
+}
+
+func (f *agenticWorkflowFixture) assertPreservedTestDebt(blocked model.ExecutionPlan) {
+	t, ctx, engine := f.t, f.ctx, f.e
+	t.Helper()
+	record, err := engine.Store.Get(ctx, "verification", blocked.VerificationID)
+	requireWorkflowSuccess(t, err)
 	var evidence struct {
 		Stage  string              `json:"stage"`
 		Report verification.Report `json:"report"`
 	}
-	if err := json.Unmarshal(record.Data, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	requireWorkflowSuccess(t, json.Unmarshal(record.Data, &evidence))
 	if evidence.Stage != "failed" || evidence.Report.Passed {
 		t.Fatalf("configured test failure was not retained in verification evidence: %+v", evidence)
 	}
@@ -253,36 +375,6 @@ func (f *agenticWorkflowFixture) verifyExistingTestDebtBlocksAcceptance() {
 	if err != nil || !strings.Contains(string(rawOutput), "TestLegacyDebt") {
 		t.Fatalf("full failed-test evidence was not retained: err=%v output=%q", err, rawOutput)
 	}
-	reviews, err := engine.Store.List(ctx, "reviews")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, saved := range reviews {
-		review, err := store.Decode[model.Review](saved)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if review.Provenance != nil && review.Provenance.Task == f.task.ID {
-			t.Fatalf("reviewer ran despite failed configured test: %+v", review)
-		}
-	}
-	f.adapter.mu.Lock()
-	finalizerPrompt := f.adapter.prompt
-	f.adapter.mu.Unlock()
-	if finalizerPrompt != "" {
-		t.Fatalf("finalizer ran despite failed configured test: %q", finalizerPrompt)
-	}
-	legacySource := submissionGit(t, f.repo, "show", "HEAD:legacy_test.go")
-	if got := submissionGit(t, blocked.Worktree, "show", "HEAD:legacy_test.go"); got != legacySource {
-		t.Fatal("candidate removed or changed the pre-existing failing test")
-	}
-	if got := submissionGit(t, blocked.Worktree, "show", "HEAD:result.go"); !strings.Contains(got, "return true") {
-		t.Fatalf("candidate implementation state was not preserved: %s", got)
-	}
-	if got := submissionGit(t, f.repo, "show", "HEAD:result.go"); !strings.Contains(got, "return false") {
-		t.Fatalf("coding changed original checkout: %s", got)
-	}
-	f.verifyTDD(blocked)
 }
 
 type agenticWorkflowFixture struct {
@@ -532,7 +624,7 @@ func (f *agenticWorkflowFixture) verifyTDD(done model.ExecutionPlan) {
 	if f.debt {
 		f.verifyDebtTDDPair(red, green)
 	}
-	if f.debt && submissionGit(t, done.Worktree, "show", "HEAD:legacy_test.go") != submissionGit(t, f.repo, "show", "HEAD:legacy_test.go") {
+	if f.debt && submissionGit(t, done.Worktree, "show", agenticFixtureLegacyTestAtHead) != submissionGit(t, f.repo, "show", agenticFixtureLegacyTestAtHead) {
 		t.Fatal("submission changed unrelated failing test")
 	}
 }
@@ -588,7 +680,7 @@ func (f *agenticWorkflowFixture) reconcile(done model.ExecutionPlan) {
 	if contents, err := os.ReadFile(f.marker); !os.IsNotExist(err) {
 		t.Fatalf("Agentic workflow invoked gh: %s %v", contents, err)
 	}
-	if got := submissionGit(t, f.repo, "show", "HEAD:result.go"); !strings.Contains(got, "return false") {
+	if got := submissionGit(t, f.repo, "show", agenticFixtureResultAtHead); !strings.Contains(got, "return false") {
 		t.Fatal("coding modified original checkout")
 	}
 }

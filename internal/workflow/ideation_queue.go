@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"time"
+
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
@@ -40,19 +41,9 @@ func (e *Engine) dispatchQueuedIdeation(ctx context.Context) {
 
 func (e *Engine) runQueuedIdeation(ctx context.Context, project model.Project, record model.Record, key string, fence int64) error {
 	ctx = store.WithLeaseFence(ctx, key, store.Lease{Owner: e.owner, Fence: fence})
-	current, err := e.Store.Get(ctx, "operations", record.ID)
+	op, err := e.loadQueuedIdeation(ctx, record)
 	if err != nil {
 		return err
-	}
-	if current.Version != record.Version {
-		return store.ErrConflict
-	}
-	op, err := store.Decode[model.Operation](current)
-	if err != nil {
-		return err
-	}
-	if op.Stage != "queued" {
-		return store.ErrConflict
 	}
 	var guards []store.Change
 	registration, err := e.registrationIdeation(ctx, record.ID, op)
@@ -101,6 +92,24 @@ func (e *Engine) runQueuedIdeation(ctx context.Context, project model.Project, r
 	return e.finishQueuedIdeation(ctx, record.ID, failure)
 }
 
+func (e *Engine) loadQueuedIdeation(ctx context.Context, record model.Record) (model.Operation, error) {
+	current, err := e.Store.Get(ctx, "operations", record.ID)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	if current.Version != record.Version {
+		return model.Operation{}, store.ErrConflict
+	}
+	op, err := store.Decode[model.Operation](current)
+	if err != nil {
+		return model.Operation{}, err
+	}
+	if op.Stage != "queued" {
+		return model.Operation{}, store.ErrConflict
+	}
+	return op, nil
+}
+
 func (e *Engine) finishQueuedIdeation(ctx context.Context, id string, failure error) error {
 	latest, err := e.Store.Get(context.WithoutCancel(ctx), "operations", id)
 	if err != nil {
@@ -113,9 +122,12 @@ func (e *Engine) finishQueuedIdeation(ctx context.Context, id string, failure er
 	if op.Owner != e.owner || op.Stage != "running" {
 		return store.ErrConflict
 	}
-	op.Stage = "complete"
+	op.Stage, op.Error, op.FailureKind = "complete", "", ""
 	if failure != nil {
 		op.Stage, op.Error = "failed", failure.Error()
+		if errors.Is(failure, errIncompleteIdeation) {
+			op.FailureKind = model.IdeationNoQualifyingDirection
+		}
 		var accepted int
 		if err := e.Store.DB.QueryRowContext(context.WithoutCancel(ctx), "SELECT count(*) FROM ideas WHERE run_id=?", id).Scan(&accepted); err != nil {
 			return err

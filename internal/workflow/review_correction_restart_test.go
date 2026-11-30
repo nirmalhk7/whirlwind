@@ -2,17 +2,19 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 )
 
-// Seed the candidate and review results, then exercise the real review
-// transition, persistence, restart recovery, and execution lease fence.
+// Seed the check evidence and run a deterministic Reviewer through the real
+// review path, then test transactional persistence, recovery and fencing.
 func TestReviewCorrectionSurvivesReopenedSQLite(t *testing.T) {
 	ctx := t.Context()
 	engine, task := localPlanFixture(t)
@@ -37,7 +39,25 @@ func TestReviewCorrectionSurvivesReopenedSQLite(t *testing.T) {
 	defer release()
 	step, err := engine.prepareStep(oldCtx, task.ID)
 	requireWorkflowSuccess(t, err)
-	rejected := model.Review{Adherence: &model.Adherence{Total: 1, Results: []model.RequirementResult{{ID: "REQ-RESULT", Status: "fail"}}}, Findings: []model.Finding{{ID: "missing-result", Message: "Implement the approved behavior", Blocking: true}}}
+	engine.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(_ context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {
+			if input.Role != "review" || input.Purpose != "primary" || !input.ReadOnly {
+				return provider.Output{}, errors.New("expected the primary read-only Reviewer")
+			}
+			text, err := json.Marshal(model.Review{
+				Requirements: []model.RequirementResult{{ID: "REQ-RESULT", Status: "fail", Explanation: "The result is missing."}},
+				Findings:     []model.Finding{{ID: "missing-result", Message: "Implement the approved behavior", Blocking: true}},
+				Summary:      "The candidate needs repair.",
+			})
+			return provider.Output{Text: string(text)}, err
+		})
+	}
+	rejected, commit, err := step.performReview()
+	requireWorkflowSuccess(t, err)
+	if commit != task.ReviewedCommit || rejected.Adherence == nil || rejected.Adherence.Accepted {
+		t.Fatalf("blocking review did not evaluate the seeded candidate: commit=%s review=%+v", commit, rejected)
+	}
+	requireWorkflowSuccess(t, step.ensureReadOnly(commit))
 	requireWorkflowSuccess(t, step.saveReview(rejected))
 	requireWorkflowSuccess(t, step.applyReview(rejected))
 	changes := append(step.pending, store.Change{Kind: "execution_plans", ID: task.ID, Value: step.task, Expected: step.record.Version})
@@ -61,12 +81,24 @@ func TestReviewCorrectionSurvivesReopenedSQLite(t *testing.T) {
 	requireWorkflowSuccess(t, engine.Store.Close())
 	resumedStore, err := store.Open(filepath.Join(engine.Root, "state.db"))
 	requireWorkflowSuccess(t, err)
-	defer resumedStore.Close()
+	defer func() { requireWorkflowSuccess(t, resumedStore.Close()) }()
 	replacement := New(resumedStore, engine.GitHub, engine.Root)
 	requireWorkflowSuccess(t, resumedStore.RecoverInterrupted(ctx, replacement.owner))
 	resumed, currentVersion := localStoredTask(t, replacement, task.ID)
 	if resumed.Stage != "repair" || resumed.ReviewID != step.task.ReviewID || resumed.PlanDocument.ApprovedHash != view.Hash || resumed.Progress == nil || resumed.Progress.BlockingFindings != 1 {
 		t.Fatalf("replacement lost correction or approval: %+v", resumed)
+	}
+	work := RoleWork{ProjectID: resumed.ProjectID, Queue: CodingQueue, PlanID: resumed.ID, Version: currentVersion}
+	requireWorkflowSuccess(t, replacement.PushRoleWork(ctx, work))
+	requireWorkflowSuccess(t, replacement.PushRoleWork(ctx, work))
+	for _, wrong := range []RoleWork{
+		{ProjectID: resumed.ProjectID, Queue: ReviewerQueue, PlanID: resumed.ID, Version: currentVersion},
+		{ProjectID: resumed.ProjectID, Queue: CodingQueue, PlanID: resumed.ID, Version: currentVersion - 1},
+		{ProjectID: "other-project", Queue: CodingQueue, PlanID: resumed.ID, Version: currentVersion},
+	} {
+		if err := replacement.PushRoleWork(ctx, wrong); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("accepted stale or misrouted push: %+v, %v", wrong, err)
+		}
 	}
 	_, err = resumedStore.Get(ctx, "findings", task.ID+":1:missing-result")
 	requireWorkflowSuccess(t, err)

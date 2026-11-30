@@ -44,6 +44,15 @@ CREATE TABLE IF NOT EXISTS issue_plans (
     PRIMARY KEY(repo, issue),
     FOREIGN KEY(plan_kind, plan_id) REFERENCES resources(kind, id) DEFERRABLE INITIALLY DEFERRED
 );
+CREATE TABLE IF NOT EXISTS project_role_memory (
+    project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK(role IN ('ideate','plan','code','review')),
+    version INTEGER NOT NULL CHECK(version > 0),
+    policy_hash TEXT NOT NULL,
+    policy_version INTEGER NOT NULL CHECK(policy_version >= 0),
+    lessons TEXT NOT NULL CHECK(json_valid(lessons) AND json_type(lessons) = 'array' AND json_array_length(lessons) <= 12 AND length(CAST(lessons AS BLOB)) <= 49152),
+    PRIMARY KEY(project_id, role)
+);
 CREATE TABLE IF NOT EXISTS leases (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
@@ -87,6 +96,9 @@ CREATE TABLE IF NOT EXISTS attempt_events (
     metadata TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata))
 );
 CREATE INDEX IF NOT EXISTS attempt_events_cursor ON attempt_events(attempt_id, sequence);
+-- Keep this predicate in sync with AttemptActionEvents in evidence.go.
+CREATE INDEX IF NOT EXISTS attempt_events_action_history ON attempt_events(attempt_id, sequence)
+    WHERE kind IN ('whirlwind/action_started','whirlwind/action_result','whirlwind/terminal/exit');
 CREATE TABLE IF NOT EXISTS proposals (
     project_id TEXT NOT NULL,
     id TEXT NOT NULL,

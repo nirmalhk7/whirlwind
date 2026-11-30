@@ -11,6 +11,8 @@ import (
 	"whirlwind/internal/store"
 )
 
+var errIncompleteIdeation = errors.New("ideation incomplete")
+
 func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, day string) error {
 	prompt, previous, snapshot, unchanged, err := e.prepareDiscovery(ctx, p)
 	if err != nil {
@@ -40,6 +42,10 @@ func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, d
 	}
 	saveErr := e.saveGeneratedDirections(ctx, p, day, directions, snapshot)
 	if err != nil {
+		// An interruption remains a run error even when useful ideas survived.
+		if errors.Is(saveErr, errIncompleteIdeation) {
+			return err
+		}
 		return errors.Join(err, saveErr)
 	}
 	return saveErr
@@ -49,7 +55,7 @@ func (e *Engine) pauseUnchangedIdeation(ctx context.Context, project model.Proje
 	if err := e.Store.SaveDirectionsForSlot(ctx, project.ID, day, ideationScheduleSlot(ctx, day), nil); err != nil {
 		return err
 	}
-	err := fmt.Errorf("ideation incomplete: no new evidence-backed directions; missing categories: %s", strings.Join(directionCategories, ", "))
+	err := fmt.Errorf("%w: no new evidence-backed directions; missing categories: %s", errIncompleteIdeation, strings.Join(directionCategories, ", "))
 	notice := e.Store.Notify(ctx, "", "ideation_paused", fmt.Sprintf("%s: %v", project.Name, err))
 	return errors.Join(err, notice)
 }
@@ -73,7 +79,7 @@ func (e *Engine) saveGeneratedDirections(ctx context.Context, p model.Project, d
 		return err
 	}
 	if missing := missingDirectionCategories(directions); len(missing) > 0 {
-		return fmt.Errorf("ideation incomplete: no worthwhile new direction for categories: %s", strings.Join(missing, ", "))
+		return fmt.Errorf("%w: no worthwhile new direction for categories: %s", errIncompleteIdeation, strings.Join(missing, ", "))
 	}
 	return validateCompleteDirections(directions)
 }
@@ -82,7 +88,11 @@ func (e *Engine) notifyGeneratedDirections(ctx context.Context, project model.Pr
 	if len(directions) > 0 {
 		message := fmt.Sprintf("%s: %d evidence-backed ideas await your selection", project.Name, len(directions))
 		if missing := missingDirectionCategories(directions); len(missing) > 0 {
-			message = fmt.Sprintf("%s: partial ideation saved; no worthwhile new direction for categories: %s", project.Name, strings.Join(missing, ", "))
+			noun := "ideas"
+			if len(directions) == 1 {
+				noun = "idea"
+			}
+			message = fmt.Sprintf("%s: partial ideation saved %d evidence-backed %s; no qualifying idea for %s", project.Name, len(directions), noun, strings.Join(missing, ", "))
 		}
 		return e.Store.Notify(ctx, "", "ideas_ready", message)
 	}
@@ -125,30 +135,30 @@ func newDirectionGenerationRequest(ctx context.Context, project model.Project, p
 }
 
 func (e *Engine) runDirectionRepairs(ctx context.Context, request directionGenerationRequest, maxAttempts int) ([]model.Direction, error) {
-	accepted := []model.Direction{}
-	if operationID(ctx) != "" {
-		var err error
-		accepted, err = e.acceptedRunDirections(ctx, request.runID)
-		if err != nil {
-			return nil, err
-		}
+	accepted, err := e.acceptedDirectionRepairs(ctx, request)
+	if err != nil {
+		return nil, err
 	}
+	return e.repairDirections(ctx, request, accepted, maxAttempts)
+}
+
+func (e *Engine) acceptedDirectionRepairs(ctx context.Context, request directionGenerationRequest) ([]model.Direction, error) {
+	if operationID(ctx) == "" {
+		return []model.Direction{}, nil
+	}
+	return e.acceptedRunDirections(ctx, request.runID)
+}
+
+func (e *Engine) repairDirections(ctx context.Context, request directionGenerationRequest, accepted []model.Direction, maxAttempts int) ([]model.Direction, error) {
 	var rejected error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if len(missingDirectionCategories(accepted)) == 0 {
-			return accepted, nil
-		}
+	for attempt := 0; attempt < maxAttempts && len(missingDirectionCategories(accepted)) != 0; attempt++ {
 		request.accepted = accepted
 		request.attempt = attempt
-		if operationID(ctx) != "" {
-			var err error
-			request.candidateIDs, err = e.reserveDirectionCandidates(ctx, request.runID, accepted)
+		if err := e.reserveRepairCandidates(ctx, &request); err != nil {
 			if exhaustedCandidateAllowance(err) {
 				return accepted, nil
 			}
-			if err != nil {
-				return accepted, err
-			}
+			return accepted, err
 		}
 		directions, nextRejection, done, err := e.runDirectionRepairAttempt(ctx, request, rejected)
 		if err != nil {
@@ -166,6 +176,15 @@ func (e *Engine) runDirectionRepairs(ctx context.Context, request directionGener
 		rejected = nextRejection
 	}
 	return accepted, nil
+}
+
+func (e *Engine) reserveRepairCandidates(ctx context.Context, request *directionGenerationRequest) error {
+	if operationID(ctx) == "" {
+		return nil
+	}
+	var err error
+	request.candidateIDs, err = e.reserveDirectionCandidates(ctx, request.runID, request.accepted)
+	return err
 }
 
 func (e *Engine) runDirectionRepairAttempt(ctx context.Context, request directionGenerationRequest, rejected error) ([]model.Direction, error, bool, error) {
@@ -197,12 +216,46 @@ type directionGenerationRequest struct {
 }
 
 func (e *Engine) generateDirectionAttempt(ctx context.Context, request directionGenerationRequest, rejected error) ([]model.Direction, error, bool, error) {
+	recovered, pending, err := e.loadReservedDirectionCandidates(ctx, request.candidateIDs)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	durable := operationID(ctx) != ""
+	if durable && len(pending) == 0 {
+		return e.validateDirectionAttempt(ctx, request, recovered)
+	}
+	input := request.generationPrompt(durable, pending, rejected)
+	out, err := e.agent(ctx, request.project, model.ExecutionPlan{ID: request.budgetTaskID, Issue: model.Issue{Title: "innovation"}}, provider.Input{Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: input, ReadOnly: true})
+	if err != nil {
+		return nil, nil, false, err
+	}
+	directions, err := decodeGeneratedIdeas(out.Text)
+	if err != nil {
+		if len(recovered) > 0 {
+			return e.validateDirectionAttempt(ctx, request, recovered)
+		}
+		return nil, err, false, nil
+	}
+	if durable {
+		directions = reservedDirectionsOnly(directions, pending)
+	}
+	request.bindGeneratedDirections(directions)
+	if durable {
+		generated := request.generatedCandidateRecords(directions, pending)
+		if err := e.Store.RecordGeneratedIdeaCandidates(ctx, generated); err != nil {
+			return nil, nil, false, err
+		}
+	}
+	return e.validateDirectionAttempt(ctx, request, append(recovered, directions...))
+}
+
+func (e *Engine) loadReservedDirectionCandidates(ctx context.Context, candidateIDs map[string]string) ([]model.Direction, map[string]string, error) {
 	var recovered []model.Direction
 	pending := map[string]string{}
-	for category, id := range request.candidateIDs {
+	for category, id := range candidateIDs {
 		candidate, generated, err := e.Store.GeneratedIdeaCandidate(ctx, id)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, nil, err
 		}
 		if generated {
 			recovered = append(recovered, candidate)
@@ -210,11 +263,12 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 			pending[category] = id
 		}
 	}
-	if operationID(ctx) != "" && len(pending) == 0 {
-		return e.validateDirectionAttempt(ctx, request, recovered)
-	}
+	return recovered, pending, nil
+}
+
+func (request directionGenerationRequest) generationPrompt(durable bool, pending map[string]string, rejected error) string {
 	input := request.prompt
-	if operationID(ctx) != "" {
+	if durable {
 		var allowed []string
 		for _, category := range directionCategories {
 			if pending[category] != "" {
@@ -229,50 +283,40 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	if len(request.accepted) > 0 {
 		input += "\nAlready accepted proposals to preserve verbatim: " + jsonText(request.accepted) + "\nGenerate candidates only for the missing categories: " + strings.Join(missingDirectionCategories(request.accepted), ", ")
 	}
-	out, err := e.agent(ctx, request.project, model.ExecutionPlan{ID: request.budgetTaskID, Issue: model.Issue{Title: "innovation"}}, provider.Input{Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: input, ReadOnly: true})
-	if err != nil {
-		return nil, nil, false, err
-	}
-	directions, err := decodeGeneratedIdeas(out.Text)
-	if err != nil {
-		if len(recovered) > 0 {
-			return e.validateDirectionAttempt(ctx, request, recovered)
+	return input
+}
+
+func reservedDirectionsOnly(directions []model.Direction, pending map[string]string) []model.Direction {
+	eligible := directions[:0]
+	for _, direction := range directions {
+		if pending[direction.Category] != "" {
+			eligible = append(eligible, direction)
 		}
-		return nil, err, false, nil
 	}
-	if operationID(ctx) != "" {
-		eligible := directions[:0]
-		for _, direction := range directions {
-			if pending[direction.Category] != "" {
-				eligible = append(eligible, direction)
-			}
-		}
-		directions = eligible
-	}
+	return eligible
+}
+
+func (request directionGenerationRequest) bindGeneratedDirections(directions []model.Direction) {
 	for n := range directions {
 		directions[n].ProjectID = request.project.ID
 		if id := request.candidateIDs[directions[n].Category]; id != "" {
 			directions[n].ID = id
 		}
 	}
-	if operationID(ctx) != "" {
-		generated := map[string]model.Direction{}
-		for _, direction := range directions {
-			if id := request.candidateIDs[direction.Category]; id != "" {
-				if _, exists := generated[id]; !exists {
-					generated[id] = direction
-				}
-			}
-		}
-		for category, id := range pending {
-			if _, exists := generated[id]; !exists {
-				generated[id] = model.Direction{ID: id, ProjectID: request.project.ID, Category: category}
-			}
-		}
-		if err := e.Store.RecordGeneratedIdeaCandidates(ctx, generated); err != nil {
-			return nil, nil, false, err
+}
+
+func (request directionGenerationRequest) generatedCandidateRecords(directions []model.Direction, pending map[string]string) map[string]model.Direction {
+	generated := map[string]model.Direction{}
+	for _, direction := range directions {
+		id := request.candidateIDs[direction.Category]
+		if _, exists := generated[id]; id != "" && !exists {
+			generated[id] = direction
 		}
 	}
-	directions = append(recovered, directions...)
-	return e.validateDirectionAttempt(ctx, request, directions)
+	for category, id := range pending {
+		if _, exists := generated[id]; !exists {
+			generated[id] = model.Direction{ID: id, ProjectID: request.project.ID, Category: category}
+		}
+	}
+	return generated
 }

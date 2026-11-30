@@ -18,7 +18,7 @@ Every agent executes in nono in its own Git worktree. Read-only roles remain rea
 
 ## Directions, plans, and approval
 
-Each ideation run handles one project and proposes Expand, Optimize, Harden, and Simplify directions. Proposals use current repository or authorized integration evidence and bounded proposal history. Uniqueness comparison is deferred: historical similarity does not reject a proposal or draft edit, and repeated ideas are allowed. Content validation and partial-result reporting remain.
+Each ideation run handles one project and looks for ideas across Expand, Optimize, Harden, and Simplify. It saves up to one qualifying proposal per direction using current repository or authorized integration evidence and bounded proposal history. The dashboard shows how many ideas were saved, including partial and empty results, and reports provider or runtime failures separately. Each saved idea can be approved independently. Uniqueness comparison remains deferred, so a proposal or draft edit can repeat an earlier idea.
 
 Selecting and approving a direction starts planning. The planner writes a collision-safe Markdown file under `~/.whirlwind/plans/` with scope, exclusions, implementation steps, stable requirement IDs, evidence methods, plan checks, and repository test/build commands. The completed document requires separate human approval in the dashboard before coding starts.
 

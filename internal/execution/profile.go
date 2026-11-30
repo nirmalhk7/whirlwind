@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+
 	"whirlwind/internal/model"
 )
 
@@ -30,7 +31,13 @@ type MCPBroker struct {
 	Host       string `json:"host"`
 	Path       string `json:"path"`
 }
+type FrozenQltyRuntime struct {
+	ApprovedRoot string   `json:"approved_root,omitempty"`
+	Locks        []string `json:"locks,omitempty"`
+}
+
 type Profile struct {
+	FrozenQltyRuntime   *FrozenQltyRuntime                 `json:"frozen_qlty_runtime,omitempty"`
 	ProtectedFiles      []string                           `json:"protected_files,omitempty"`
 	LifecycleHook       *lifecycleHook                     `json:"lifecycle_hook,omitempty"`
 	Credentials         map[string]model.NetworkCredential `json:"credentials,omitempty"`
