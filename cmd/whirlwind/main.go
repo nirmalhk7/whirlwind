@@ -26,6 +26,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if config.preflight {
+		return config.checkPrerequisites()
+	}
 	s, lock, err := config.openState()
 	if err != nil {
 		return err

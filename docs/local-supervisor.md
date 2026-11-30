@@ -6,6 +6,8 @@ See [seeded terminal acceptance](seeded-terminal-acceptance.md) to verify human 
 
 ## Start
 
+Run `./bin/whirlwind doctor` to check Go, the selected state paths and parity identity, and the selected settings YAML (or its parent directory for first-start seeding). The preflight compiles the Go checker and leaves state and settings untouched. Supervisor startup, the verifier build, private socket connectivity, and native sandbox/provider readiness remain unverified.
+
 ```sh
 ./bin/whirlwind start
 ./bin/whirlwind dashboard

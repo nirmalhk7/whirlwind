@@ -8,6 +8,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
@@ -122,6 +123,71 @@ test("help and invalid commands describe the local terminal supervisor", async (
   assert.match(help.output, /private local socket/i);
   assert.equal((await run("wat")).code, 1);
   assert.equal((await run("start", "--typo")).code, 1);
+});
+
+test("doctor checks disposable state and selected YAML without starting the supervisor", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ww-doctor-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const data = join(directory, "state");
+  const settings = join(directory, "chosen.yaml");
+  const env = {
+    ...process.env,
+    WHIRLWIND_ROOT: repo,
+    WHIRLWIND_DATA_DIR: data,
+    WHIRLWIND_SETTINGS_FILE: settings,
+  };
+  const doctor = (dataPath = data, settingsPath = settings) =>
+    exec(entry, ["doctor"], {
+      cwd: directory,
+      env: { ...env, WHIRLWIND_DATA_DIR: dataPath, WHIRLWIND_SETTINGS_FILE: settingsPath },
+      timeout: 330_000,
+    });
+
+  const yaml = "version: 1\nworkers: {}\nproviders: []\nagents: {}\n";
+  await mkdir(data);
+  await writeFile(settings, yaml);
+  const { stdout } = await doctor();
+  assert.match(stdout, /OK Go toolchain/);
+  assert.match(stdout, /OK State paths and parity identity check/);
+  assert.ok(stdout.includes(`OK Selected settings ${settings}: YAML validated`));
+  assert.match(stdout, /UNCHECKED Supervisor readiness.*private socket/);
+  assert.match(stdout, /UNCHECKED Native execution readiness/);
+  assert.deepEqual(await readdir(data), []);
+  assert.equal(await readFile(settings, "utf8"), yaml);
+
+  await assert.rejects(doctor(settings), (error) => {
+    assert.equal(error.code, 1);
+    assert.ok(error.stderr.includes(`state paths for ${settings}`));
+    assert.match(error.stderr, /must be a directory/);
+    return true;
+  });
+
+  const invalid = "version: 1\nworkers: [\n";
+  await writeFile(settings, invalid);
+  await assert.rejects(doctor(), (error) => {
+    assert.equal(error.code, 1);
+    assert.ok(error.stderr.includes(`selected settings ${settings}`));
+    assert.match(error.stderr, /yaml:/);
+    assert.match(error.stdout, /OK State paths and parity identity check/);
+    return true;
+  });
+  assert.equal(await readFile(settings, "utf8"), invalid);
+  assert.deepEqual(await readdir(data), []);
+
+  const missing = join(directory, "not-seeded.yaml");
+  const absentState = join(directory, "nested", "state");
+  const absent = await doctor(absentState, missing);
+  assert.match(absent.stdout, /file absent, parent directory is writable for first-start seeding/);
+  await assert.rejects(access(missing), { code: "ENOENT" });
+  await assert.rejects(access(absentState), { code: "ENOENT" });
+
+  await writeFile(join(data, "whirlwind.db"), "legacy fixture");
+  await assert.rejects(doctor(data, missing), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /state directory predates parity-v1/);
+    return true;
+  });
+  assert.deepEqual(await readdir(data), ["whirlwind.db"]);
 });
 
 test("start, status, restart and stop manage the durable local supervisor", async (t) => {

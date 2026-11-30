@@ -172,17 +172,39 @@ async function projectPolicy(args) {
 async function doctor() {
   const config = await localConfiguration();
   console.log(
-    `Checkout: ${config.root}\nData: ${config.data}\nSupervisor socket: ${config.socket}`,
+    `Checkout: ${config.root}\nData: ${config.data}\nSettings: ${config.settings}\nSupervisor socket: ${config.socket}`,
   );
+  console.log("UNCHECKED Supervisor readiness (startup, verifier build and private socket)");
+  console.log("UNCHECKED Native execution readiness (sandbox and provider)");
   try {
-    console.log(
-      (await exec("go", ["version"], { cwd: config.root, timeout: 15000 })).stdout.trim(),
-    );
+    const { stdout } = await exec("go", ["version"], { cwd: config.root, timeout: 15000 });
+    console.log(`OK Go toolchain: ${stdout.trim()}`);
   } catch {
     console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod.");
     return 1;
   }
-  console.log("OK Local supervisor can start without browser or frontend dependencies.");
+  try {
+    const { stdout } = await exec(
+      "go",
+      [
+        "run",
+        "./cmd/whirlwind",
+        "--check-prerequisites",
+        "--data",
+        config.data,
+        "--settings",
+        config.settings,
+      ],
+      { cwd: config.root, timeout: 300_000 },
+    );
+    console.log(stdout.trim());
+  } catch (error) {
+    if (error.stdout?.trim()) console.log(error.stdout.trim());
+    console.error(
+      `FAIL Local supervisor prerequisite check: ${error.stderr?.trim() || error.message}`,
+    );
+    return 1;
+  }
   return 0;
 }
 

@@ -11,7 +11,7 @@ import (
 
 type config struct {
 	data, bridge, settings string
-	supervisor             bool
+	supervisor, preflight  bool
 }
 
 const settingsFileName = "settings.yaml"
@@ -24,6 +24,7 @@ func readConfig() (config, error) {
 	bridge := flag.String("claude-bridge", "bridges/claude/bridge.mjs", "Claude SDK bridge path")
 	settings := flag.String("settings", defaultSettingsFile(), "authoritative settings.yaml path")
 	supervisor := flag.Bool("supervisor", true, "compatibility flag; Whirlwind always runs the durable local supervisor")
+	preflight := flag.Bool("check-prerequisites", false, "check local state paths and settings without starting the supervisor")
 	flag.Parse()
 	absolute, err := filepath.Abs(*data)
 	if err != nil {
@@ -38,7 +39,7 @@ func readConfig() (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	return config{data: *data, bridge: *bridge, settings: settingsPath, supervisor: *supervisor}, nil
+	return config{data: *data, bridge: *bridge, settings: settingsPath, supervisor: *supervisor, preflight: *preflight}, nil
 }
 func defaultData() string {
 	if value := os.Getenv("WHIRLWIND_DATA_DIR"); value != "" {
