@@ -22,6 +22,7 @@ type agentRun struct {
 	ideationMemoryQuery  string
 	providers            []model.Provider
 	index                ctxengine.Index
+	contextPackKey       string
 	resumeSource         string
 	previousAttempt      string
 	fallbackReason       string

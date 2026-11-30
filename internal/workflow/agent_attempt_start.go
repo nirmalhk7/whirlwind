@@ -192,6 +192,7 @@ func (a *agentAttempt) captureInput() error {
 	if err != nil {
 		return err
 	}
+	a.state.ContextPackKey = a.contextPackKey
 	a.state.PromptArtifact = prompt.ID
 	a.state.InputArtifact = config.ID
 	return nil

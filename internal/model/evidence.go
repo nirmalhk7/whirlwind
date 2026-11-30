@@ -149,6 +149,7 @@ type Attempt struct {
 	Finished              bool            `json:"finished"`
 	Status                string          `json:"status"`
 	Owner                 string          `json:"owner"`
+	ContextPackKey        string          `json:"context_pack_key,omitempty"`
 	ContextCommit         string          `json:"context_commit"`
 	ContextIndexVersion   int             `json:"context_index_version"`
 	PolicyHash            string          `json:"policy_hash"`

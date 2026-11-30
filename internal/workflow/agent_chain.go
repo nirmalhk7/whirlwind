@@ -115,7 +115,6 @@ func (a *agentRun) executeRouteChoice(source model.Provider, choice model.AgentC
 
 func (a *agentRun) fallbackChoice(err error, wait *AdmissionWait) routeChoiceOutcome {
 	a.fallbackReason = err.Error()
-	a.input.Prompt += "\nPrevious provider unavailable. Continue existing worktree from handoff; preserve completed work.\n" + jsonText(a.task.Handoff)
 	return routeChoiceOutcome{failure: err, wait: wait, continueRouting: true}
 }
 
