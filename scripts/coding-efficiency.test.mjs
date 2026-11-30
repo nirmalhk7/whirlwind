@@ -341,3 +341,62 @@ test("held-out changes require complete independent evidence on both snapshots",
   assert.equal(quality("fail", check("empty-list", "pass")), "both_verified_same_held_out");
   assert.equal(quality("pass", check("empty-list", "pass", false)), "both_verified");
 });
+
+test("post-review observations alone cannot establish the earlier passing candidate", () => {
+  const id = "subtotal-rounding";
+  const early = snapshot(2, "b", "pass", {
+    held_out: [check("fractional-subtotal", "pass")],
+    usage: usage(90),
+  });
+  const reviewed = snapshot(3, "c", "pass", {
+    held_out: [check("fractional-subtotal", "fail")],
+  });
+  const final = snapshot(4, "d", "pass", {
+    held_out: [check("fractional-subtotal", "fail")],
+  });
+  const input = (snapshots, history_complete) => ({
+    version: 1,
+    attempts: [attempt(id)],
+    observations: [
+      series(id, snapshots, { history_complete, held_out_cases: ["fractional-subtotal"] }),
+    ],
+    usage_reports: [{ plan_id: "widgets", entries: [ledger(id, 150)] }],
+  });
+  const replay = (bundle) => {
+    const run = spawnSync(process.execPath, [cli, "eval", "coding-efficiency", "-"], {
+      input: JSON.stringify(bundle),
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const report = JSON.parse(run.stdout);
+    assert.deepEqual(report, buildCodingEfficiency(bundle));
+    return report;
+  };
+
+  const sparse = replay(input([reviewed, final], false));
+  const observed = result(sparse, id);
+  assert.equal(observed.history, "first_observed_only");
+  assert.deepEqual(observed.first_observed_passing.identity, reviewed.identity);
+  assert.deepEqual(observed.final.identity, final.identity);
+  assert.equal(observed.final.verified, true);
+  assert.equal(observed.comparison, undefined);
+  assert.equal(observed.quality, undefined);
+  assert.equal(observed.snapshot_lag_ms, undefined);
+  assert.equal(observed.coding_usage_delta, undefined);
+  assert.deepEqual(observed.coding_attempt_usage, { total_tokens: 150 });
+  assert.equal(sparse.summary.paired_attempts, 0);
+
+  const complete = replay(
+    input([snapshot(1, "a", "fail"), early, reviewed, { ...final, usage: usage(130) }], true),
+  );
+  const paired = result(complete, id);
+  assert.equal(paired.history, "first_verified");
+  assert.deepEqual(paired.first_observed_passing.identity, early.identity);
+  assert.deepEqual(paired.final.identity, final.identity);
+  assert.equal(paired.final.verified, true);
+  assert.equal(paired.comparison, "paired");
+  assert.equal(paired.quality, "regressed_held_out");
+  assert.equal(paired.snapshot_lag_ms, 10000);
+  assert.deepEqual(paired.coding_usage_delta.delta, { total_tokens: 40 });
+  assert.equal(complete.summary.paired_attempts, 1);
+});
