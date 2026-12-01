@@ -1,16 +1,37 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { localConfiguration } from "./local-supervisor.mjs";
 
 const exec = promisify(execFile);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const entry = fileURLToPath(new URL("../bin/whirlwind", import.meta.url));
+
+test("socket identity follows state directory aliases before and after creation", async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), "ww-socket-path-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const canonical = await realpath(scratch);
+  const alias = join(canonical, "state alias");
+  await symlink(canonical, alias);
+  const configuration = (data) =>
+    localConfiguration({ WHIRLWIND_ROOT: canonical, WHIRLWIND_DATA_DIR: data });
+  const data = join(canonical, "new state", "nested");
+  const relativeAlias = join("state alias", "new state", "nested");
+  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const socket = join("/tmp", `whirlwind-${process.getuid()}`, `${key}.sock`);
+
+  assert.equal((await configuration(relativeAlias)).socket, socket);
+  await mkdir(join(canonical, relativeAlias), { recursive: true });
+  assert.equal((await configuration(relativeAlias)).socket, socket);
+  assert.equal((await configuration(data)).socket, socket);
+  assert.notEqual((await configuration("other state")).socket, socket);
+});
 
 function mockSupervisor(scenario) {
   net.createConnection = () => {

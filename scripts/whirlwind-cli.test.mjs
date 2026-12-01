@@ -9,6 +9,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -213,6 +214,37 @@ test("start, status, restart and stop manage the durable local supervisor", asyn
   await waitGone(second.pid);
   assert.equal((await run("status")).code, 1);
   await assert.rejects(access(join(data, "control/supervisor.json")), { code: "ENOENT" });
+});
+
+test("state-directory aliases reach the same shipped supervisor", async (t) => {
+  const { run, runAt, env, data } = await fixture(t);
+  const scratch = await mkdtemp(join(tmpdir(), "ww-data-alias-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const alias = join(scratch, "state alias");
+  await symlink(data, alias);
+  await writeFile(
+    env.WHIRLWIND_SETTINGS_FILE,
+    "version: 1\nworkers: {stopped: true}\nproviders: []\nagents: {}\n",
+  );
+  const throughAlias = (...args) => runAt(entry, { ...env, WHIRLWIND_DATA_DIR: alias }, ...args);
+  const statePath = join(data, "control/supervisor.json");
+
+  const started = await run("start");
+  assert.equal(started.code, 0, started.output);
+  const ownership = await readFile(statePath, "utf8");
+  for (const status of [await run("status"), await throughAlias("status")]) {
+    assert.equal(status.code, 0, status.output);
+    assert.match(status.output, /supervisor: running/);
+  }
+  const repeated = await throughAlias("start");
+  assert.equal(repeated.code, 0, repeated.output);
+  assert.match(repeated.output, /supervisor is already running/);
+  assert.equal(await readFile(statePath, "utf8"), ownership);
+
+  const stopped = await throughAlias("stop");
+  assert.equal(stopped.code, 0, stopped.output);
+  await assert.rejects(access(statePath), { code: "ENOENT" });
+  assert.equal((await run("status")).code, 1);
 });
 
 test(
@@ -528,7 +560,10 @@ test("executable symlink finds checkout from an unrelated working directory", as
 test("an unrelated active Unix socket cannot impersonate the supervisor", async (t) => {
   const { data, run } = await fixture(t);
   const owner = process.getuid();
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const key = createHash("sha256")
+    .update(await realpath(data))
+    .digest("hex")
+    .slice(0, 16);
   const socketPath = join("/tmp", `whirlwind-${owner}`, `${key}.sock`);
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
   const server = net.createServer((socket) =>
@@ -596,7 +631,10 @@ test("stop rejects a malformed legacy process registration", async (t) => {
 test("stop waits for the owned process to finish after its control socket closes", async (t) => {
   const { run, data, env } = await fixture(t);
   const token = "d".repeat(32);
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const key = createHash("sha256")
+    .update(await realpath(data))
+    .digest("hex")
+    .slice(0, 16);
   const socketPath = join("/tmp", `whirlwind-${process.getuid()}`, `${key}.sock`);
   const marker = join(data, "cleanup-finished");
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });

@@ -1,9 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import {
@@ -20,10 +20,11 @@ const exec = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const supervisorToken = "WHIRLWIND_SUPERVISOR_TOKEN";
 
-export async function localConfiguration() {
-  const { root, data, settings } = await launcherPaths();
+export async function localConfiguration(env = process.env) {
+  const { root, data, settings } = await launcherPaths(env);
   const owner = typeof process.getuid === "function" ? process.getuid() : "unknown";
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const socketDirectory = await canonicalSocketDirectory(data);
+  const key = createHash("sha256").update(socketDirectory).digest("hex").slice(0, 16);
   return {
     root,
     data,
@@ -33,6 +34,17 @@ export async function localConfiguration() {
     state: join(data, "control", "supervisor.json"),
     commandDirectory: join(data, "launcher"),
   };
+}
+
+// Resolve existing ancestors so the endpoint stays stable when start creates state.
+async function canonicalSocketDirectory(data) {
+  try {
+    return await realpath(data);
+  } catch (error) {
+    const parent = dirname(data);
+    if (error.code !== "ENOENT" || parent === data) return data;
+    return join(await canonicalSocketDirectory(parent), basename(data));
+  }
 }
 
 function connect(path, timeout = 500) {
