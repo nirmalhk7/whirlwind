@@ -431,6 +431,26 @@ test("failed supervisor build leaves no state or temporary binary and preserves 
   assert.deepEqual(runtimeEntries, []);
 });
 
+test("a supervisor executable that cannot start reports a launch error", async (t) => {
+  const { env, data, runAt } = await fixture(t);
+  const toolchain = join(data, "test-bin");
+  await mkdir(toolchain);
+  await writeFile(
+    join(toolchain, "go"),
+    `#!/bin/sh
+[ "$1" = build ] && [ "$2" = -o ] || exit 2
+printf '#!%s\\n' "\${WHIRLWIND_DATA_DIR}/missing-interpreter" > "$3" || exit 2
+chmod 700 "$3"
+`,
+    { mode: 0o700 },
+  );
+  const result = await runAt(entry, { ...env, PATH: `${toolchain}:${env.PATH}` }, "start");
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /spawn .*whirlwind-supervisor ENOENT/);
+  await access(join(data, "runtime/whirlwind-supervisor"));
+  await assert.rejects(access(join(data, "control/supervisor.json")), { code: "ENOENT" });
+});
+
 test("a stale PID cannot signal an unrelated process", async (t) => {
   const { run, data } = await fixture(t);
   const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
