@@ -47,7 +47,7 @@ func validateReconciliationReservation(reservation model.BudgetReservation, task
 		return ErrNotFound
 	}
 	if reservation.Status != "uncertain" && reservation.Status != "uncertain_released" {
-		return errors.New("only interrupted uncertain reservations can be reconciled")
+		return errors.New("only uncertain reservations can be reconciled")
 	}
 	return nil
 }
@@ -78,6 +78,7 @@ func reconciliationReservation(ctx context.Context, tx *sql.Tx, task, attempt st
 	}
 	reservation.ProjectID = legacy.ProjectID
 	reservation.OperationID = cmp.Or(reservation.OperationID, legacy.OperationID)
+	reservation.Stage = cmp.Or(reservation.Stage, legacy.Stage)
 	reservation.Purpose = cmp.Or(reservation.Purpose, legacy.Purpose)
 	reservation.UnitID = cmp.Or(reservation.UnitID, legacy.UnitID)
 	reservation.PlanVersion = cmp.Or(reservation.PlanVersion, legacy.PlanVersion)
@@ -130,23 +131,34 @@ func reconciledUsageEntry(input reconciledUsageInput) (model.UsageEntry, int, er
 	entry.PlanVersion = cmp.Or(entry.PlanVersion, reservation.PlanVersion)
 	value := *usage
 	value.Source = "local_operator"
-	entry.Usage = &value
-	entry.Delta = &value
+	if entry.Usage == nil {
+		entry.Usage = &value
+	} else {
+		entry.OperatorUsage = withOperatorUsage(entry.OperatorUsage, &value)
+	}
+	entry.Delta = withOperatorUsage(entry.Delta, &value)
 	entry.ElapsedMS = *elapsed
 	entry.RecordedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	settleReservationUsage(reservation, entry.Delta, entry.RecordedAt)
+	return entry, version, nil
+}
+
+func settleReservationUsage(reservation *model.BudgetReservation, usage *model.Usage, recordedAt string) {
+	reservation.EstimatedTokens = cmp.Or(reservation.EstimatedTokens, reservation.Tokens)
+	reservation.EstimatedCost = cmp.Or(reservation.EstimatedCost, reservation.Cost)
 	reservation.RuntimeUnknown = false
 	reservation.RuntimeSeconds = 0
-	if usage.TotalTokens != nil {
+	if usage != nil && usage.TotalTokens != nil {
 		reservation.Tokens = 0
 	}
-	if usage.Cost != nil {
+	if usage != nil && usage.Cost != nil {
 		reservation.Cost = 0
 	}
+	reservation.Status = "uncertain_released"
 	if reservation.Tokens == 0 && reservation.Cost == 0 {
 		reservation.Status = "settled"
-		reservation.SettledAt = entry.RecordedAt
+		reservation.SettledAt = recordedAt
 	}
-	return entry, version, nil
 }
 func validateReportedUsage(u *model.Usage) error {
 	for _, n := range []*int64{u.InputTokens, u.OutputTokens, u.CachedTokens, u.CacheWriteTokens, u.TotalTokens} {

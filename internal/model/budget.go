@@ -96,6 +96,8 @@ type BudgetReservation struct {
 	Pool            string  `json:"pool"`
 	Role            string  `json:"role"`
 	Status          string  `json:"status"`
+	EstimatedTokens int64   `json:"estimated_tokens,omitempty"`
+	EstimatedCost   float64 `json:"estimated_cost,omitempty"`
 	Tokens          int64   `json:"tokens"`
 	Cost            float64 `json:"cost"`
 	RuntimeSeconds  int     `json:"runtime_seconds"`

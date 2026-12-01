@@ -66,3 +66,83 @@ func TestRepairAdmissionPersistsUsageAttribution(t *testing.T) {
 		t.Fatalf("repair reservation lost attribution: %+v", r)
 	}
 }
+
+func TestWorkflowUsageAcrossForegroundRoles(t *testing.T) {
+	h := newRetryHarness(t)
+	const parent = "fixture-task-operation"
+	ctx := WithOperation(context.Background(), parent)
+	requireWorkflowSuccess(t, h.engine.Store.Put(ctx, "operations", parent, model.Operation{Kind: "task", Subject: h.task.ID}, 0))
+	putFixtureAgent(t, h.engine.Store, "review", model.AgentConfig{Role: "review", Chain: []model.AgentChoice{
+		{Provider: "missing-fixture", Model: "unavailable"}, {Provider: "fake", Model: "fixture-model"},
+	}})
+
+	calls := 0
+	h.engine.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, hooks provider.Hooks) (provider.Output, error) {
+			if input.Role == "finalizer" {
+				return provider.Output{Text: "Fixture delivery summary."}, nil
+			}
+			output, err := (fakeAgent{9}).Run(ctx, input, hooks)
+			if input.Role == "code" {
+				calls++
+				total := int64(100)
+				if calls == 2 {
+					if input.SessionID != "coder" {
+						t.Errorf("repair did not resume coding session: %q", input.SessionID)
+					}
+					total = 140
+				}
+				output.Usage = &model.Usage{Scope: "session", TotalTokens: &total}
+			}
+			return output, err
+		})
+	}
+	stages := []struct{ stage, role, purpose string }{
+		{"planning", "plan", ""}, {"coding", "code", ""}, {"review", "review", "primary"},
+		{"repair", "code", ""}, {"submitting", "finalizer", "local_delivery_summary"},
+	}
+	attempts := make(map[string]string)
+	for _, fixture := range stages {
+		h.task.Stage = fixture.stage
+		output, err := h.engine.agent(ctx, h.project, h.task, provider.Input{
+			CWD: h.cwd, Role: fixture.role, Purpose: fixture.purpose, Prompt: "fixture work", ReadOnly: fixture.role != "code",
+		})
+		requireWorkflowSuccess(t, err)
+		attempts[fixture.stage] = output.AttemptID
+		if fixture.stage == "repair" {
+			_, finish, err := h.engine.verificationBudget(ctx, h.project, h.task)
+			requireWorkflowSuccess(t, err)
+			requireWorkflowSuccess(t, finish())
+		}
+	}
+
+	usage, err := h.engine.Store.TaskUsage(ctx, h.task.ID)
+	if err != nil || usage.Attempts != len(stages) || usage.PreflightFailures != 1 || usage.VerificationRuns != 1 ||
+		usage.TotalTokens != 140 || usage.UnknownTokenAttempts != 3 || usage.UnknownCostAttempts != 5 {
+		t.Fatalf("foreground usage: %+v (%v)", usage, err)
+	}
+	for _, entry := range usage.Entries {
+		if entry.OperationID != parent || entry.Stage == "" || entry.PlanVersion != h.task.PlanVersion {
+			t.Fatalf("workflow entry missing attribution: %+v", entry)
+		}
+		switch entry.Kind {
+		case "preflight":
+			if entry.Provider != "missing-fixture" || entry.Stage != "review" || entry.Delta == nil ||
+				entry.Delta.Cost == nil || *entry.Delta.Cost != 0 {
+				t.Fatalf("incorrect skipped-route attribution: %+v", entry)
+			}
+		case "verification":
+			if entry.Stage != "repair" || entry.Delta != nil {
+				t.Fatalf("incorrect deterministic verification attribution: %+v", entry)
+			}
+		default:
+			if entry.AttemptID != attempts[entry.Stage] {
+				t.Fatalf("wrong provider attempt for stage: %+v", entry)
+			}
+			if entry.Stage == "repair" && (entry.ResumedFromAttemptID != attempts["coding"] || entry.Delta == nil ||
+				entry.Delta.TotalTokens == nil || *entry.Delta.TotalTokens != 40) {
+				t.Fatalf("repair delta or lineage missing: %+v", entry)
+			}
+		}
+	}
+}
