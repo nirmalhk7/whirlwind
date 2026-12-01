@@ -121,6 +121,24 @@ the `content_hash` of the plan content. See the
 [operation list](../internal/control/protocol.go) and
 [request validation](../internal/control/request_validation.go).
 
+### Correct an approved plan before delivery
+
+1. Check the affected task with `./bin/whirlwind inspect PLAN`. Send
+   `plan.pause` to the private command socket with its `project_id`,
+   `plan_id`, and current record version in `expected_version`.
+2. Refresh the task version and use `plan.document.read` to get the current
+   document and its hash. Send `plan.document.save` with that version and
+   hash, and put the revised Markdown in `payload.content`.
+3. Review the new document. Send `plan.approve` with its new hash and the
+   current task record version. Use a distinct idempotency key for each
+   mutation and reuse that key when retrying the same request.
+
+Saving creates an unapproved plan version for the selected task. That task
+needs fresh review and verification for the new version. Previous approved
+versions and their evidence remain available in history. Other tasks in the
+project keep their approvals. The approval and evidence bindings cover the
+whole task, so the corrected task goes through its existing gates again.
+
 ## Legacy HTTP and webhook flags
 
 The shipped supervisor starts no TCP REST, browser, or GitHub webhook
