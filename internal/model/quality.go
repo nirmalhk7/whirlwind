@@ -70,13 +70,36 @@ var qualityToolName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
 var qualityFingerprint = regexp.MustCompile(`^[a-f0-9]{8,64}$`)
 
 func SameQualityIdentity(a, b *QualityIdentity) bool {
-	if a == nil || b == nil || a.Validate() != nil || b.Validate() != nil {
-		return false
+	return CompareQualityIdentity(a, b) == nil
+}
+
+// CompareQualityIdentity identifies the first difference without exposing any
+// of the identity values in diagnostics.
+func CompareQualityIdentity(expected, observed *QualityIdentity) error {
+	switch {
+	case expected == nil || expected.Validate() != nil:
+		return errors.New("expected runtime identity is missing or invalid")
+	case observed == nil || observed.Validate() != nil:
+		return errors.New("observed runtime identity is missing or invalid")
+	case expected.Version != observed.Version:
+		return errors.New("runtime identity format differs")
+	case expected.QltyVersion != observed.QltyVersion:
+		return errors.New("reported Qlty version differs")
+	case expected.QltyBinarySHA256 != observed.QltyBinarySHA256:
+		return errors.New("Qlty executable digest differs")
+	case expected.ConfigurationHash != observed.ConfigurationHash:
+		return errors.New("frozen configuration digest differs")
+	case expected.ToolRuntimeHash != observed.ToolRuntimeHash:
+		return errors.New("scanner runtime tree digest differs")
+	case expected.PluginCatalogHash != observed.PluginCatalogHash:
+		return errors.New("plugin catalog digest differs")
+	case expected.ToolRuntimePath != observed.ToolRuntimePath:
+		return errors.New("retained scanner runtime path differs")
+	case !slices.Equal(expected.Tools, observed.Tools):
+		return errors.New("installed scanner package identities differ")
+	default:
+		return nil
 	}
-	if a.Version != b.Version || a.QltyVersion != b.QltyVersion || a.QltyBinarySHA256 != b.QltyBinarySHA256 || a.ConfigurationHash != b.ConfigurationHash || a.ToolRuntimeHash != b.ToolRuntimeHash || a.PluginCatalogHash != b.PluginCatalogHash || a.ToolRuntimePath != b.ToolRuntimePath || len(a.Tools) != len(b.Tools) {
-		return false
-	}
-	return slices.Equal(a.Tools, b.Tools)
 }
 
 func QualityConfigurationPathAllowed(path string) bool {
