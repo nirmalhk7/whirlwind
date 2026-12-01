@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ func TestProjectMemoryThroughLauncher(t *testing.T) {
 type projectMemoryLaunchFixture struct {
 	root, state, commit string
 	git, launcher       func(...string) string
+	reject              func(string, ...string)
 	db                  *store.Store
 }
 
@@ -62,8 +64,7 @@ func newProjectMemoryLaunchFixture(t *testing.T) projectMemoryLaunchFixture {
 	})
 	mustSeedTerminal(t, err)
 	write(settings, string(raw))
-	launcher := func(args ...string) string {
-		t.Helper()
+	runLauncher := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, filepath.Join(repoRoot, "bin", "whirlwind"), args...)
@@ -74,17 +75,28 @@ func newProjectMemoryLaunchFixture(t *testing.T) projectMemoryLaunchFixture {
 				cmd.Env = append(cmd.Env, key+"="+value)
 			}
 		}
-		out, err := cmd.CombinedOutput()
+		return cmd.CombinedOutput()
+	}
+	launcher := func(args ...string) string {
+		t.Helper()
+		out, err := runLauncher(args...)
 		if err != nil {
 			log, _ := os.ReadFile(filepath.Join(state, "whirlwind-supervisor.log"))
 			t.Fatalf("launcher %v: %v: %s\n%s", args, err, out, log)
 		}
 		return string(out)
 	}
+	reject := func(want string, args ...string) {
+		t.Helper()
+		out, err := runLauncher(args...)
+		if err == nil || !strings.Contains(string(out), want) {
+			t.Fatalf("launcher %v: expected %q, got %v: %s", args, want, err, out)
+		}
+	}
 	launcher("start")
 	t.Cleanup(func() { launcher("stop") })
 	db := openSeededTerminalStore(t, state)
-	return projectMemoryLaunchFixture{root: root, state: state, commit: commit, git: git, launcher: launcher, db: db}
+	return projectMemoryLaunchFixture{root: root, state: state, commit: commit, git: git, launcher: launcher, reject: reject, db: db}
 }
 
 func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
@@ -134,11 +146,11 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 	if view := list("plan"); len(view.Lessons) != 0 || len(view.Candidates) != 0 {
 		t.Fatalf("Coding memory appeared in Planner memory: %+v", view)
 	}
-	launcher("restart")
+	version := f.verifyCandidateLifecycle(t, id, attemptID, before)
 	after := list("code")
-	if !after.Enabled || after.Version != before.Version || len(after.Lessons) != 1 || after.Lessons[0] != before.Lessons[0] ||
+	if !after.Enabled || after.Version != version || len(after.Lessons) != 1 || after.Lessons[0] != before.Lessons[0] ||
 		len(after.Candidates) != 1 || after.Candidates[0] != before.Candidates[0] {
-		t.Fatalf("memory changed after supervisor restart: %+v", after)
+		t.Fatalf("rollback changed lesson or candidate provenance: %+v", after)
 	}
 	launcher("memory", "clear", id, "code")
 	if view := list("code"); len(view.Lessons) != 0 || len(view.Candidates) != 0 || view.Version != after.Version+1 {
@@ -147,7 +159,37 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 	if git("status", "--porcelain") != "" || git("rev-parse", "HEAD") != commit {
 		t.Fatal("supervisor changed the original checkout")
 	}
-	t.Log("shipped launcher preserved bounded, opted-in Coding memory and provenance across restart")
+	t.Log("shipped launcher fenced candidate changes and preserved Coding memory across restart")
+}
+
+func (f projectMemoryLaunchFixture) verifyCandidateLifecycle(t *testing.T, project, attempt string, before workflow.ProjectMemoryView) int {
+	t.Helper()
+	inspect := func(expected int, state string) {
+		t.Helper()
+		var read struct {
+			Version   int                       `json:"version"`
+			Candidate model.RoleLessonCandidate `json:"candidate"`
+		}
+		mustSeedTerminal(t, json.Unmarshal([]byte(f.launcher("memory", "inspect", project, "code", attempt)), &read))
+		want := before.Candidates[0]
+		want.State = state
+		if read.Version != expected || read.Candidate != want {
+			t.Fatalf("inspection got %+v, want version %d and candidate %+v", read, expected, want)
+		}
+	}
+	version := before.Version
+	inspect(version, model.LessonQuarantined)
+	f.reject("No memory candidate", "memory", "inspect", project, "plan", attempt)
+	f.reject("version conflict", "memory", "disable", project, "code", attempt, strconv.Itoa(version-1))
+	f.launcher("memory", "disable", project, "code", attempt, strconv.Itoa(version))
+	version++
+	f.launcher("restart")
+	inspect(version, model.LessonDisabled)
+	f.reject("version conflict", "memory", "rollback", project, "code", attempt, strconv.Itoa(version-1))
+	f.launcher("memory", "rollback", project, "code", attempt, strconv.Itoa(version))
+	version++
+	inspect(version, model.LessonQuarantined)
+	return version
 }
 
 func requireMemoryLesson(t *testing.T, view workflow.ProjectMemoryView, want model.RoleLesson) {

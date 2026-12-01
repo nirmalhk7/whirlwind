@@ -34,6 +34,9 @@ ID and one role from `ideate`, `plan`, `code`, or `review`.
 ./bin/whirlwind memory remember PROJECT code ATTEMPT 'Keep the generated fixture in a temporary directory.'
 ./bin/whirlwind memory propose PROJECT code ATTEMPT 'Remove generated fixtures after each test.'
 ./bin/whirlwind memory list PROJECT code
+./bin/whirlwind memory inspect PROJECT code ATTEMPT
+./bin/whirlwind memory disable PROJECT code ATTEMPT VERSION
+./bin/whirlwind memory rollback PROJECT code ATTEMPT VERSION
 ./bin/whirlwind memory clear PROJECT code
 ```
 
@@ -50,9 +53,13 @@ or omitting notes. This evidence contains no note text.
 
 Use `memory propose` to record an explicit correction for a completed attempt
 under the current approved policy. The attempt must record its source commit.
-`memory list` shows up to 12 quarantined candidates per role with their source
-attempt versions. Quarantined candidates are available for operator inspection
-only and stay out of agent input.
+`memory list` shows up to 12 candidates per role with their source attempt
+versions. `memory inspect` shows one candidate and the memory version to use
+with `memory disable` or `memory rollback`. Inspect the candidate again after
+a version conflict. Disabling preserves the candidate and its provenance.
+Rollback undoes a disable by returning the candidate to quarantine while the
+same source and approved policy apply. Both states keep candidate text out of
+agent input.
 
 Recall requires the exact approved opt-in policy. A new approval starts
 fresh recall. Use `memory clear` to remove a role's saved notes and candidates

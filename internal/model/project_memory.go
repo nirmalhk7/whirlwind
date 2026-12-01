@@ -15,6 +15,7 @@ type RoleLesson struct {
 
 const (
 	LessonQuarantined = "quarantined"
+	LessonDisabled    = "disabled"
 	LessonCorrection  = "explicit_correction"
 )
 

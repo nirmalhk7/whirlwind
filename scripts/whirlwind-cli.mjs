@@ -31,8 +31,11 @@ const help = `Usage: whirlwind <command>
   policy preview PROJECT FILE
   policy approve PROJECT FILE VERSION HASH
   memory list PROJECT ROLE
+  memory inspect PROJECT ROLE ATTEMPT
   memory remember PROJECT ROLE ATTEMPT TEXT
   memory propose PROJECT ROLE ATTEMPT TEXT
+  memory disable PROJECT ROLE ATTEMPT VERSION
+  memory rollback PROJECT ROLE ATTEMPT VERSION
   memory clear PROJECT ROLE
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
@@ -126,22 +129,47 @@ async function runLocalCommand(root, command, args, env = process.env) {
 }
 
 async function projectMemory(args) {
-  const [action, project, role, attempt, note] = args;
-  const record = ["remember", "propose"].includes(action) && args.length === 5 && attempt && note;
+  const [action, project, role, attempt, value] = args;
+  const record = ["remember", "propose"].includes(action) && args.length === 5 && attempt && value;
+  const inspect = action === "inspect" && args.length === 4 && attempt;
+  const version = Number(value);
+  const transition =
+    ["disable", "rollback"].includes(action) &&
+    args.length === 5 &&
+    attempt &&
+    /^[1-9]\d*$/.test(value) &&
+    Number.isSafeInteger(version);
   if (
     !project ||
     !["ideate", "plan", "code", "review"].includes(role) ||
-    (!record && !(["list", "clear"].includes(action) && args.length === 3))
+    (!record &&
+      !inspect &&
+      !transition &&
+      !(["list", "clear"].includes(action) && args.length === 3))
   ) {
     throw new Error(
-      "Use memory list or clear PROJECT ROLE, or memory remember or propose PROJECT ROLE ATTEMPT TEXT",
+      "Use memory list or clear PROJECT ROLE, inspect PROJECT ROLE ATTEMPT, remember or propose PROJECT ROLE ATTEMPT TEXT, or disable or rollback PROJECT ROLE ATTEMPT VERSION",
     );
   }
   const config = await localConfiguration();
   const scope = { project_id: project, resource_id: role };
+  if (transition) {
+    const { result } = await request(config, `memory.${action}`, {
+      ...scope,
+      expected_version: version,
+      payload: { attempt_id: attempt },
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  }
   const { result: memory } = await request(config, "inspect.memory", scope);
   let result = memory;
-  if (action === "clear") {
+  if (inspect) {
+    const candidate = memory.candidates?.find((entry) => entry.attempt_id === attempt);
+    if (!candidate)
+      throw new Error("No memory candidate for that attempt in this project and role");
+    result = { version: memory.version, candidate };
+  } else if (action === "clear") {
     ({ result } = await request(config, "memory.clear", {
       ...scope,
       expected_version: memory.version,
@@ -155,7 +183,7 @@ async function projectMemory(args) {
       ...scope,
       expected_version: memory.version,
       content_hash: memory.policy_hash,
-      payload: { attempt_id: attempt, note },
+      payload: { attempt_id: attempt, note: value },
     }));
   }
   console.log(JSON.stringify(result, null, 2));

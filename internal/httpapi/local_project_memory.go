@@ -43,6 +43,18 @@ func (s *Server) applyProjectMemoryMutation(ctx context.Context, command LocalCo
 		}
 		return s.Engine.ClearProjectMemory(ctx, project, role, command.ExpectedVersion)
 	}
+	if command.Operation == "memory.disable" || command.Operation == "memory.rollback" {
+		var input struct {
+			AttemptID string `json:"attempt_id"`
+		}
+		if err := decodeMemoryPayload(command.Payload, &input); err != nil {
+			return 0, err
+		}
+		if err := validateMemoryAttemptID(input.AttemptID); err != nil {
+			return 0, err
+		}
+		return s.Engine.SetProjectLessonCandidateDisabled(ctx, project, role, input.AttemptID, command.ExpectedVersion, command.Operation == "memory.disable")
+	}
 	input, err := decodeMemoryLesson(command.Payload)
 	if err != nil {
 		return 0, err
@@ -60,16 +72,27 @@ type memoryLessonInput struct {
 
 func decodeMemoryLesson(payload json.RawMessage) (memoryLessonInput, error) {
 	var input memoryLessonInput
-	decoder := json.NewDecoder(bytes.NewReader(payload))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
+	if err := decodeMemoryPayload(payload, &input); err != nil {
 		return input, err
 	}
+	return input, validateMemoryAttemptID(input.AttemptID)
+}
+
+func decodeMemoryPayload(payload json.RawMessage, input any) error {
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(input); err != nil {
+		return err
+	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return input, errors.New("expected a single memory lesson payload")
+		return errors.New("expected a single memory payload")
 	}
-	if len(input.AttemptID) < 1 || len(input.AttemptID) > 128 {
-		return input, errors.New("memory requires a source attempt ID of at most 128 bytes")
+	return nil
+}
+
+func validateMemoryAttemptID(attemptID string) error {
+	if len(attemptID) < 1 || len(attemptID) > 128 {
+		return errors.New("memory requires a source attempt ID of at most 128 bytes")
 	}
-	return input, nil
+	return nil
 }

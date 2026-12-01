@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -78,6 +80,46 @@ func (e *Engine) ProposeProjectLesson(ctx context.Context, projectID, role, sour
 	return e.recordProjectLesson(ctx, projectID, role, source, note, policyHash, version, true)
 }
 
+func (e *Engine) SetProjectLessonCandidateDisabled(ctx context.Context, projectID, role, source string, version int, disable bool) (int, error) {
+	view, project, err := e.projectMemoryView(ctx, projectID, role)
+	if err != nil {
+		return 0, err
+	}
+	if !view.Enabled || view.Version != version {
+		return 0, store.ErrConflict
+	}
+	index := slices.IndexFunc(view.Candidates, func(candidate model.RoleLessonCandidate) bool {
+		return candidate.AttemptID == source
+	})
+	if index < 0 {
+		return 0, store.ErrNotFound
+	}
+	candidate := &view.Candidates[index]
+	if candidate.Trigger != model.LessonCorrection {
+		return 0, store.ErrConflict
+	}
+	if disable && candidate.State == model.LessonQuarantined {
+		candidate.State = model.LessonDisabled
+		return e.saveProjectMemoryView(ctx, view, project, role)
+	}
+	if disable || candidate.State != model.LessonDisabled {
+		return 0, store.ErrConflict
+	}
+
+	provenance, err := e.memoryLessonSource(ctx, source, projectID, role)
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, errInvalidMemorySource) {
+		return 0, fmt.Errorf("%w: candidate source is no longer available", store.ErrConflict)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if provenance.version != candidate.SourceAttemptVersion || !lessonProvenanceMatches(provenance.attempt, candidate.RoleLesson) {
+		return 0, fmt.Errorf("%w: candidate source changed", store.ErrConflict)
+	}
+	candidate.State = model.LessonQuarantined
+	return e.saveProjectMemoryView(ctx, view, project, role, store.VersionPrecondition("sessions", source, provenance.version))
+}
+
 func (e *Engine) recordProjectLesson(ctx context.Context, projectID, role, source, note, policyHash string, version int, quarantine bool) (int, error) {
 	note, err := normalizeMemoryNote(note)
 	if err != nil {
@@ -132,6 +174,14 @@ func memorySourceMatches(attempt model.Attempt, source, projectID, role string) 
 	return attempt.AttemptID == source && attempt.ProjectID == projectID && attempt.Role == role
 }
 
+func lessonProvenanceMatches(attempt model.Attempt, lesson model.RoleLesson) bool {
+	return attempt.Task == lesson.PlanID &&
+		attempt.PlanVersion == lesson.PlanVersion &&
+		attempt.OperationID == lesson.OperationID &&
+		attempt.PolicyHash == lesson.SourcePolicy &&
+		attempt.ContextCommit == lesson.SourceCommit
+}
+
 func completedMemorySource(attempt model.Attempt) bool {
 	if !attempt.Finished || attempt.FinishedAt == "" || attempt.PolicyHash == "" {
 		return false
@@ -157,11 +207,16 @@ func (e *Engine) saveMemoryLesson(ctx context.Context, view ProjectMemoryView, p
 	if !added {
 		return view.Version, nil
 	}
+	return e.saveProjectMemoryView(ctx, view, project, attempt.Role, store.VersionPrecondition("sessions", source, provenance.version))
+}
+
+func (e *Engine) saveProjectMemoryView(ctx context.Context, view ProjectMemoryView, project model.Record, role string, preconditions ...store.Change) (int, error) {
 	memory := store.ProjectRoleMemory{Version: view.Version, PolicyHash: view.PolicyHash, PolicyVersion: view.policyVersion, Lessons: view.Lessons, Candidates: view.Candidates}
-	err = e.Store.SaveProjectRoleMemory(ctx, attempt.ProjectID, attempt.Role, memory,
+	checks := []store.Change{
 		store.VersionPrecondition("projects", project.ID, project.Version),
 		store.VersionPrecondition(policy.ManagedPolicyResource, project.ID, view.policyVersion),
-		store.VersionPrecondition("sessions", source, provenance.version))
+	}
+	err := e.Store.SaveProjectRoleMemory(ctx, project.ID, role, memory, append(checks, preconditions...)...)
 	return view.Version + 1, err
 }
 
