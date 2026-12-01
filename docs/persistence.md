@@ -214,7 +214,18 @@ checksum detects accidental damage and assumes a trusted backup source.
 
 Use restored state for offline inspection. The supervisor blocks startup from a
 snapshot or a restored directory because the external recovery files were
-omitted. After an interruption, the destination is published only if the
+omitted. A successful restore emits `incomplete_recovery_set` and writes a
+private `recovery-report.json` with the omitted references for nonterminal plans
+and their current versions. It covers project checkouts, plan documents,
+worktrees (including unit checkpoints), verification job files, runtime
+lifecycle files, and provider session state. It identifies the corresponding
+SQLite records without including recorded paths or provider-native session IDs.
+The report is derived from restored SQLite metadata. A referenced item is
+omitted whether the original still exists, is missing, or is corrupt. The
+report does not validate or recover artifacts and an empty list still leaves
+the startup guard in effect.
+
+After an interruption, the destination is published only if the
 snapshot completed. A forced termination can leave a private
 `.whirlwind-snapshot-*` directory beside the requested destination.
 

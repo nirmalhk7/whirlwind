@@ -108,7 +108,7 @@ func stateRetentionReason(name string) string {
 	switch name {
 	case stateDatabase, stateDatabase + "-wal", stateDatabase + "-shm", stateDatabase + "-journal":
 		return "SQLite state and journals can contain active work, approvals, budget records, and evidence."
-	case parityStateMarker, inspectionOnlyMarker, snapshotParityMarker, snapshotManifest:
+	case parityStateMarker, inspectionOnlyMarker, snapshotParityMarker, snapshotManifest, recoveryReportName:
 		return "State identity, backup integrity, or startup guard."
 	case "plans", "worktrees":
 		return "Plan documents and Git state can be required to recover paused work."

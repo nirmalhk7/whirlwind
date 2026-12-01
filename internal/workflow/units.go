@@ -26,7 +26,7 @@ type unitRun struct {
 }
 
 func unitKey(task string, version int, unit string) string {
-	return fmt.Sprintf("%s:%d:%s", task, version, unit)
+	return model.UnitCheckpointID(task, version, unit)
 }
 
 // codeUnit implements one isolated unit or recovers its completed checkpoint, preserving its lease and policy bounds.
