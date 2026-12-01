@@ -55,3 +55,21 @@ func flightLabel(value string) string {
 	}
 	return store.RedactText(value)
 }
+
+func (s *Server) inspectDeliveryEvidence(ctx context.Context, command LocalCommand) (json.RawMessage, error) {
+	var query struct {
+		Commit string `json:"commit"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(command.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&query); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return nil, errors.New("expected a single evidence export request")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	bundle, err := s.Engine.ExportDeliveryEvidence(ctx, command.PlanID, command.ExpectedVersion, query.Commit)
+	if err != nil {
+		return nil, errors.New("could not read saved delivery evidence")
+	}
+	return json.Marshal(bundle)
+}

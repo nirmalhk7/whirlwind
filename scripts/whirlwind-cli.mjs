@@ -5,6 +5,7 @@ import {
   supervisorStatus,
 } from "./local-supervisor.mjs";
 import { launcherPaths } from "./launcher-paths.mjs";
+import { serializePortableEvidence, verifyPortableEvidence } from "./launcher-evidence.mjs";
 import { dashboard } from "./launcher-dashboard.mjs";
 import { logs } from "./launcher-logs.mjs";
 import { localConfiguration, request } from "./local-supervisor.mjs";
@@ -33,6 +34,8 @@ const help = `Usage: whirlwind <command>
   memory clear PROJECT ROLE
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
+  evidence export PLAN VERSION COMMIT
+  evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT
 
 The dashboard is available with ./bin/whirlwind dashboard.
 The supervisor uses a private local socket; it starts no browser or UI server.
@@ -47,6 +50,7 @@ export async function runCLI(args) {
   const memoryRequested = args[0] === "memory";
   const inspectRequested = args[0] === "inspect";
   const traceRequested = args[0] === "trace";
+  const evidenceRequested = args[0] === "evidence";
   const valid =
     policyRequested ||
     onboardRequested ||
@@ -54,6 +58,7 @@ export async function runCLI(args) {
     traceRequested ||
     inspectRequested ||
     args[0] === "state" ||
+    evidenceRequested ||
     (args.length === 1 &&
       ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
     (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
@@ -67,6 +72,7 @@ export async function runCLI(args) {
   if (inspectRequested) return inspectTask(args.slice(1));
   if (traceRequested) return traceDelivery(args.slice(1));
   if (args[0] === "state") return localState(args.slice(1));
+  if (evidenceRequested) return portableEvidence(args.slice(1));
   const commands = {
     dashboard,
     start: startSupervisor,
@@ -270,4 +276,39 @@ async function traceDelivery(args) {
   });
   console.log(JSON.stringify(result, null, 2));
   return 0;
+}
+
+async function portableEvidence(args) {
+  const [action, ...fields] = args;
+  if (action === "verify" && fields.length === 5) {
+    const result = await verifyPortableEvidence(...fields);
+    console.log(JSON.stringify(result, null, 2));
+    return result.status === "matched" ? 0 : 1;
+  }
+  const [plan, version, commit] = fields;
+  if (
+    action !== "export" ||
+    fields.length !== 3 ||
+    !plan ||
+    !/^[1-9]\d*$/.test(version) ||
+    !Number.isSafeInteger(Number(version)) ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)
+  ) {
+    throw new Error(
+      "Use evidence export PLAN VERSION COMMIT or evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT",
+    );
+  }
+  const { result } = await localConfiguration()
+    .then((config) =>
+      request(config, "inspect.evidence", {
+        plan_id: plan,
+        expected_version: Number(version),
+        payload: { commit },
+      }),
+    )
+    .catch(() => {
+      throw new Error("Could not request portable evidence from the local supervisor");
+    });
+  console.log(serializePortableEvidence(result, Number(version), commit));
+  return result.status === "available" ? 0 : 1;
 }
