@@ -52,6 +52,7 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	stopHeartbeat := a.startWorkerHeartbeat(ctx)
 	hooks := a.executionHooks()
 	input := a.input
+	input.SelectedIntegrationScopes = nil
 	if input.DiscoverConnected {
 		input.Prompt += "\nScope overrides for this provider only (unlisted connected sources remain discoverable):\n" + jsonText(input.IntegrationScopes)
 	}

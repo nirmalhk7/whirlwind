@@ -99,6 +99,9 @@ func (execution *agentAttempt) launch() error {
 			return err
 		}
 	}
+	if err := execution.saveCapabilityManifest(); err != nil {
+		return err
+	}
 	if err := execution.captureInput(); err != nil {
 		return err
 	}

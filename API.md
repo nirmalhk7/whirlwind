@@ -126,6 +126,17 @@ records. Reviewer inspection includes the verification referenced by its review.
 `GET /artifacts/{id}/content` returns retained plain text with
 `X-Evidence-Truncated`. Content is fetched lazily by Run inspection.
 
+New agent attempts record a version 1 `capability_manifest` event. Its JSON
+artifact describes the prepared launch profile, including filesystem exceptions,
+private runtime state, network domains, committed check IDs, and integration
+mode. Check IDs describe the policy catalog and remain subject to role and
+snapshot checks. Selected broker scopes appear as fingerprints tied to their
+connection references. Native access and discovery are recorded separately.
+Authentication material and broker addresses are excluded. The attempt ID,
+originating attempt on resume, and policy and profile hashes identify the
+snapshot. Older attempts may lack this event. Runtime lifecycle events show
+what happened after launch.
+
 New session fields include `attempt_id`, `unit_id`, `operation_id`, `purpose`,
 `previous_attempt_id`, `owner`, `status`, `policy_hash`, input/output artifact
 references, requested native session ID, provider-confirmed `resumed`, and scoped
