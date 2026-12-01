@@ -136,7 +136,11 @@ func (p *protocolPeer) initializeFixture(f protocolFixture) {
 		if f.Scenario == "incompatible-version" {
 			version = 99
 		}
-		p.reply(map[string]any{"protocolVersion": version, "agentCapabilities": map[string]any{"loadSession": f.Scenario != contractNoLoad}, "authMethods": []any{}})
+		capsResult := map[string]any{"loadSession": f.Scenario != contractNoLoad && f.Scenario != "resume-only"}
+		if f.Scenario == "resume-preferred" || f.Scenario == "resume-only" || f.Scenario == "resume-rejected" || f.Scenario == "resume-wrong-id" || f.Scenario == "thinking-resume" {
+			capsResult["sessionCapabilities"] = map[string]any{"resume": map[string]any{}}
+		}
+		p.reply(map[string]any{"protocolVersion": version, "agentCapabilities": capsResult, "authMethods": []any{}})
 	} else {
 		p.reply(map[string]any{"userAgent": "codex-cli/0.160.0", "platformFamily": "unix", "platformOs": "macos"})
 		p.read("initialized")

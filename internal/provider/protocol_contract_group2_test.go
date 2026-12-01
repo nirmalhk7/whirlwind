@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -63,6 +65,87 @@ func TestACPResumeCapabilityAndEmptyLoadResult(t *testing.T) {
 			}
 			if err != nil || out.SessionID != testSessionID || out.Text != contractReply {
 				t.Fatalf("resume capability/load response mishandled: %+v, %v", out, err)
+			}
+		})
+	}
+}
+
+func TestACPNegotiatesResumeWithoutReplay(t *testing.T) {
+	for _, scenario := range []string{"resume-preferred", "resume-only", "resume-rejected", "resume-wrong-id", "thinking-resume", "replay", contractEmptyLoad, contractNoLoad} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var events []string
+			var eventsMu sync.Mutex
+			in := Input{CWD: t.TempDir(), SessionID: testSessionID, Prompt: contractPrompt}
+			s := &providerSession{ctx: ctx, input: in, output: Output{SessionID: in.SessionID}, hooks: Hooks{Event: func(kind string, _ any) {
+				eventsMu.Lock()
+				defer eventsMu.Unlock()
+				events = append(events, kind)
+			}}}
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := protocolFixture{Kind: "acp", Scenario: scenario, Resume: true}
+			if scenario == "thinking-resume" {
+				peer.ReadOnly = true
+				peer.Model = contractSelectedModel
+				s.input.ReadOnly = true
+				s.input.Model = peer.Model
+				s.input.Thinking = &model.ThinkingChoice{ConfigID: "effort", Value: "high"}
+			}
+			fixture, err := json.Marshal(peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Exercise the real wire protocol with a synthetic test subprocess only, not a deployed provider.
+			rpc, err := Start(ctx, []string{exe, "-test.run=^TestProtocolContractHelper$", "--", string(fixture)}, in.CWD, s.handle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.rpc = rpc
+			err = s.runACP()
+			if closeErr := rpc.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			out := s.output
+			eventsMu.Lock()
+			defer eventsMu.Unlock()
+			if scenario == contractNoLoad {
+				if ClassifyFailure(err) != FailureConfiguration || out.Text != "" {
+					t.Fatalf("unsupported resume silently proceeded: %+v %v", out, err)
+				}
+				return
+			}
+			if scenario == "resume-rejected" || scenario == "resume-wrong-id" {
+				var rpc *RPCError
+				correctError := errors.As(err, &rpc) && rpc.Code == -32002
+				if scenario == "resume-wrong-id" {
+					correctError = err != nil && strings.Contains(err.Error(), "different session ID")
+				}
+				if !correctError || out.Text != "" || out.SessionID != testSessionID {
+					t.Fatalf("resume failure lost or replaced: %+v %v", out, err)
+				}
+				for _, event := range events {
+					if event == "whirlwind/session" || event == "whirlwind/stop" {
+						t.Fatalf("unexpected successful session or prompt after rejected resume: %v", events)
+					}
+				}
+				return
+			}
+			if err != nil || out.SessionID != testSessionID || out.Text != contractReply {
+				t.Fatalf("resumed response: %+v %v", out, err)
+			}
+			if scenario == "thinking-resume" && (out.ResolvedModel != contractSelectedModel || out.EffectiveThinking == nil || out.EffectiveThinking.Value != "high") {
+				t.Fatalf("resumed model or thinking not confirmed: %+v", out)
+			}
+			replayed := false
+			for _, event := range events {
+				replayed = replayed || event == "whirlwind/replay"
+			}
+			if replayed != (scenario == "replay" || scenario == contractEmptyLoad) {
+				t.Fatalf("incorrect replay behavior: %v", events)
 			}
 		})
 	}
