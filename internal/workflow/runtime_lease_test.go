@@ -275,7 +275,7 @@ func TestSupersededProviderCannotCommitAfterFallbackTakesOwnership(t *testing.T)
 }
 
 func TestMalformedPlannerOutputIsRejectedBeforeAttemptSuccess(t *testing.T) {
-	attempt := &agentAttempt{agentRun: &agentRun{input: provider.Input{Role: "plan"}}}
+	attempt := &agentAttempt{agentRun: &agentRun{ctx: t.Context(), input: provider.Input{Role: "plan"}}}
 	err := attemptResultError(attempt, provider.Output{Text: "{"}, nil)
 	if !errors.Is(err, ErrMalformedRoleOutput) {
 		t.Fatalf("malformed planner output was allowed to reach success persistence: %v", err)
@@ -293,12 +293,12 @@ func TestMalformedPlannerOutputIsRejectedBeforeAttemptSuccess(t *testing.T) {
 }
 
 func TestValidLowAdherenceReviewAndHumanPauseAreNotMalformedOutput(t *testing.T) {
-	review := &agentAttempt{agentRun: &agentRun{input: provider.Input{Role: "review"}}}
+	review := &agentAttempt{agentRun: &agentRun{ctx: t.Context(), input: provider.Input{Role: "review"}}}
 	validFailingReview := `{"summary":"One requirement is not met yet.","findings":[],"requirements":[{"id":"R1","status":"fail","explanation":"Evidence is missing."}]}`
 	if err := attemptResultError(review, provider.Output{Text: validFailingReview}, nil); err != nil {
 		t.Fatalf("valid low-adherence review was treated as malformed: %v", err)
 	}
-	plan := &agentAttempt{agentRun: &agentRun{input: provider.Input{Role: "plan"}}}
+	plan := &agentAttempt{agentRun: &agentRun{ctx: t.Context(), input: provider.Input{Role: "plan"}}}
 	if err := attemptResultError(plan, provider.Output{Text: "{"}, ErrHumanDecisionPending); !errors.Is(err, ErrHumanDecisionPending) || errors.Is(err, ErrMalformedRoleOutput) {
 		t.Fatalf("intentional human pause was converted into malformed-output retry: %v", err)
 	}
