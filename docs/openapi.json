@@ -1,14 +1,10 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Whirlwind local control API",
-    "version": "1.0.0"
+    "title": "Whirlwind legacy REST API (historical)",
+    "version": "1.0.0",
+    "description": "Historical reference for the retired TCP REST interface. The shipped supervisor does not serve these routes. See local-supervisor.md for the private Unix command and role-queue sockets."
   },
-  "servers": [
-    {
-      "url": "http://127.0.0.1:8090"
-    }
-  ],
   "paths": {
     "/api/v1/projects": {
       "get": {
@@ -5110,6 +5106,12 @@
           },
           "freshness_seconds": {
             "type": "integer"
+          },
+          "reuse_dependency_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

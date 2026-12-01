@@ -250,11 +250,7 @@ func ForCommand(p Profile, command []string) (Profile, error) {
 		p.CommandHash = hex.EncodeToString(sum[:])
 		return p, nil
 	}
-	target, err := exec.LookPath(command[0])
-	if err != nil {
-		return p, err
-	}
-	target, err = filepath.EvalSymlinks(resolveSystemGit(target))
+	target, err := ResolveCommandTarget(command[0])
 	if err != nil {
 		return p, err
 	}

@@ -197,7 +197,7 @@ func assertConcurrentUnitPersisted(t *testing.T, ctx context.Context, e *Engine,
 	}
 }
 
-func approveConcurrentPlan(t *testing.T, e *Engine, project model.Project, template model.ExecutionPlan, id, unitID, file string) model.ExecutionPlan {
+func approveConcurrentPlan(t *testing.T, e *Engine, project model.Project, template model.ExecutionPlan, id, unitID, file string, extraChecks ...model.Check) model.ExecutionPlan {
 	t.Helper()
 	ctx := context.Background()
 	task := template
@@ -223,6 +223,7 @@ func approveConcurrentPlan(t *testing.T, e *Engine, project model.Project, templ
 		Requirements:             []model.Requirement{{ID: "REQ-" + strings.ToUpper(id), Outcome: "The plan's candidate contains " + file + " and no sibling plan file.", EvidenceMethod: "Inspect the isolated unit worktree and committed file list."}},
 		Units:                    []model.Unit{{ID: unitID, Objective: "Write " + file + " and commit this plan's checkpoint.", AllowedPaths: []string{file, resultFile}}},
 	}
+	task.Plan.Checks = append(task.Plan.Checks, extraChecks...)
 	if id != template.ID {
 		task.Issue = model.Issue{Title: task.Plan.Objective, Body: task.Plan.What}
 		if template.Selection != nil {

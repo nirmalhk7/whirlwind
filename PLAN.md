@@ -1,7 +1,9 @@
 # Whirlwind remaining-work roadmap
 
-Whirlwind is a single-user local AI orchestration platform with a Go server,
-SQLite state, and a web control center. Optimize accepted, verified software per
+Whirlwind is a single-user local AI orchestration platform with a Go supervisor,
+SQLite state, and a terminal dashboard. References to browser, TCP REST and
+OpenAPI work below reflect earlier plans. See the
+[shipped transports](API.md) for current integrations. Optimize accepted, verified software per
 whole-task token and operator minute. Delivery order: project isolation,
 durability, bounded learning, then measured efficiency.
 
@@ -13,7 +15,7 @@ Check current implementation before starting each item; extend it rather than
 recreating it. P0 is required foundation, P1 follows that foundation, and P2 is
 subsequent differentiation. Experiments are separate from release commitments.
 
-Product constraints remain: local macOS/Linux, loopback control API, confirmed
+Product constraints include local macOS/Linux, private Unix sockets, confirmed
 project policy, explicit operator decisions, no automatic merge, and no silently
 expanded authority. No hosted teams, multi-tenancy, mandatory VMs, model training,
 or unrestricted cross-project memory.

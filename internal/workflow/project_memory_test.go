@@ -63,6 +63,157 @@ const (
 	memoryTestIssue  = "Indexing regression"
 )
 
+func TestProposedProjectLessonRemainsQuarantined(t *testing.T) {
+	ctx := t.Context()
+	engine, task, _ := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+	source := model.Attempt{AttemptID: "correction-source", ProjectID: project.ID, Role: "code",
+		Task: task.ID, PlanVersion: 4, Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: project.PolicyHash}
+	persist := func(version int) {
+		t.Helper()
+		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, source, version))
+	}
+	propose := func(note string, version int) (int, error) {
+		return engine.ProposeProjectLesson(ctx, project.ID, source.Role, source.AttemptID, note, project.PolicyHash, version)
+	}
+	task.Issue.Title = memoryTestIssue
+	run := &agentRun{Engine: engine, ctx: ctx, project: project, task: task, input: provider.Input{Role: source.Role}}
+	requireQuarantine := func() {
+		t.Helper()
+		recall, err := run.projectMemoryPrompt()
+		requireWorkflowSuccess(t, err)
+		if recall.Prompt != "" || len(recall.Decisions) != 0 {
+			t.Fatalf("quarantined correction entered recall: %+v", recall)
+		}
+	}
+	const note = "Keep the indexing sample small. api_key=synthetic-test-token"
+	persist(0)
+	if _, err := propose(note, 0); err == nil {
+		t.Fatal("candidate without a source commit was accepted")
+	}
+	const sourceCommit = "1111111111111111111111111111111111111111"
+	source.ContextCommit = sourceCommit
+	persist(1)
+	version, err := propose(note, 0)
+	requireWorkflowSuccess(t, err)
+	requireQuarantine()
+	if repeated, err := propose("  "+note+"  ", version); err != nil || repeated != version {
+		t.Fatalf("equivalent correction did not deduplicate: version=%d error=%v", repeated, err)
+	}
+	if _, err := propose("Keep the indexing sample large.", version); err == nil {
+		t.Fatal("conflicting feedback overwrote the existing candidate")
+	}
+	source.ContextCommit = "2222222222222222222222222222222222222222"
+	persist(2)
+	if _, err := propose(note, version); err == nil {
+		t.Fatal("existing candidate was rebound to a changed source revision")
+	}
+	if _, err := engine.ProposeProjectLesson(ctx, project.ID, "plan", source.AttemptID, note, project.PolicyHash, 0); !errors.Is(err, errInvalidMemorySource) {
+		t.Fatalf("candidate crossed role boundary: %v", err)
+	}
+	other := project
+	other.ID = "separate-correction-project"
+	other = setTestMemoryPolicy(t, engine, other, true)
+	if _, err := engine.ProposeProjectLesson(ctx, other.ID, source.Role, source.AttemptID, note, other.PolicyHash, 0); !errors.Is(err, errInvalidMemorySource) {
+		t.Fatalf("candidate crossed project boundary: %v", err)
+	}
+	view, err := engine.ReadProjectMemory(ctx, project.ID, source.Role)
+	requireWorkflowSuccess(t, err)
+	if view.Version != 1 || len(view.Lessons) != 0 || len(view.Candidates) != 1 {
+		t.Fatalf("unexpected inspected memory: %+v", view)
+	}
+	candidate := view.Candidates[0]
+	if candidate.State != model.LessonQuarantined || candidate.Trigger != model.LessonCorrection ||
+		candidate.Note != "Keep the indexing sample small. api_key=[redacted]" ||
+		candidate.SourceCommit != sourceCommit || candidate.SourceAttemptVersion != 2 || candidate.AttemptID != source.AttemptID {
+		t.Fatalf("unexpected candidate: %+v", candidate)
+	}
+	requireQuarantine()
+}
+
+func TestProjectMemoryCandidateLifecycle(t *testing.T) {
+	ctx := t.Context()
+	engine, task, _ := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+	const role, attemptID, otherAttemptID = "code", "correction-attempt", "other-correction"
+	const note = "Keep the indexing sample small."
+	source := model.Attempt{AttemptID: attemptID, ProjectID: project.ID, Role: role, Task: task.ID, PlanVersion: 4,
+		Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: project.PolicyHash, ContextCommit: strings.Repeat("1", 40)}
+	other := source
+	other.AttemptID = otherAttemptID
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", attemptID, source, 0))
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", otherAttemptID, other, 0))
+	version, err := engine.ProposeProjectLesson(ctx, project.ID, role, attemptID, note, project.PolicyHash, 0)
+	requireWorkflowSuccess(t, err)
+	version, err = engine.ProposeProjectLesson(ctx, project.ID, role, otherAttemptID, "Keep the indexing fixture readable.", project.PolicyHash, version)
+	requireWorkflowSuccess(t, err)
+	before, err := engine.ReadProjectMemory(ctx, project.ID, role)
+	requireWorkflowSuccess(t, err)
+	if before.Version != version || len(before.Candidates) != 2 || before.Candidates[1].AttemptID != attemptID {
+		t.Fatalf("unexpected initial candidate snapshot: %+v", before)
+	}
+	setDisabled := func(version int, disabled bool) (int, error) {
+		return engine.SetProjectLessonCandidateDisabled(ctx, project.ID, role, attemptID, version, disabled)
+	}
+	if _, err := setDisabled(version-1, true); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("disable accepted an older inspection: %v", err)
+	}
+	if _, err := setDisabled(version, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("rollback accepted a quarantined candidate: %v", err)
+	}
+	version, err = setDisabled(version, true)
+	requireWorkflowSuccess(t, err)
+	requireCandidateView := func(state string) {
+		t.Helper()
+		view, err := engine.ReadProjectMemory(ctx, project.ID, role)
+		requireWorkflowSuccess(t, err)
+		want := before.Candidates[1]
+		want.State = state
+		if view.Version != version || len(view.Lessons) != 0 || len(view.Candidates) != 2 ||
+			view.Candidates[0] != before.Candidates[0] || view.Candidates[1] != want {
+			t.Fatalf("unexpected candidate state or provenance: %+v", view)
+		}
+		task.Issue.Title = memoryTestIssue
+		run := &agentRun{Engine: engine, ctx: ctx, project: project, task: task, input: provider.Input{Role: role}}
+		recall, err := run.projectMemoryPrompt()
+		requireWorkflowSuccess(t, err)
+		if recall.Prompt != "" || len(recall.Decisions) != 0 {
+			t.Fatalf("candidate in state %q entered recall: %+v", state, recall)
+		}
+	}
+	if repeated, err := engine.ProposeProjectLesson(ctx, project.ID, role, attemptID, note, project.PolicyHash, version); err != nil || repeated != version {
+		t.Fatalf("duplicate proposal changed disabled state: version=%d error=%v", repeated, err)
+	}
+	requireCandidateView(model.LessonDisabled)
+	if _, err := setDisabled(version-1, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("rollback accepted an older inspection: %v", err)
+	}
+	version, err = setDisabled(version, false)
+	requireWorkflowSuccess(t, err)
+	requireCandidateView(model.LessonQuarantined)
+	source.ContextCommit = strings.Repeat("2", 40)
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", attemptID, source, 1))
+	version, err = setDisabled(version, true)
+	requireWorkflowSuccess(t, err)
+	if _, err := setDisabled(version, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("rollback accepted a changed source: %v", err)
+	}
+	requireCandidateView(model.LessonDisabled)
+
+	setTestMemoryPolicy(t, engine, project, false)
+	if _, err := setDisabled(version, false); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("rollback accepted a disabled policy: %v", err)
+	}
+	setTestMemoryPolicy(t, engine, project, true)
+	if _, err := setDisabled(version, false); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("rollback restored a prior approval's candidate: %v", err)
+	}
+}
+
 func TestRenderProjectMemoryOmitsUnmatchedNotes(t *testing.T) {
 	const unmatchedNote = "Use small typography samples"
 	notes := []model.RoleLesson{{AttemptID: "unmatched-attempt", Note: unmatchedNote}}
@@ -87,6 +238,66 @@ func TestRenderProjectMemoryOmitsUnmatchedNotes(t *testing.T) {
 	recall.recordContextBudget(false)
 	if recall.Decisions[0].Reason != recallContextBudget {
 		t.Fatalf("note rejected by the context budget reported as included: %+v", recall.Decisions)
+	}
+}
+
+func TestIdeationMemoryUsesRepositoryEvidenceInContextPack(t *testing.T) {
+	ctx := t.Context()
+	engine, task, repo := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+	other := project
+	other.ID = "separate-ideation-project"
+	other = setTestMemoryPolicy(t, engine, other, true)
+
+	const (
+		relevant  = "inventory-lesson"
+		unrelated = "typography-lesson"
+		note      = "Use inventory query fixtures"
+	)
+	remember := func(p model.Project, role, source, lesson string, version int) int {
+		t.Helper()
+		attempt := model.Attempt{AttemptID: source, ProjectID: p.ID, Role: role, Task: task.ID,
+			Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: p.PolicyHash}
+		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source, attempt, 0))
+		next, err := engine.RememberProjectLesson(ctx, p.ID, role, source, lesson, p.PolicyHash, version)
+		requireWorkflowSuccess(t, err)
+		return next
+	}
+	version := remember(project, "ideate", relevant, note, 0)
+	remember(project, "ideate", unrelated, "Typography innovation", version)
+	remember(project, "review", "review-lesson", note, 0)
+	remember(other, "ideate", "other-project-lesson", note, 0)
+
+	writeDiscoveryFile(t, repo, "src/storage.go", "package storage\n// The inventory query returns available stock.\n")
+	prompt, previous, snapshot, unchanged, err := engine.prepareDiscovery(ctx, project)
+	requireWorkflowSuccess(t, err)
+	if unchanged || !strings.Contains(prompt, "inventory query") {
+		t.Fatal("fixture source missing from the generation prompt")
+	}
+	// Stop after context assembly, before any adapter is invoked.
+	putFixtureAgent(t, engine.Store, "ideate", model.AgentConfig{Role: "ideate"})
+	request := newDirectionGenerationRequest(ctx, project, prompt, previous, snapshot)
+	request.scratch = t.TempDir()
+	if _, _, _, err := engine.generateDirectionAttempt(ctx, request, nil); err == nil || !strings.Contains(err.Error(), "no configured agent queue") {
+		t.Fatalf("generation did not reach the route boundary: %v", err)
+	}
+
+	records, err := engine.Store.List(ctx, "context_packs")
+	requireWorkflowSuccess(t, err)
+	if len(records) != 1 {
+		t.Fatalf("expected one generation context pack, got %d", len(records))
+	}
+	evidence, err := store.Decode[struct {
+		Pack   ctxengine.ContextPack  `json:"pack"`
+		Recall []memoryRecallDecision `json:"memory_recall"`
+	}](records[0])
+	requireWorkflowSuccess(t, err)
+	if evidence.Pack.Role != "ideate" || len(evidence.Recall) != 2 ||
+		evidence.Recall[0] != (memoryRecallDecision{AttemptID: relevant, Reason: recallIncluded}) ||
+		evidence.Recall[1] != (memoryRecallDecision{AttemptID: unrelated, Reason: recallUnmatched}) {
+		t.Fatalf("unexpected ideation memory evidence: %+v", evidence)
 	}
 }
 
@@ -234,4 +445,74 @@ func setTestMemoryPolicy(t *testing.T, engine *Engine, project model.Project, en
 	save(policy.ManagedPolicyResource, model.ProjectPolicyDocument{ProjectID: project.ID, Content: content})
 	save("projects", project)
 	return project
+}
+
+func TestProjectMemoryRecallRevalidatesAttemptProvenance(t *testing.T) {
+	ctx := t.Context()
+	engine, task, _ := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+
+	const note = "Use the indexing fixture"
+	source := model.Attempt{
+		AttemptID: "indexing-attempt", ProjectID: project.ID, Role: "code",
+		Task: task.ID, PlanVersion: 4, PolicyHash: project.PolicyHash, ContextCommit: "fixture-source-revision",
+		Finished: true, FinishedAt: "2026-01-02T00:00:00Z",
+	}
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, source, 0))
+	version, err := engine.RememberProjectLesson(ctx, project.ID, source.Role, source.AttemptID, note, project.PolicyHash, 0)
+	requireWorkflowSuccess(t, err)
+	if _, err := engine.RememberProjectLesson(ctx, project.ID, source.Role, source.AttemptID, "Check the indexing fixture", project.PolicyHash, version); err == nil {
+		t.Fatal("conflicting duplicate replaced the original lesson")
+	}
+
+	task.Issue.Title = memoryTestIssue
+	recall := func(t *testing.T) projectMemoryRecall {
+		t.Helper()
+		run := &agentRun{Engine: engine, ctx: ctx, project: project, task: task, input: provider.Input{Role: source.Role}}
+		got, err := run.projectMemoryPrompt()
+		requireWorkflowSuccess(t, err)
+		return got
+	}
+	if got := recall(t); !strings.Contains(got.Prompt, note) {
+		t.Fatalf("valid lesson was omitted: %+v", got)
+	}
+
+	requireInvalidSource := func(t *testing.T, got projectMemoryRecall) {
+		t.Helper()
+		if got.Prompt != "" || len(got.Decisions) != 1 ||
+			got.Decisions[0] != (memoryRecallDecision{AttemptID: source.AttemptID, Reason: recallInvalidSource}) {
+			t.Fatalf("expected the lesson to be omitted for invalid provenance: %+v", got)
+		}
+	}
+
+	for _, test := range []struct {
+		name   string
+		change func(*model.Attempt)
+	}{
+		{"source revision", func(a *model.Attempt) { a.ContextCommit = "replaced-revision" }},
+		{"source policy", func(a *model.Attempt) { a.PolicyHash = "replaced-policy" }},
+		{"plan version", func(a *model.Attempt) { a.PlanVersion++ }},
+		{"project", func(a *model.Attempt) { a.ProjectID = "another-project" }},
+		{"role", func(a *model.Attempt) { a.Role = "review" }},
+		{"unfinished", func(a *model.Attempt) { a.Finished = false }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			record, err := engine.Store.Get(ctx, "sessions", source.AttemptID)
+			requireWorkflowSuccess(t, err)
+			changed := source
+			test.change(&changed)
+			requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, changed, record.Version))
+			requireInvalidSource(t, recall(t))
+		})
+	}
+	_, err = engine.Store.DB.ExecContext(ctx, "DELETE FROM resources WHERE kind='sessions' AND id=?", source.AttemptID)
+	requireWorkflowSuccess(t, err)
+	requireInvalidSource(t, recall(t))
+	view, err := engine.ReadProjectMemory(ctx, project.ID, source.Role)
+	requireWorkflowSuccess(t, err)
+	if len(view.Lessons) != 1 || view.Lessons[0].Note != note {
+		t.Fatalf("operator could not inspect the original lesson: %+v", view)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
@@ -34,7 +35,20 @@ func (d *Dashboard) answerQuestionsForm() {
 			if q.Secret {
 				form.AddPasswordField(tview.Escape(q.Text), "", 40, '*', func(value string) { answers[q.ID] = value })
 			} else {
-				form.AddInputField(tview.Escape(q.Text), "", 40, nil, func(value string) { answers[q.ID] = value })
+				field := tview.NewInputField().SetLabel(tview.Escape(q.Text)).SetFieldWidth(40).SetPlaceholder("Enter opens Vim")
+				field.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+					switch event.Key() {
+					case tcell.KeyEnter:
+						if edited, ok := d.editMarkdown(answers[q.ID], "whirlwind-answer-*.md"); ok {
+							answers[q.ID] = edited
+							field.SetPlaceholder("Draft ready · Enter opens Vim")
+						}
+					case tcell.KeyTab, tcell.KeyBacktab:
+						return event
+					}
+					return nil
+				})
+				form.AddFormItem(field)
 			}
 		}
 		changesSpecification := false

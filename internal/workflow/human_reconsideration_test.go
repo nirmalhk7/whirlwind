@@ -111,6 +111,9 @@ func assertHumanRevisitSelectionUpdatesOwner(t *testing.T, prepared noveltyTestF
 	if err != nil {
 		t.Fatal(err)
 	}
+	if idea.DecisionStatus != "draft" || idea.NoveltyOutcome != "reconsidered" {
+		t.Fatalf("authorized exact repeat should still await approval: %+v", idea)
+	}
 	idea.DecisionStatus = "approved"
 	if err := prepared.engine.Store.Put(ctx, "ideas", published.ID, idea, publishedRecord.Version); err != nil {
 		t.Fatalf("ordinary versioned selection could not update the published revisit: %v", err)

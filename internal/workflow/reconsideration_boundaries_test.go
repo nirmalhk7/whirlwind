@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -31,9 +32,14 @@ func TestIdeationCannotAuthorizeUnchangedSuppressedProposalFromModelClaims(t *te
 				t.Fatalf("second ideation short-circuited instead of exercising model output: generations=%d", prepared.fixture.generations)
 			}
 
+			// Every repair attempt repeats the suppressed Expand proposal. The
+			// run should be partial and retain the other three proposals.
+			if !errors.Is(ideationErr, errIncompleteIdeation) {
+				t.Fatalf("wanted incomplete ideation with no qualifying Expand proposal, got %v", ideationErr)
+			}
 			seen := distinctUnselectedDirections(t, ctx, prepared, previous)
-			if ideationErr != nil {
-				t.Fatalf("historical similarity suppressed a valid candidate: %v", ideationErr)
+			if seen["expand"] {
+				t.Error("published an Expand proposal without human reconsideration")
 			}
 			for _, category := range distinctCategories {
 				if !seen[category] {
@@ -139,6 +145,9 @@ func distinctUnselectedDirections(t *testing.T, ctx context.Context, prepared no
 			continue
 		}
 		if direction.Day == nextReconsiderationDay {
+			if direction.Fingerprint == previous.Fingerprint {
+				t.Fatalf("published the suppressed proposal again: %+v", direction)
+			}
 			if direction.Selected {
 				t.Fatalf("ideation auto-selected a generated direction: %+v", direction)
 			}

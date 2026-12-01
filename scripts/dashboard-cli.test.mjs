@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +17,8 @@ import { promisify } from "node:util";
 import test from "node:test";
 
 const exec = promisify(execFile);
-const entry = join(dirname(dirname(fileURLToPath(import.meta.url))), "bin/whirlwind");
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const entry = join(root, "bin/whirlwind");
 
 async function fixture(t, exitCode = 0) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "whirlwind dashboard ")));
@@ -47,6 +57,35 @@ test("dashboard returns terminal application's failure status", async (t) => {
     exec(process.execPath, [entry, "dashboard"], { env }),
     (error) => error.code === 7,
   );
+});
+
+test("dashboard reports terminal startup failure without rendering or panicking", async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), "whirlwind-dashboard-startup-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const temporary = join(scratch, "tmp");
+  await mkdir(temporary);
+  await assert.rejects(
+    exec(entry, ["dashboard"], {
+      // A new session makes opening /dev/tty fail even when the test has a TTY.
+      detached: true,
+      env: {
+        ...process.env,
+        WHIRLWIND_ROOT: root,
+        WHIRLWIND_DATA_DIR: scratch,
+        TMPDIR: temporary,
+        TERM: "xterm",
+      },
+      timeout: 120_000,
+    }),
+    (error) => {
+      assert.doesNotMatch(error.stderr, /panic:/);
+      assert.equal(error.code, 1);
+      assert.match(error.stderr, /^Whirlwind dashboard: open \/dev\/tty: .+/);
+      assert.equal(error.stdout, "");
+      return true;
+    },
+  );
+  assert.deepEqual(await readdir(temporary), []);
 });
 
 test("Makefile does not expose the retired browser UI target", async () => {

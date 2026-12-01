@@ -59,6 +59,40 @@ func TestAttemptLaunchPersistsSeparateRuntimeSignalsAndGeneration(t *testing.T) 
 	}
 }
 
+func TestRestartAfterLaunchCheckpointBeforeAdapter(t *testing.T) {
+	ctx := t.Context()
+	engine, task, cwd := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	prior := newLeaseTestAttempt(engine, task, project, cwd, "starting-before-restart")
+	requireWorkflowSuccess(t, prior.launch())
+	starting := storedAttempt(t, engine, prior.id)
+	if starting.ProcessState != "starting" || starting.Finished {
+		t.Fatalf("did not stop at the pre-adapter launch checkpoint: %+v", starting)
+	}
+
+	restarted := reopenPortableDeliveryEngine(t, ctx, engine)
+	recovered := storedAttempt(t, restarted, prior.id)
+	if recovered.Status != "interrupted" || !recovered.Finished || recovered.Success != nil ||
+		recovered.DeadlineAt != starting.DeadlineAt || recovered.Error == "" {
+		t.Fatalf("interrupted launch was treated as completed or given a new deadline: %+v", recovered)
+	}
+
+	replacement := newLeaseTestAttempt(restarted, task, project, cwd, "starting-after-restart")
+	requireWorkflowSuccess(t, replacement.launch())
+	current := storedAttempt(t, restarted, replacement.id)
+	if current.Owner == starting.Owner || current.ExecutionGeneration != starting.ExecutionGeneration+1 {
+		t.Fatalf("replacement launch did not acquire a distinct generation: before=%+v after=%+v", starting, current)
+	}
+
+	// Route the old worker's late result to the reopened database while
+	// retaining its old owner and execution identity.
+	engine.Store = restarted.Store
+	if err := prior.finish(provider.Output{Text: "late synthetic result"}, nil, time.Now()); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("interrupted launch accepted a late worker result: %v", err)
+	}
+}
+
 func TestWorkerHeartbeatPersistsObservedOpenShellHealth(t *testing.T) {
 	e, task, cwd := testEngine(t)
 	project, err := e.Project(context.Background(), task.ProjectID)

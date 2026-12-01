@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,36 +66,45 @@ func (e *Engine) reserveDirectionCandidates(ctx context.Context, run string, acc
 	return ids, nil
 }
 
-func (e *Engine) publishDirectionCandidates(ctx context.Context, request directionGenerationRequest, directions []model.Direction) error {
+func (e *Engine) publishDirectionCandidates(ctx context.Context, request directionGenerationRequest, directions []model.Direction) ([]model.Direction, error) {
 	if operationID(ctx) != "" {
 		if err := e.validateIdeationRunIdentity(ctx, request.project, request.snapshot.Commit); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	accepted := map[string]model.Direction{}
 	for _, direction := range directions {
 		accepted[direction.Category] = direction
 	}
-	for category, id := range request.candidateIDs {
+	repeated := map[string]bool{}
+	for _, category := range directionCategories {
+		id := request.candidateIDs[category]
+		if id == "" {
+			continue
+		}
 		d, ok := accepted[category]
 		if !ok {
 			if err := e.Store.CompleteIdeaCandidate(ctx, id, nil, "no valid candidate from bounded generation and content validation"); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		// Supporting mechanism/components/evidence remain independent from the
 		// four human fields. Source identities are always supervisor-owned.
-		i := model.Idea{Title: d.Title, ID: id, ProjectID: request.project.ID, ProjectName: request.project.Name, RunID: request.runID, Direction: category, What: d.Title, Why: d.Problem, Where: strings.Join(d.Components, ", "), HowItHelps: d.Description, Mechanism: d.Mechanism, Components: d.Components, Evidence: d.Evidence, RepositoryRevision: d.RepositoryRevision, NoveltyMethod: "not_checked", NoveltyOutcome: "deferred", DecisionStatus: "draft", PredecessorID: d.PredecessorID}
+		i := model.Idea{Title: d.Title, ID: id, ProjectID: request.project.ID, ProjectName: request.project.Name, RunID: request.runID, Direction: category, What: d.Title, Why: d.Problem, Where: strings.Join(d.Components, ", "), HowItHelps: d.Description, Mechanism: d.Mechanism, Components: d.Components, Evidence: d.Evidence, RepositoryRevision: d.RepositoryRevision, DecisionStatus: "draft", PredecessorID: d.PredecessorID}
 		if d.IdeaFields != nil {
 			i.What, i.Why, i.Where, i.HowItHelps = d.IdeaFields.What, d.IdeaFields.Why, d.IdeaFields.Where, d.IdeaFields.HowItHelps
 		}
 		i.RevisitReason = d.RevisitReason
-		if err := e.Store.CompleteIdeaCandidate(ctx, id, &i, ""); err != nil {
-			return err
+		published, err := e.Store.PublishIdeaCandidate(ctx, id, i)
+		if err != nil {
+			return nil, err
+		}
+		if !published {
+			repeated[id] = true
 		}
 	}
-	return nil
+	return slices.DeleteFunc(directions, func(d model.Direction) bool { return repeated[d.ID] }), nil
 }
 
 func exhaustedCandidateAllowance(err error) bool { return errors.Is(err, store.ErrConflict) }

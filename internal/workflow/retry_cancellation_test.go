@@ -95,8 +95,7 @@ func TestFallbackReceivesFreshAttemptAfterPrimaryTimeout(t *testing.T) {
 		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {
 			calls++
 			if input.Model == "first" {
-				<-ctx.Done()
-				return provider.Output{}, ctx.Err()
+				return provider.Output{}, runFallbackProtocolFixture(ctx, input.CWD, "stall", nil)
 			}
 			if err := verifyFreshFallbackDeadline(h, ctx); err != nil {
 				return provider.Output{}, err
@@ -108,6 +107,7 @@ func TestFallbackReceivesFreshAttemptAfterPrimaryTimeout(t *testing.T) {
 	if err != nil || out.Text != "fallback completed" || calls != 2 {
 		t.Fatalf("fallback did not outlive primary attempt: calls=%d output=%+v error=%v; %s", calls, out, err, fallbackBudgetDiagnostics(h))
 	}
+	assertAttemptDeadlineEpisode(t, h)
 }
 
 func TestExpiredAttemptBeforeAdapterSettlesReservation(t *testing.T) {

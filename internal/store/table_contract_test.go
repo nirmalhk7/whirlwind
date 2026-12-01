@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -200,47 +198,6 @@ func TestPlanSQLHumanWaitPreservesDraftDespiteExplanationInError(t *testing.T) {
 	}
 	if status != "draft" {
 		t.Fatalf("human wait mislabeled: %q", status)
-	}
-}
-
-func TestObsoleteSQLStructureIsDiscardedOnOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "old.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.Exec(`CREATE TABLE resources(kind TEXT,id TEXT,version INTEGER,data TEXT,updated_at TEXT,PRIMARY KEY(kind,id));
-	 INSERT INTO resources VALUES('projects','old',1,'{}','now');
-	 CREATE TABLE execution_plans(plan_id TEXT PRIMARY KEY);
-	 INSERT INTO execution_plans VALUES('old');
-	 CREATE TABLE plan_versions(plan_id TEXT REFERENCES execution_plans(plan_id));
-	 INSERT INTO plan_versions VALUES('old');
-	 CREATE VIRTUAL TABLE proposals_fts USING fts5(terms);
-	 INSERT INTO proposals_fts VALUES('obsolete proposal');
-	 CREATE TABLE ideas(idea_id TEXT PRIMARY KEY,what TEXT);`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err := Open(path)
-	if err != nil {
-		t.Fatalf("obsolete database must be replaced: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	for _, table := range []string{"resources", "projects", "ideas", "plans"} {
-		var count int
-		if err := s.DB.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("%s retained obsolete data: %d %v", table, count, err)
-		}
-	}
-	var count int
-	if err := s.DB.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='execution_plans'").Scan(&count); err != nil || count != 0 {
-		t.Fatalf("obsolete table retained: %d %v", count, err)
-	}
-	if err := s.DB.QueryRow("PRAGMA foreign_keys").Scan(&count); err != nil || count != 1 {
-		t.Fatalf("foreign key enforcement not restored: %d %v", count, err)
 	}
 }
 

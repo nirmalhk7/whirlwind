@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { appendFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,8 +16,7 @@ async function fixture(t) {
   const data = await mkdtemp(join(tmpdir(), "whirlwind-logs-"));
   t.after(() => rm(data, { recursive: true, force: true }));
   const env = { ...process.env, WHIRLWIND_ROOT: root, WHIRLWIND_DATA_DIR: data };
-  const run = (...args) =>
-    exec(process.execPath, [entry, ...args], { env, cwd: tmpdir(), timeout: 5000 });
+  const run = (...args) => exec(entry, args, { env, cwd: tmpdir(), timeout: 5000 });
   return { data, env, run };
 }
 
@@ -42,7 +42,7 @@ test("logs reports an empty log history and rejects unknown options", async (t) 
 });
 
 function follow(t, env) {
-  const child = spawn(process.execPath, [entry, "logs", "--follow"], {
+  const child = spawn(entry, ["logs", "--follow"], {
     env,
     cwd: tmpdir(),
     stdio: ["ignore", "pipe", "pipe"],
@@ -99,6 +99,33 @@ test("logs --follow prints history and follows every log without duplicating ent
   ]) {
     assert.equal(stream.output().split(entry).length - 1, 1, `${entry} was duplicated`);
   }
+});
+
+test("logs --follow reads from the beginning when the same inode refills between polls", async (t) => {
+  const { data, env } = await fixture(t);
+  const supervisor = join(data, "whirlwind-supervisor.log");
+  const historical = `old record: ${"a".repeat(55)}\n`;
+  await writeFile(supervisor, historical);
+  const before = await stat(supervisor);
+  const stream = follow(t, env);
+  await stream.waitFor(historical);
+
+  const replacement = `first replacement record\n${"b".repeat(128)}\nlast replacement record\n`;
+  writeFileSync(supervisor, replacement);
+  const after = await stat(supervisor);
+  assert.equal(after.dev, before.dev);
+  assert.equal(after.ino, before.ino);
+  assert.ok(after.size > before.size);
+  await stream.waitFor("last replacement record\n");
+  await appendFile(supervisor, "appended after refill\n");
+  await stream.waitFor("appended after refill\n");
+
+  stream.child.kill("SIGINT");
+  assert.deepEqual(await stream.done, { code: 0, signal: null });
+  assert.equal(
+    stream.output(),
+    `\n==> whirlwind-supervisor.log <==\n${historical}${replacement}appended after refill\n`,
+  );
 });
 
 test("logs --follow waits for the first log file to be created", async (t) => {

@@ -16,15 +16,18 @@ Whirlwind's identity rests on velocity, control, and correctness: maximize verif
 
 ## Run locally
 
-The dashboard and supervisor use the Go version specified in `go.mod` or newer, Git, and Node.js 20.9+. Native agents and nono-backed checks require macOS and nono 0.81.0. To run an agent, install and authenticate its configured ACP adapter. On Linux, use the dashboard to inspect state or opt in to offline verification for standalone jobs and managed project setup and candidate checks. See the [support and verification matrix](docs/support.md).
+Use a [release archive](docs/releasing.md#release-assets) to run the launcher with Git and Node.js 20.9+. Building from source also requires the Go version specified in `go.mod` or newer. Native agents and nono-backed checks require macOS and nono 0.81.0. To run an agent, install and authenticate its configured ACP adapter. On Linux, use the dashboard to inspect state or opt in to offline verification for standalone jobs and managed project setup and candidate checks. See the [support and verification matrix](docs/support.md).
+
+If you're upgrading from a pre-parity build, run `./bin/whirlwind status` before starting. Existing records and pending work stay in the old state directory. See [the state transition and recovery steps](docs/local-supervisor.md#existing-state-and-legacy-service-cutover).
+
+From a source checkout, run `go mod download` first. Then run these commands from the checkout or extracted archive.
 
 ```sh
-go mod download
 ./bin/whirlwind start
 ./bin/whirlwind dashboard
 ```
 
-`start` builds and starts the durable local supervisor. `dashboard` opens the Go/tview terminal interface and reconnects to saved supervisor state. The supervisor owns approvals, execution, deadlines, recovery counters, and local command/event IPC; closing the TUI leaves it running. You can open another dashboard later without replaying decisions.
+`start` starts the durable local supervisor, building it when run from source. `dashboard` opens the Go/tview terminal interface and reconnects to saved supervisor state. The supervisor owns approvals, execution, deadlines, recovery counters, and local command/event IPC; closing the TUI leaves it running. You can open another dashboard later without replaying decisions.
 
 ```sh
 ./bin/whirlwind status
@@ -33,7 +36,7 @@ go mod download
 ./bin/whirlwind doctor
 ```
 
-The launcher resolves its checkout from the executable, so its absolute path or a symlink also works outside the checkout. Set `WHIRLWIND_ROOT` to select a checkout and `WHIRLWIND_DATA_DIR` to select a state directory; the default remains `~/.local/share/whirlwind/whirlwind.db`, preserving existing records and in-flight work. `WHIRLWIND_SETTINGS_FILE` selects the authoritative YAML configuration. Keep the checkout in place while the supervisor runs.
+The launcher resolves its install directory or checkout from the executable, so its absolute path or a symlink also works from another working directory. Set `WHIRLWIND_ROOT` to select an install directory or checkout and `WHIRLWIND_DATA_DIR` to select a state directory. The default database is `~/.local/share/whirlwind/parity-v1/whirlwind.db`. `WHIRLWIND_SETTINGS_FILE` selects the authoritative YAML configuration. Keep the install directory or checkout in place while the supervisor runs.
 
 If a legacy browser/HTTP instance still owns the data directory, `start` stops with an ownership message. Run `./bin/whirlwind stop` to stop only its registered processes, then start the supervisor. Whirlwind never kills an unrelated process or silently replaces the running instance. `make run` runs the local supervisor in the foreground; `make dev` opens the TUI.
 
@@ -63,7 +66,7 @@ Project setup still runs. Operators can explicitly start ideation with `i` in Pr
 
 The Go/tview TUI displays saved plans, questions, permission requests, attempts, review and verification evidence, and local completion data. Inbox occupies the right pane; focus it and press `a` to choose a direction for approval or `h` for direction history. Direction approval and plan approval are separate. Decisions carry expected record versions and idempotency keys over a user-private Unix socket; the supervisor rechecks them before saving. Whirlwind has no browser frontend or UI server.
 
-See [local supervisor and terminal setup](docs/local-supervisor.md), [nono setup](docs/nono-setup.md), [project policy](docs/go-backend.md), and the [HTTP API contract](API.md) for integration and webhook interfaces.
+See [local supervisor and terminal setup](docs/local-supervisor.md), [nono setup](docs/nono-setup.md), [project policy](docs/go-backend.md), and the [local integration transports](API.md). The shipped supervisor uses private Unix sockets for commands and role-queue admission. The former TCP REST API and GitHub webhook listener are retired.
 
 ## Engineering loops
 
@@ -80,13 +83,12 @@ SQLite retains execution records, fenced ownership, pending decisions, mutation 
 ## Configuration and naming
 
 - CLI executable: `bin/whirlwind`; backend-only executable: `go run ./cmd/whirlwind`.
-- State directory: `~/.local/share/whirlwind`, overridden by `WHIRLWIND_DATA_DIR` or `--data`.
+- State directory: `~/.local/share/whirlwind/parity-v1`, overridden by `WHIRLWIND_DATA_DIR` or by `--data` on the Go supervisor.
 - Database: `whirlwind.db` within the state directory.
 - Project policy is explicitly approved through `whirlwind policy preview` and `whirlwind policy approve`, then kept in Whirlwind state outside the checkout. Existing committed policies are also supported. See [project policy approval](docs/go-backend.md#project-policy-approval).
 - GitHub labels: `whirlwind:ready` and `whirlwind:work`.
-- Optional webhook secret: `WHIRLWIND_WEBHOOK_SECRET`.
 
-Whirlwind creates one current SQLite schema directly, without schema versions or data migrations. Reopening a current database preserves its records. Opening an obsolete development layout deletes its database state and recreates the current schema, including `projects`, `ideas`, and `plans`. See [local supervisor setup](docs/local-supervisor.md) and [SQL persistence details](docs/persistence.md).
+Whirlwind preserves records when reopening a supported SQLite schema. It adopts compatible unversioned parity-v1 databases and refuses unrecognized layouts or versions. See [state compatibility and rollback](docs/persistence.md#state-compatibility-and-rollback).
 
 Target repositories may use any language and supply their own approved commands to the local verifier. Native managed Qlty setup selects only Gitleaks from the catalog and qualifies the installed scanner before recording readiness. The approved Qlty command runs in isolated staging with the approved base exposed as `HEAD`, and scanner state lives outside the checkout. See [project quality setup](docs/go-backend.md#project-quality-setup) for the command and evidence requirements.
 

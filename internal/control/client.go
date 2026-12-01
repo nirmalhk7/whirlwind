@@ -19,14 +19,27 @@ type Client struct{ path string }
 
 func NewClient(path string) *Client { return &Client{path: path} }
 
-// SocketPath selects the private local supervisor endpoint inside the state directory.
+// SocketPath selects the private local supervisor endpoint for a state directory.
 func SocketPath(dataDirectory string) string {
 	absolute, err := filepath.Abs(dataDirectory)
 	if err != nil {
 		absolute = filepath.Clean(dataDirectory)
 	}
-	sum := sha256.Sum256([]byte(absolute))
+	sum := sha256.Sum256([]byte(canonicalSocketDirectory(absolute)))
 	return filepath.Join("/tmp", fmt.Sprintf("whirlwind-%d", os.Getuid()), hex.EncodeToString(sum[:8])+".sock")
+}
+
+// Resolve existing ancestors so the endpoint stays stable when start creates state.
+func canonicalSocketDirectory(data string) string {
+	canonical, err := filepath.EvalSymlinks(data)
+	if err == nil {
+		return canonical
+	}
+	parent := filepath.Dir(data)
+	if !errors.Is(err, os.ErrNotExist) || parent == data {
+		return data
+	}
+	return filepath.Join(canonicalSocketDirectory(parent), filepath.Base(data))
 }
 
 func (c *Client) Call(ctx context.Context, request Request) (Response, error) {

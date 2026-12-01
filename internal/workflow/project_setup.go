@@ -409,10 +409,12 @@ func (e *Engine) retainedSetupCatalog(ctx context.Context, projectID string, evi
 		return nil, errors.New("effective Qlty catalog checkpoint is not complete for this project; retry project setup")
 	}
 	priorEvidence := setupEvidenceFromInput(priorOperation.Input)
-	if !priorEvidence.Onboarding || priorEvidence.Phase != "catalog" || priorEvidence.Manifest.OperationID != priorRecord.ID {
+	manifest := priorEvidence.Manifest
+	if !priorEvidence.Onboarding || priorEvidence.Phase != "catalog" ||
+		manifest.Purpose != verification.ProjectSetupPurpose || manifest.ProjectID != projectID || manifest.OperationID != priorRecord.ID {
 		return nil, errors.New("effective Qlty catalog checkpoint has invalid setup authority; retry project setup")
 	}
-	return readSetupCatalog(priorEvidence.Manifest.Root, evidence.PluginCatalogHash)
+	return readSetupCatalog(manifest.Root, evidence.PluginCatalogHash)
 }
 
 func readSetupCatalog(root, expectedHash string) ([]byte, error) {

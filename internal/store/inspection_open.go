@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"net/url"
+	"os"
 	"path/filepath"
 )
 
@@ -13,7 +15,27 @@ func OpenReadOnly(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	dsn, err := sqliteURI(absolute, true)
+	db, err := openInspectionDB(absolute, false)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{DB: db, runLogs: newRunLogStorage(absolute)}, nil
+}
+
+func preflightStateSchema(path string) error {
+	db, err := openInspectionDB(path, true)
+	if err != nil {
+		// mode=ro also reports a SQLite error for missing databases.
+		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return db.Close()
+}
+
+func openInspectionDB(path string, allowEmpty bool) (*sql.DB, error) {
+	dsn, err := sqliteURI(path, true)
 	if err != nil {
 		return nil, err
 	}
@@ -22,11 +44,11 @@ func OpenReadOnly(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if err := db.Ping(); err != nil {
+	if _, err := checkStateSchema(db, allowEmpty); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{DB: db, runLogs: newRunLogStorage(absolute)}, nil
+	return db, nil
 }
 
 // Driver pragmas apply to every connection, including pool replacements.

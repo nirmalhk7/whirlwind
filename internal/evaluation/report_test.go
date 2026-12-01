@@ -33,9 +33,8 @@ func TestReportCountsFailuresAndUnknownsWithoutClaimingAcceptance(t *testing.T) 
 }
 
 func TestComparisonRequiresEquivalentQualityAndCompleteTelemetry(t *testing.T) {
-	baseline := Report{CorpusID: "fixture-v1", Tasks: 2, VerifiedTasks: 2, ReportedTokens: 100, Attempts: 2}
-	candidate := baseline
-	candidate.ReportedTokens = 80
+	baseline := comparisonFixture(false)
+	candidate := comparisonFixture(true)
 	if !Compare(baseline, candidate).Eligible {
 		t.Fatal("complete comparable run not eligible")
 	}
@@ -47,6 +46,83 @@ func TestComparisonRequiresEquivalentQualityAndCompleteTelemetry(t *testing.T) {
 	candidate.VerifiedTasks = 1
 	if Compare(baseline, candidate).Eligible {
 		t.Fatal("lower quality supports savings claim")
+	}
+}
+
+func comparisonFixture(candidate bool) Report {
+	inputs := CaseInputs{ID: "case-a", Revision: "rev-a", AcceptanceCriteria: "rubric-a", Budget: "cap", ModelConfig: "provider/model/thinking", Environment: "env"}
+	other := inputs
+	other.ID, other.Revision = "case-b", "rev-b"
+	first := Sample{Task: model.ExecutionPlan{ID: "run-a"}, Inputs: &inputs, Verified: true, Usage: model.UsageReport{Attempts: 1, TotalTokens: 60}}
+	second := Sample{Task: model.ExecutionPlan{ID: "run-b"}, Inputs: &other, Verified: true, Usage: model.UsageReport{Attempts: 1, TotalTokens: 40}}
+	samples := []Sample{first, second}
+	if candidate {
+		first.Task.ID, second.Task.ID = "candidate-a", "candidate-b"
+		first.Usage.TotalTokens = 40
+		samples = []Sample{second, first}
+	}
+	report := Build(samples)
+	report.CorpusID = "fixture-v1"
+	return report
+}
+
+func TestComparisonRequiresAllCaseInputsToMatch(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*Report)
+	}{
+		{"case", func(r *Report) { r.Results[0].Inputs.ID = "substituted" }},
+		{"revision", func(r *Report) { r.Results[0].Inputs.Revision = "different" }},
+		{"acceptance", func(r *Report) { r.Results[0].Inputs.AcceptanceCriteria = "different" }},
+		{"budget", func(r *Report) { r.Results[0].Inputs.Budget = "different" }},
+		{"model", func(r *Report) { r.Results[0].Inputs.ModelConfig = "different" }},
+		{"environment", func(r *Report) { r.Results[0].Inputs.Environment = "different" }},
+		{"missing inputs", func(r *Report) { r.Results[0].Inputs = nil }},
+		{"missing result", func(r *Report) { r.Results = r.Results[1:] }},
+		{"duplicate case", func(r *Report) { r.Results[0].Inputs.ID = r.Results[1].Inputs.ID }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			baseline, candidate := comparisonFixture(false), comparisonFixture(true)
+			test.change(&candidate)
+			if Compare(baseline, candidate).Eligible {
+				t.Fatal("mismatched cases support a savings claim")
+			}
+		})
+	}
+	t.Run("blank in both arms", func(t *testing.T) {
+		baseline, candidate := comparisonFixture(false), comparisonFixture(true)
+		baseline.Results[0].Inputs.Environment = " "
+		candidate.Results[1].Inputs.Environment = " "
+		if Compare(baseline, candidate).Eligible {
+			t.Fatal("missing environment supports a savings claim")
+		}
+	})
+}
+
+func TestCaseMatchingRetainsFailedAndUnfinishedResults(t *testing.T) {
+	baseline := comparisonFixture(false)
+	failed := false
+	failedSample := Sample{
+		Task: model.ExecutionPlan{ID: "failed", Stage: "failed"}, Inputs: baseline.Results[0].Inputs,
+		Usage:    model.UsageReport{Attempts: 1, Cost: 0},
+		Attempts: []model.Attempt{{AttemptID: "finished-failure", Finished: true, Success: &failed}},
+	}
+	unfinishedSample := Sample{
+		Task: model.ExecutionPlan{ID: "unfinished", Stage: "coding"}, Inputs: baseline.Results[1].Inputs,
+		Usage:    model.UsageReport{Attempts: 1, UnknownCostAttempts: 1, ActiveAttempts: 1},
+		Attempts: []model.Attempt{{AttemptID: "unfinished"}},
+	}
+	background := Sample{Operation: true, Usage: model.UsageReport{Attempts: 1, Cost: 2}}
+	candidate := Build([]Sample{failedSample, unfinishedSample, background})
+	candidate.CorpusID = baseline.CorpusID
+	if !matchedCases(baseline, candidate) {
+		t.Fatal("failed or unfinished case was excluded from matching")
+	}
+	if Compare(baseline, candidate).Eligible || candidate.Groups[0].FailedAttempts != 1 || candidate.Groups[0].UnfinishedAttempts != 1 {
+		t.Fatalf("lost failure coverage: %+v", candidate)
+	}
+	if candidate.Results[0].Usage.UnknownCostAttempts != 0 || candidate.Results[1].Usage.UnknownCostAttempts != 1 || candidate.ReportedCost != 2 || candidate.UnknownCostAttempts != 1 {
+		t.Fatalf("lost known-zero, unknown, or background costs: %+v", candidate)
 	}
 }
 

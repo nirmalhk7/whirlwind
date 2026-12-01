@@ -97,7 +97,7 @@ func TestIdeationRepositoryContextSkipsOversizedFileAndKeepsLaterSource(t *testi
 		Files:                map[string]string{oversizedPath: "hash-large", usefulPath: "hash-small"},
 		repositorySourceText: map[string]string{oversizedPath: strings.Repeat("x", ideationRepositoryContextLimit+1), usefulPath: useful},
 	}
-	encoded := ideationRepositoryContextJSON(&snapshot, index, ideationRepositoryContextLimit)
+	encoded := jsonText(buildIdeationRepositoryContext(&snapshot, index, ideationRepositoryContextLimit))
 	if len(encoded) > ideationRepositoryContextLimit {
 		t.Fatalf("repository prompt context exceeded byte cap: got %d bytes", len(encoded))
 	}

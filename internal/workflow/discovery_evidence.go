@@ -20,6 +20,7 @@ type discoverySnapshot struct {
 	HistoryContextBytes   int                             `json:"-"`
 	PlanContextBytes      int                             `json:"-"`
 	repositorySourceText  map[string]string               `json:"-"`
+	memoryQuery           string                          `json:"-"`
 	Fingerprint           string                          `json:"fingerprint"`
 	Commit                string                          `json:"commit"`
 	Files                 map[string]string               `json:"files"`
@@ -147,8 +148,9 @@ func (e *Engine) prepareDiscovery(ctx context.Context, p model.Project) (string,
 	}
 	indexContext := ideationRepositoryIndexJSON(changed)
 	repositoryBudget := ideationRepositoryContextLimit - len(indexContext) - 128
-	repositoryContext := ideationRepositoryContextJSON(&snapshot, index, repositoryBudget)
-	prompt, err := agents.Render("ideate.md", map[string]string{"Index": indexContext, "RepositoryContext": repositoryContext, "Sources": boundedSources(snapshot.Sources), "Previous": boundedSources(jsonText(compactProposalHistory(history))), "ApprovedPlans": boundedSources(jsonText(snapshot.ApprovedPlans)), "HumanReconsiderations": boundedSources(jsonText(snapshot.HumanReconsiderations)), "Areas": jsonText(snapshot.ExplorationAreas), "Brief": jsonText(brief), "Evidence": boundedSources(jsonText(snapshot.Evidence)), "Diagnostics": boundedSources(jsonText(snapshot.Diagnostics)), "MaxCandidates": strconv.Itoa(snapshot.MaxCandidates)})
+	repositoryContext := buildIdeationRepositoryContext(&snapshot, index, repositoryBudget)
+	snapshot.memoryQuery = repositoryContext.memoryQuery()
+	prompt, err := agents.Render("ideate.md", map[string]string{"Index": indexContext, "RepositoryContext": jsonText(repositoryContext), "Sources": boundedSources(snapshot.Sources), "Previous": boundedSources(jsonText(compactProposalHistory(history))), "ApprovedPlans": boundedSources(jsonText(snapshot.ApprovedPlans)), "HumanReconsiderations": boundedSources(jsonText(snapshot.HumanReconsiderations)), "Areas": jsonText(snapshot.ExplorationAreas), "Brief": jsonText(brief), "Evidence": boundedSources(jsonText(snapshot.Evidence)), "Diagnostics": boundedSources(jsonText(snapshot.Diagnostics)), "MaxCandidates": strconv.Itoa(snapshot.MaxCandidates)})
 	return prompt, history, snapshot, false, err
 }
 

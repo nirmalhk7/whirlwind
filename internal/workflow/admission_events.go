@@ -57,10 +57,7 @@ func (a *agentAttempt) checkReportedUsage(ctx context.Context, usage *model.Usag
 	if err != nil {
 		return err
 	}
-	entry := model.UsageEntry{Transport: a.state.Transport, ExecutionProfile: a.state.ExecutionProfile, PlanVersion: a.task.PlanVersion, AttemptID: a.id, TaskID: a.task.ID, Provider: a.chosen.ID, Model: a.state.ResolvedModel, SessionID: a.state.SessionID, Resumed: a.state.RequestedSessionID != "", Usage: usage}
-	if entry.Model == "" {
-		entry.Model = a.input.Model
-	}
+	entry := a.usageEntry(a.state.SessionID, a.state.ResolvedModel, usage)
 	return a.Store.CheckUsageLimit(ctx, entry, budget)
 }
 

@@ -47,7 +47,11 @@ func (e *Engine) reserveVerificationBudget(ctx context.Context, p model.Project,
 		return model.BudgetReservation{}, "", err
 	}
 	id := store.ID()
-	reservation := model.BudgetReservation{AttemptID: id, TaskID: t.ID, Owner: e.owner, Role: "verify", Kind: "verification", RuntimeSeconds: p.Policy.RunTimeoutSeconds}
+	reservation := model.BudgetReservation{
+		AttemptID: id, TaskID: t.ID, ProjectID: p.ID, Owner: e.owner,
+		OperationID: operationID(ctx), Stage: t.Stage, PlanVersion: t.PlanVersion,
+		Role: "verify", Kind: "verification", RuntimeSeconds: p.Policy.RunTimeoutSeconds,
+	}
 	if err = e.Store.ReserveBudget(ctx, reservation, policy); err != nil {
 		return model.BudgetReservation{}, "", err
 	}
@@ -68,7 +72,7 @@ func (run verificationBudgetRun) finish() error {
 	run.cancel()
 	saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer saveCancel()
-	entry := model.UsageEntry{Kind: "verification", AttemptID: run.id, TaskID: run.task.ID, ProjectID: run.project.ID, Role: "verify", ElapsedMS: elapsed}
+	entry := model.UsageEntry{Kind: "verification", AttemptID: run.id, TaskID: run.task.ID, ProjectID: run.project.ID, OperationID: operationID(run.ctx), Stage: run.task.Stage, PlanVersion: run.task.PlanVersion, Role: "verify", ElapsedMS: elapsed}
 	if err := run.engine.Store.SettleUsage(saveCtx, entry); err != nil {
 		return fmt.Errorf(persistenceErrorFormat, store.ErrPersistence, err)
 	}

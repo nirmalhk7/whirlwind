@@ -113,7 +113,11 @@ func (f *acceptedReviewFixture) completeReport(t *testing.T) verification.Report
 		result := verification.Result{Name: check.Name, Command: append([]string(nil), check.Command...), Passed: true, ExitCode: &zero, Runtime: identity}
 		if isQltyVerification(&result) {
 			result.Output = `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"qlty"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}`
-			artifact, err := f.engine.Store.CaptureResource(f.ctx, store.ArtifactOwner{Kind: "verification", ID: f.task.VerificationID}, "check:"+check.Name, "text/plain", []byte(result.Output), store.CaptureOptions{Limit: store.MessagePayloadLimit})
+			owner := store.ArtifactOwner{Kind: "verification", ID: f.task.VerificationID}
+			if f.task.LastAttemptID != "" {
+				owner = store.ArtifactOwner{Kind: "sessions", ID: f.task.LastAttemptID}
+			}
+			artifact, err := f.engine.Store.CaptureResource(f.ctx, owner, "check:"+check.Name, "text/plain", []byte(result.Output), store.CaptureOptions{Limit: store.MessagePayloadLimit})
 			if err != nil {
 				t.Fatal(err)
 			}

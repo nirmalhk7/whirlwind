@@ -204,7 +204,9 @@ func TestLegacySessionsRemainInAdmissionAccounting(t *testing.T) {
 func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	if err := s.Put(ctx, "sessions", "old", map[string]any{"plan_id": "t", "provider": "codex", "role": "code", "finished": true}, 0); err != nil {
+	legacy := model.Attempt{Task: "t", ProjectID: "project", Provider: "codex", Role: "code", Finished: true,
+		OperationID: "legacy-operation", Purpose: "integration", UnitID: "unit", PlanVersion: 2}
+	if err := s.Put(ctx, "sessions", "old", legacy, 0); err != nil {
 		t.Fatal(err)
 	}
 	b := model.BudgetPolicy{MaxAttempts: 3, MaxRuntimeSeconds: 60}
@@ -227,6 +229,11 @@ func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	if report.Attempts != 1 || report.TotalTokens != 10 || report.UnknownRuntimeAttempts != 0 {
 		t.Fatalf("legacy reconciliation doublecounted: %+v", report)
 	}
+	entry := report.Entries[0]
+	if entry.ProjectID != legacy.ProjectID || entry.OperationID != legacy.OperationID ||
+		entry.Purpose != legacy.Purpose || entry.UnitID != legacy.UnitID || entry.PlanVersion != legacy.PlanVersion || entry.Stage != "" {
+		t.Fatalf("legacy reconciliation lost stored attribution: %+v", entry)
+	}
 }
 
 func TestUsageCompletionRejectsReplayForDifferentTask(t *testing.T) {
@@ -239,5 +246,57 @@ func TestUsageCompletionRejectsReplayForDifferentTask(t *testing.T) {
 	entry.TaskID = "different"
 	if err := s.SettleUsage(ctx, entry); !errors.Is(err, ErrConflict) {
 		t.Fatalf("completion for another task should conflict: %v", err)
+	}
+}
+
+func TestWholeTaskUsageAcrossStagesAndDelayedSettlement(t *testing.T) {
+	s := openTest(t)
+	ctx := context.Background()
+	total, resumedTotal, delayedTotal := int64(100), int64(140), int64(8)
+	zero, reportedCost := float64(0), float64(2)
+	entries := []model.UsageEntry{
+		{AttemptID: "plan", TaskID: "task", Role: "plan", Stage: "planning", Usage: &model.Usage{Scope: "attempt", Cost: &reportedCost}},
+		{AttemptID: "code", TaskID: "task", Role: "code", Stage: "coding", Provider: "synthetic", Model: "test", SessionID: "session", Usage: &model.Usage{Scope: "session", TotalTokens: &total}},
+		{AttemptID: "failed-route", TaskID: "task", Role: "review", Stage: "review", Kind: "preflight", OperationID: "parent", Usage: &model.Usage{Scope: "attempt", Cost: &zero}},
+		{AttemptID: "repair", TaskID: "task", Role: "code", Stage: "repair", Provider: "synthetic", Model: "test", SessionID: "session", Resumed: true, Usage: &model.Usage{Scope: "session", TotalTokens: &resumedTotal}},
+		{AttemptID: "submit", TaskID: "task", Role: "finalizer", Stage: "submitting"},
+	}
+	for _, entry := range entries {
+		if err := s.SettleUsage(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reservation := model.BudgetReservation{AttemptID: "review", TaskID: "task", Role: "review", Owner: "old", Status: "uncertain", Tokens: 10, Cost: 3}
+	if err := s.Put(ctx, "budget_reservations", reservation.AttemptID, reservation, 0); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.TaskUsage(ctx, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Attempts != 5 || before.PreflightFailures != 1 || before.TotalTokens != 140 || before.Cost != 2 ||
+		before.UnknownTokenAttempts != 3 || before.UnknownCostAttempts != 4 || before.UncertainAttempts != 1 ||
+		before.ReservedTokens != 10 || before.ReservedCost != 3 || len(before.UncertainReservations) != 1 {
+		t.Fatalf("report with unsettled review: %+v", before)
+	}
+	delayed := model.UsageEntry{AttemptID: "review", TaskID: "task", Role: "review", Stage: "review", Usage: &model.Usage{Scope: "attempt", TotalTokens: &delayedTotal}}
+	for range 2 {
+		if err := s.SettleUsage(ctx, delayed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.TaskUsage(ctx, "task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Attempts != 5 || got.PreflightFailures != 1 || got.TotalTokens != 148 || got.Cost != 2 ||
+		got.UnknownTokenAttempts != 2 || got.UnknownCostAttempts != 4 || got.UncertainAttempts != 1 ||
+		got.ReservedTokens != 0 || got.ReservedCost != 3 || len(got.Entries) != 6 {
+		t.Fatalf("report with delayed review: %+v", got)
+	}
+	repair := got.Entries[3]
+	if repair.Stage != "repair" || repair.Delta == nil || repair.Delta.TotalTokens == nil ||
+		*repair.Delta.TotalTokens != 40 || repair.Delta.Cost != nil || *repair.Usage.TotalTokens != 140 {
+		t.Fatalf("repair's cumulative report and delta: %+v", repair)
 	}
 }

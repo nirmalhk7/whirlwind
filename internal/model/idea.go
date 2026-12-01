@@ -1,5 +1,7 @@
 package model
 
+const IdeaExactFingerprintMethod = "exact_fingerprint"
+
 type IdeaDraft struct {
 	What       string `json:"what"`
 	Why        string `json:"why"`

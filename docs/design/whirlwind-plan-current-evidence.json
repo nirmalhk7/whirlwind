@@ -310,6 +310,53 @@
       "summary": "Onboarding HEAD and candidate delta are distinct in real Git staging; evidence validation rejects incomplete SARIF.",
       "limit": "Opt-in native Gitleaks controls were not passed on this host."
     },
+    "ci_terminal_reconnect": {
+      "kind": "revision_fixture_pass",
+      "revision": "ff0499b7382ba3300129178755484946efdab661",
+      "jobs": [
+        "https://github.com/nirmalhk7/whirlwind/actions/runs/46337889348/job/141582354105",
+        "https://github.com/nirmalhk7/whirlwind/actions/runs/46337889348/job/141582353985"
+      ],
+      "summary": "The shipped launcher rendered, exited and reopened the dashboard at 80×24 with the same supervisor. Basera rendered again after explicit supervisor restart.",
+      "commands": [
+        "python3 scripts/basera-smoke.py"
+      ],
+      "limit": "Historical Linux and macOS CI fixture via scripts/dashboard-pty-acceptance.py. Workers were stopped and no human decisions were exercised."
+    },
+    "ci_separate_approvals": {
+      "kind": "revision_fixture_pass",
+      "revision": "ff0499b7382ba3300129178755484946efdab661",
+      "jobs": [
+        "https://github.com/nirmalhk7/whirlwind/actions/runs/46337889348/job/141582354105",
+        "https://github.com/nirmalhk7/whirlwind/actions/runs/46337889348/job/141582353985"
+      ],
+      "summary": "Seeded PTYs exercised separate idea and plan approvals, stale edits, Vim save, planning cancellation and persisted clarification through the production socket and adapter.",
+      "tests": [
+        "TestSeededHumanWorkflowThroughPTY"
+      ],
+      "limit": "Historical Linux and macOS CI fixture with a test-owned supervisor and worker dispatch disabled. Full seeded decisions through the separately launched supervisor are unverified."
+    },
+    "linux_inspection_refusal": {
+      "kind": "revision_fixture_pass",
+      "revision": "7e9904a18af2af13270ba5ea0b131824499022d0",
+      "summary": "The Linux launcher refused native execution before invoking the stub runtime.",
+      "commands": [
+        "node --test --test-name-pattern='^Linux inspection cannot launch execution or invoke native runtime$' bridges/nono/launch.test.mjs"
+      ],
+      "limit": "Observed locally on the audited base. Native Linux agents are unsupported. Opt-in rootless Docker verification is a separate supported path."
+    },
+    "ci_qlty_provisioning": {
+      "kind": "revision_fixture_pass",
+      "revision": "ff0499b7382ba3300129178755484946efdab661",
+      "jobs": [
+        "https://github.com/nirmalhk7/whirlwind/actions/runs/46337889348/job/141582353985"
+      ],
+      "summary": "The macOS job provisioned Qlty 0.668.0 and verified the pinned Gitleaks 8.29.1 binary. The Go verification package passed.",
+      "commands": [
+        "go test -mod=readonly -race -count=1 -timeout=25m ./..."
+      ],
+      "limit": "Historical macOS CI observation. Package success leaves the named native scanner scenario and runtime identity reuse unverified. macOS provisioning was skipped on Linux."
+    },
     "historical_nono": {
       "kind": "historical_only",
       "source": "docs/nono-native-acceptance.md",
@@ -330,17 +377,35 @@
     }
   },
   "blockers": {
+    "reuse_inputs": {
+      "issue_numbers": [
+        101
+      ],
+      "remaining": "Verify reuse invalidation across declared dependency, environment and toolchain inputs in the production workflow. Retain the matched context retrieval and review coverage comparison."
+    },
+    "transport_receipt": {
+      "issue_numbers": [
+        105
+      ],
+      "remaining": "Retain an exact-head launcher receipt for the documented private command and role-queue transports and legacy flag behavior. Public REST and webhook examples are historical."
+    },
+    "linux_offline_release": {
+      "issue_numbers": [
+        113
+      ],
+      "remaining": "Qualify standalone and managed setup/candidate verification in release CI with known rootless Docker, an immutable local image and retained reports. Native Linux execution refusal covers a separate contract."
+    },
     "release": {
       "issue_numbers": [
         15
       ],
-      "remaining": "Freeze one integrated candidate after repairs, then run full regression, terminal, native scanner, and configured ACP acceptance on that exact head."
+      "remaining": "Freeze one integrated revision and retain exact-head Go/Node regression, vet/build, terminal, scanner and configured ACP receipts. Keep omissions, skips and failures separate from passes."
     },
     "terminal_socket": {
       "issue_numbers": [
         12
       ],
-      "remaining": "Run the seeded human decisions with a separate real supervisor over its private Unix socket; this runner rejects the socket with EPERM."
+      "remaining": "Run the seeded human decisions through the separately launched production supervisor over its private Unix socket. The earlier EPERM was a local runner limitation. Historical CI covered shipped-launcher reconnect separately from seeded commands with a test-owned supervisor."
     },
     "native_policy": {
       "issue_numbers": [
@@ -361,7 +426,7 @@
         32,
         33
       ],
-      "remaining": "Run two independently approved native plans through real verification, review/correction, restart and exact local delivery in the same session."
+      "remaining": "Run two independently approved native plans through real verification, review/correction, restart and exact local delivery in one session. The portable overlap and delivery cases use deterministic verification inputs."
     },
     "planner_integration": {
       "issue_numbers": [
@@ -393,7 +458,7 @@
         29,
         30
       ],
-      "remaining": "On macOS with pinned nono/Qlty, qualify installed scanner, prove candidate reuse of the same identity, and run separate unchanged/project and changed-file controls."
+      "remaining": "On macOS with pinned nono/Qlty, observe TestPreparedDefaultConfigurationRunsActualGitleaks pass with exact qualified runtime identity reused for the candidate and retain the scanner reports. Historical provisioning and identity/diagnostic fixtures leave this unverified."
     },
     "scanner_coverage": {
       "issue_numbers": [
@@ -404,9 +469,11 @@
     "recovery_boundary": {
       "issue_numbers": [
         25,
-        28
+        28,
+        100,
+        106
       ],
-      "remaining": "Run current ownership, visible fail-closed dispatch, restart-budget and actual provider/native recovery together; separate transport failure from deadline expiry."
+      "remaining": "Retain the launch, checkpoint and local delivery interruption matrix through real recovery and demonstrate no duplicate effects or stale results. Exercise seeded recovery visibility through the shipped launcher and verify versioned, affected-only corrections with uncertain usage retained."
     },
     "finalization_evidence": {
       "issue_numbers": [
@@ -417,27 +484,27 @@
     }
   },
   "requirements": {
-    "7876719c-0b96-442b-a66e-1e3fb8321cb9": {"source_hash": "6fce87edd29a2f8a8b061e3d995c0a0c7b923abdb70285f0b151a4b51c604a6d", "scope": "applicable", "evidence": ["baseline_terminal", "baseline_delivery", "pr_50"], "blockers": ["release"]},
-    "4cac3b5a-56c9-4ec6-8d43-0773c6f950ad": {"source_hash": "eaf13a497983ea354380de6f13ffdb749ae4c7ea53d32a714c9b71d7eadf9f8a", "scope": "applicable", "evidence": ["baseline_terminal", "pr_35"], "blockers": ["release"]},
-    "f14e9651-23b5-47fe-9dfb-5352c555c277": {"source_hash": "838be53c4cefedf2b130a4a4e1ba95f8256c3bf9ac5ec9e04c03b687d466d092", "scope": "applicable", "evidence": ["baseline_terminal", "pr_35"], "blockers": ["release"]},
-    "f1ad12f0-2423-42e3-8175-8f44d06a4bb9": {"source_hash": "50dfe2db8837f85a1c3a4a98a3b9b3b0535b5746aa431aa4a5625ae299b5543a", "scope": "applicable", "evidence": ["pr_49", "baseline_terminal"], "blockers": ["terminal_socket"]},
+    "7876719c-0b96-442b-a66e-1e3fb8321cb9": {"source_hash": "6fce87edd29a2f8a8b061e3d995c0a0c7b923abdb70285f0b151a4b51c604a6d", "scope": "applicable", "evidence": ["baseline_terminal", "baseline_delivery", "pr_50"], "blockers": ["release", "linux_offline_release"]},
+    "4cac3b5a-56c9-4ec6-8d43-0773c6f950ad": {"source_hash": "eaf13a497983ea354380de6f13ffdb749ae4c7ea53d32a714c9b71d7eadf9f8a", "scope": "applicable", "evidence": ["baseline_terminal", "pr_35", "ci_terminal_reconnect"], "blockers": ["release"]},
+    "f14e9651-23b5-47fe-9dfb-5352c555c277": {"source_hash": "838be53c4cefedf2b130a4a4e1ba95f8256c3bf9ac5ec9e04c03b687d466d092", "scope": "applicable", "evidence": ["baseline_terminal", "pr_35"], "blockers": ["release", "transport_receipt"]},
+    "f1ad12f0-2423-42e3-8175-8f44d06a4bb9": {"source_hash": "50dfe2db8837f85a1c3a4a98a3b9b3b0535b5746aa431aa4a5625ae299b5543a", "scope": "applicable", "evidence": ["pr_49", "baseline_terminal", "ci_separate_approvals"], "blockers": ["terminal_socket"]},
     "d33f4a44-063d-4e7d-a971-336905299b25": {"source_hash": "61590a38387727b6dc103ae2b18097c4db021bdc65307514507c562c0ef665c3", "scope": "applicable", "evidence": ["pr_49", "baseline_terminal"], "blockers": ["terminal_socket"]},
     "eb34275c-8279-496e-9cf8-d0a6d3e191e0": {"source_hash": "0f99db9886c0924c81ffdc1d893a10abaaa29175b0b355b9cbea499bbab8658e", "scope": "applicable", "evidence": ["pr_38", "pr_37", "pr_42"], "blockers": ["terminal_socket", "authenticated_acp", "recovery_boundary"]},
-    "f2cada33-fd1b-4330-b221-02a5f89f340c": {"source_hash": "149509e1097ebad3727702b7aa66420c221f69b424d57948540d544ed0a70b3c", "scope": "applicable", "evidence": ["pr_49", "baseline_terminal"], "blockers": ["terminal_socket"]},
-    "c77e6b41-c8ee-42c3-930b-678ed36271b1": {"source_hash": "14ae18eeaeb1820789e6e4e3e42d0d7bd2d055c4ee27fdd3089f0904e91cc8f8", "scope": "applicable", "evidence": ["baseline_recovery", "pr_49"], "blockers": ["terminal_socket"]},
+    "f2cada33-fd1b-4330-b221-02a5f89f340c": {"source_hash": "149509e1097ebad3727702b7aa66420c221f69b424d57948540d544ed0a70b3c", "scope": "applicable", "evidence": ["pr_49", "baseline_terminal", "ci_terminal_reconnect"], "blockers": ["terminal_socket", "transport_receipt"]},
+    "c77e6b41-c8ee-42c3-930b-678ed36271b1": {"source_hash": "14ae18eeaeb1820789e6e4e3e42d0d7bd2d055c4ee27fdd3089f0904e91cc8f8", "scope": "applicable", "evidence": ["baseline_recovery", "pr_49", "ci_separate_approvals"], "blockers": ["terminal_socket"]},
     "6ae0b043-1811-482e-80c2-f72efca3f139": {"source_hash": "44a95b7316e5fe2df255915e49ba5ddc5caf502061795e089ac44a8c4874fa51", "scope": "applicable", "evidence": ["baseline_acp"], "blockers": ["authenticated_acp"]},
     "14789cbc-7a2c-4389-b68b-82fa61a6c2b5": {"source_hash": "d76ef31a65cbe38ba73988c8155ac1a0cd0689d87e08df20795e9eeb9df84d50", "scope": "applicable", "evidence": ["baseline_acp"], "blockers": ["authenticated_acp"]},
     "9e19a5cd-35c5-47d3-8355-d3e7000ba951": {"source_hash": "6af7851460fa35150f288bc299c98cc7b3a71ff00cdca47bd53195cce7b07c2b", "scope": "applicable", "evidence": ["baseline_acp"], "blockers": ["authenticated_acp"]},
     "2641d6d7-62a7-4b1e-ad51-85eb7e2cbd63": {"source_hash": "0eea7fc7b3e19bfee6aaf8d7766089630440c07d81b81138b326677ee3e34f12", "scope": "applicable", "evidence": ["baseline_acp", "pr_38", "historical_acp"], "blockers": ["authenticated_acp"]},
     "57938cbb-388d-43eb-b6aa-05b44908cb87": {"source_hash": "fae4141157ca4bae8bad93570de35d3e73df90c99e8d5da6d87049eb009704a4", "scope": "applicable", "evidence": ["baseline_acp", "pr_38", "historical_acp"], "blockers": ["authenticated_acp"]},
-    "13d43ef1-e93e-49d9-addc-3bdda4d3020a": {"source_hash": "937da9ff879d09166f7e0f7f00d3eab18abec2fdd94fad088ada567f649b01c7", "scope": "applicable", "evidence": ["baseline_linux", "historical_nono", "pr_48"], "blockers": ["native_policy"]},
+    "13d43ef1-e93e-49d9-addc-3bdda4d3020a": {"source_hash": "937da9ff879d09166f7e0f7f00d3eab18abec2fdd94fad088ada567f649b01c7", "scope": "applicable", "evidence": ["baseline_linux", "historical_nono", "pr_48", "linux_inspection_refusal"], "blockers": ["native_policy"]},
     "ad4f250e-cb03-44c0-8795-b8c42f4b2454": {"source_hash": "05cfb34a6e9eff698d1d0ee31f989f06260a90a9a04d0da07b477c6666f3f3d4", "scope": "applicable", "evidence": ["baseline_linux", "historical_nono", "pr_48"], "blockers": ["native_policy"]},
     "a5ef389a-c336-4a8f-9482-dc96c0ad1a2b": {"source_hash": "488701b09b640a7b7db225503a9e85a5a56dde657f1ab44c5faebd62fa7bbba2", "scope": "applicable", "evidence": ["baseline_acp", "historical_acp"], "blockers": ["authenticated_acp", "native_policy"]},
     "646195e4-cd6f-4c6c-bcb3-d80a6b96f9e7": {"source_hash": "fecb2844e68d576ae018bc52aeacd917ff54a358fe765e54308c9097002bb258", "scope": "applicable", "evidence": ["baseline_overlap", "pr_50"], "blockers": ["concurrent_native", "native_policy"]},
     "c97a1f6f-c626-4f8b-aa21-a5ecf13a6269": {"source_hash": "fb486fa7269ff23aa6b158adcd4e10707f7156d98bc62f2fe3504af3dcfeb158", "scope": "applicable", "evidence": ["baseline_overlap", "pr_50"], "blockers": ["concurrent_native", "native_policy"]},
     "ad21cb5f-b4a7-40ae-8afb-e37d6acb1eca": {"source_hash": "a0c82b3f8e144d58cb62dd4748322267cb31564293a3f59258eadefbc474adf7", "scope": "applicable", "evidence": ["baseline_overlap", "baseline_review", "pr_50"], "blockers": ["concurrent_native", "finalization_evidence"]},
     "18faf89d-b2af-43d9-8d97-b8dea07902db": {"source_hash": "908964369ca2fe05b786a03a28e49e8cefe8899a292ba99eca59f6ecdc0c43a6", "scope": "applicable", "evidence": ["baseline_overlap", "baseline_review", "pr_50"], "blockers": ["concurrent_native", "finalization_evidence"]},
-    "ce2ff41b-3326-4a3c-8e1d-2407a215bfde": {"source_hash": "d8cbc88a5b85e559c8eb7ecbf75bcc6020e341defd89952b869f5f5ff651dc76", "scope": "applicable", "evidence": ["baseline_approval", "pr_49"], "blockers": ["terminal_socket"]},
+    "ce2ff41b-3326-4a3c-8e1d-2407a215bfde": {"source_hash": "d8cbc88a5b85e559c8eb7ecbf75bcc6020e341defd89952b869f5f5ff651dc76", "scope": "applicable", "evidence": ["baseline_approval", "pr_49", "ci_separate_approvals"], "blockers": ["terminal_socket"]},
     "69992b36-b752-4314-bfc1-38edc028de07": {"source_hash": "1f05ab6fccfdfd603f7630b282bb0ac386963d240442c9b4a53753d5136ced79", "scope": "applicable", "evidence": ["baseline_delivery", "pr_50"], "blockers": ["finalization_evidence"]},
     "63fc18a3-37c9-4f5f-9d71-776108e2dca1": {"source_hash": "0925c3b6ff85a9883d2a47705f73cee5f0fca89bfa080d3d5566445c85989a2b", "scope": "applicable", "evidence": ["baseline_review"], "blockers": ["scanner_coverage", "finalization_evidence"]},
     "fe740d88-93e6-48be-9c17-0869a09bfd05": {"source_hash": "b31fcaaf00819723653f063abfa201da523e7bf0de204a4ff2e11b962bcc1a0e", "scope": "applicable", "evidence": ["baseline_recovery", "pr_49", "pr_42"], "blockers": ["authenticated_acp", "recovery_boundary"]},
@@ -522,11 +589,11 @@
     "4037aa6b-e6e3-4330-b426-64b407ec7719": {"source_hash": "5ec5209e1a2feba434ee5bf60fb05296e1ba6546389d170317174d94c2ec9f10", "scope": "applicable", "evidence": ["baseline_recovery", "pr_42", "historical_acp"], "blockers": ["recovery_boundary", "authenticated_acp"]},
     "22730ba2-46ea-458a-ae1d-4b53c459ae0a": {"source_hash": "4989b4ea167cca2133a320304f98aa185ac7ba193215bd1424fa92d3f2720163", "scope": "applicable", "evidence": ["baseline_recovery", "pr_42", "historical_acp"], "blockers": ["recovery_boundary", "authenticated_acp"]},
     "d7926a37-a2f5-4361-963d-f51f6cf3ed9f": {"source_hash": "968833559718203f27d16fe84be323a193685031aa5cb9790ed0f0da7efdf327", "scope": "applicable", "evidence": ["baseline_recovery", "pr_42", "historical_acp"], "blockers": ["recovery_boundary", "authenticated_acp"]},
-    "6a84ec68-2bdf-4287-bfc4-47fa62f40cfa": {"source_hash": "2cb811137e0a653b8636875905caaa5658fae680117bb07b1292636e4da789bf", "scope": "applicable", "evidence": ["baseline_qlty", "pr_34", "pr_36", "pr_40", "pr_52"], "blockers": ["project_lifecycle", "native_scanner"]},
+    "6a84ec68-2bdf-4287-bfc4-47fa62f40cfa": {"source_hash": "2cb811137e0a653b8636875905caaa5658fae680117bb07b1292636e4da789bf", "scope": "applicable", "evidence": ["baseline_qlty", "pr_34", "pr_36", "pr_40", "pr_52"], "blockers": ["project_lifecycle", "native_scanner", "linux_offline_release"]},
     "32366a8f-5715-488e-ac47-0bab7597f3fc": {"source_hash": "95a3c3f9a2f39e36a20989e09594f7a4d76ce46400be251df2589058ff41e266", "scope": "applicable", "evidence": ["baseline_review", "pr_44", "pr_47"], "blockers": ["finalization_evidence"]},
     "23c28fa0-62a2-4e8a-8e0c-c6c78c78a496": {"source_hash": "20c15c46fd98808191a6326de554c89953a36e83e475a3e055431c21266f5c57", "scope": "applicable", "evidence": ["baseline_review", "pr_44", "pr_47"], "blockers": ["finalization_evidence"]},
     "ae092cb4-4672-4eb4-872e-5cf44befb54e": {"source_hash": "a5e03813244f46665c780792f5a7bc001cf9272cf5926243352910a0989a1ea8", "scope": "applicable", "evidence": ["baseline_review", "pr_47", "pr_50"], "blockers": ["concurrent_native", "finalization_evidence"]},
-    "654fdc1f-837d-4834-9c6e-54216e1c808a": {"source_hash": "c48bec7ec534d7e87aa654b0c658168849b21dda6a252252a9c85647f94f09c4", "scope": "applicable", "evidence": ["baseline_qlty", "pr_34", "pr_51", "pr_52"], "blockers": ["native_scanner"]},
+    "654fdc1f-837d-4834-9c6e-54216e1c808a": {"source_hash": "c48bec7ec534d7e87aa654b0c658168849b21dda6a252252a9c85647f94f09c4", "scope": "applicable", "evidence": ["baseline_qlty", "pr_34", "pr_51", "pr_52", "ci_qlty_provisioning"], "blockers": ["native_scanner", "scanner_coverage"], "canonical_source_hash": "895fd1ad6d520686147b7c46b9c2d64aa892686a39ebf2c05e29ae190b163ac4", "scope_note": "The canonical Page names Semgrep and Gitleaks. The November 24 decision in whirlwind-plan-source.md sets Gitleaks alone in managed Qlty defaults. Native scanner qualification and finding coverage remain open."},
     "c127680c-4d88-4167-a6c6-ee7dcfa3efd6": {"source_hash": "adb355aa17f9792066d5fd78e386e86ffb9e19ec534823bf2e9d73945959bf42", "scope": "applicable", "evidence": ["baseline_qlty", "pr_34", "pr_51", "pr_52"], "blockers": ["native_scanner"]},
     "e940dede-889b-4b43-8db3-0dcb2ff9a424": {"source_hash": "7b6af0f91ec6efbb7496440ffa60ad7ecf7d3be0150848f9e8139a286040919c", "scope": "applicable", "evidence": ["baseline_qlty", "pr_52"], "blockers": ["scanner_coverage", "native_scanner"]},
     "c8b3f256-4688-4998-b7d0-3e99c5f2c295": {"source_hash": "638104b73faff4eeca34e7779d4e3a36ced84c0264b6b70101a0330ce81889e4", "scope": "applicable", "evidence": ["baseline_qlty", "pr_52"], "blockers": ["scanner_coverage", "native_scanner"]},
@@ -537,9 +604,9 @@
     "d13cc433-b655-49ea-ad97-56c8f79cc105": {"source_hash": "301889b69bbe4460572c30cd2a1a96babd6c69e1dd86227ffd47a6dcb93586e0", "scope": "applicable", "evidence": ["pr_48", "historical_basera"], "blockers": ["release"]},
     "dd382104-7f3c-4663-b1be-353988969be0": {"source_hash": "e7f84c49e5a767c3b80be0d9bcaf96a9d7706a31c14c7bc24df26d66b5c179c7", "scope": "applicable", "evidence": ["baseline_approval", "pr_49"], "blockers": ["terminal_socket"]},
     "bb1946b5-118b-49d0-976f-899ce2ac26d7": {"source_hash": "aebf1bfe8f90d66f1ee04d7e931439b9086e62e70cb51abd5b4619e0dbd5b723", "scope": "applicable", "evidence": ["pr_45", "pr_43"], "blockers": ["planner_integration"]},
-    "1d729ed0-4412-4494-9459-58c6c7253331": {"source_hash": "81402685ee2aff4c0d9746aa904f1c4da6251a795339634360785f4fa03bc2c8", "scope": "applicable", "evidence": ["baseline_planner", "pr_43", "pr_45"], "blockers": ["planner_integration"]},
+    "1d729ed0-4412-4494-9459-58c6c7253331": {"source_hash": "81402685ee2aff4c0d9746aa904f1c4da6251a795339634360785f4fa03bc2c8", "scope": "applicable", "evidence": ["baseline_planner", "pr_43", "pr_45"], "blockers": ["planner_integration", "recovery_boundary"]},
     "46ff7efa-ef5e-420e-b894-c011821502ea": {"source_hash": "18449036f604f5ddd233d8750fb919b77dd553066fbc1bfeeeace00f039dd981", "scope": "partly_deferred", "evidence": ["baseline_idea_history"], "blockers": ["ideation_contract"], "scope_note": "Vector/LLM/fingerprint comparison and duplicate-based retries are deferred. Durable content generation and contextual history remain in scope."},
-    "8e5bdf61-043d-43df-a2f5-ed5e9f95ed56": {"source_hash": "a3c8882e3ae5bcf86b73632f7037e9fdf57d75a90d70eb517a5b34abdf073671", "scope": "applicable", "evidence": ["baseline_review", "baseline_qlty", "pr_44", "pr_46", "pr_47"], "blockers": ["native_scanner", "finalization_evidence"]},
+    "8e5bdf61-043d-43df-a2f5-ed5e9f95ed56": {"source_hash": "a3c8882e3ae5bcf86b73632f7037e9fdf57d75a90d70eb517a5b34abdf073671", "scope": "applicable", "evidence": ["baseline_review", "baseline_qlty", "pr_44", "pr_46", "pr_47"], "blockers": ["native_scanner", "finalization_evidence", "reuse_inputs"]},
     "a39e328c-ca1e-429c-8fd3-0b57fd3ba739": {"source_hash": "01ddc5562c609c5944c54728c4b1e9fd3178ad2c3153c7aae5a0338e75a73184", "scope": "applicable", "evidence": ["baseline_overlap", "pr_50"], "blockers": ["concurrent_native"]},
     "cf933885-457d-451a-89da-aa82aaf93d08": {"source_hash": "03a98103d935eaf2edf17216d080216f7b1c26633bd7ebb91fa4aa4d1ba363d2", "scope": "applicable", "evidence": ["historical_nono", "baseline_linux"], "blockers": ["native_policy"]},
     "279601c6-5c8c-4672-b34a-fa4d6b4c9ab2": {"source_hash": "43a03fc2e757338dbc7873cc6e21f8c153ecf1d71112fa82fdb067278ceaacb0", "scope": "partly_waived", "evidence": ["baseline_schema", "pr_48"], "blockers": ["release"], "scope_note": "Lossless migration is waived. An obsolete layout is discarded, not converted; exact current schema, constraints, and current-layout reopen remain required."},

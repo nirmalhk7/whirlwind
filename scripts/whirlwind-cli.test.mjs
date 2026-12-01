@@ -8,6 +8,8 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -124,6 +126,71 @@ test("help and invalid commands describe the local terminal supervisor", async (
   assert.equal((await run("start", "--typo")).code, 1);
 });
 
+test("doctor checks disposable state and selected YAML without starting the supervisor", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ww-doctor-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const data = join(directory, "state");
+  const settings = join(directory, "chosen.yaml");
+  const env = {
+    ...process.env,
+    WHIRLWIND_ROOT: repo,
+    WHIRLWIND_DATA_DIR: data,
+    WHIRLWIND_SETTINGS_FILE: settings,
+  };
+  const doctor = (dataPath = data, settingsPath = settings) =>
+    exec(entry, ["doctor"], {
+      cwd: directory,
+      env: { ...env, WHIRLWIND_DATA_DIR: dataPath, WHIRLWIND_SETTINGS_FILE: settingsPath },
+      timeout: 330_000,
+    });
+
+  const yaml = "version: 1\nworkers: {}\nproviders: []\nagents: {}\n";
+  await mkdir(data);
+  await writeFile(settings, yaml);
+  const { stdout } = await doctor();
+  assert.match(stdout, /OK Go toolchain/);
+  assert.match(stdout, /OK State paths and parity identity check/);
+  assert.ok(stdout.includes(`OK Selected settings ${settings}: YAML validated`));
+  assert.match(stdout, /UNCHECKED Supervisor readiness.*private socket/);
+  assert.match(stdout, /UNCHECKED Native execution readiness/);
+  assert.deepEqual(await readdir(data), []);
+  assert.equal(await readFile(settings, "utf8"), yaml);
+
+  await assert.rejects(doctor(settings), (error) => {
+    assert.equal(error.code, 1);
+    assert.ok(error.stderr.includes(`state paths for ${settings}`));
+    assert.match(error.stderr, /must be a directory/);
+    return true;
+  });
+
+  const invalid = "version: 1\nworkers: [\n";
+  await writeFile(settings, invalid);
+  await assert.rejects(doctor(), (error) => {
+    assert.equal(error.code, 1);
+    assert.ok(error.stderr.includes(`selected settings ${settings}`));
+    assert.match(error.stderr, /yaml:/);
+    assert.match(error.stdout, /OK State paths and parity identity check/);
+    return true;
+  });
+  assert.equal(await readFile(settings, "utf8"), invalid);
+  assert.deepEqual(await readdir(data), []);
+
+  const missing = join(directory, "not-seeded.yaml");
+  const absentState = join(directory, "nested", "state");
+  const absent = await doctor(absentState, missing);
+  assert.match(absent.stdout, /file absent, parent directory is writable for first-start seeding/);
+  await assert.rejects(access(missing), { code: "ENOENT" });
+  await assert.rejects(access(absentState), { code: "ENOENT" });
+
+  await writeFile(join(data, "whirlwind.db"), "legacy fixture");
+  await assert.rejects(doctor(data, missing), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /state directory predates parity-v1/);
+    return true;
+  });
+  assert.deepEqual(await readdir(data), ["whirlwind.db"]);
+});
+
 test("start, status, restart and stop manage the durable local supervisor", async (t) => {
   const { run, data } = await fixture(t);
   assert.equal((await run("status")).code, 1);
@@ -147,6 +214,37 @@ test("start, status, restart and stop manage the durable local supervisor", asyn
   await waitGone(second.pid);
   assert.equal((await run("status")).code, 1);
   await assert.rejects(access(join(data, "control/supervisor.json")), { code: "ENOENT" });
+});
+
+test("state-directory aliases reach the same shipped supervisor", async (t) => {
+  const { run, runAt, env, data } = await fixture(t);
+  const scratch = await mkdtemp(join(tmpdir(), "ww-data-alias-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const alias = join(scratch, "state alias");
+  await symlink(data, alias);
+  await writeFile(
+    env.WHIRLWIND_SETTINGS_FILE,
+    "version: 1\nworkers: {stopped: true}\nproviders: []\nagents: {}\n",
+  );
+  const throughAlias = (...args) => runAt(entry, { ...env, WHIRLWIND_DATA_DIR: alias }, ...args);
+  const statePath = join(data, "control/supervisor.json");
+
+  const started = await run("start");
+  assert.equal(started.code, 0, started.output);
+  const ownership = await readFile(statePath, "utf8");
+  for (const status of [await run("status"), await throughAlias("status")]) {
+    assert.equal(status.code, 0, status.output);
+    assert.match(status.output, /supervisor: running/);
+  }
+  const repeated = await throughAlias("start");
+  assert.equal(repeated.code, 0, repeated.output);
+  assert.match(repeated.output, /supervisor is already running/);
+  assert.equal(await readFile(statePath, "utf8"), ownership);
+
+  const stopped = await throughAlias("stop");
+  assert.equal(stopped.code, 0, stopped.output);
+  await assert.rejects(access(statePath), { code: "ENOENT" });
+  assert.equal((await run("status")).code, 1);
 });
 
 test(
@@ -365,6 +463,26 @@ test("failed supervisor build leaves no state or temporary binary and preserves 
   assert.deepEqual(runtimeEntries, []);
 });
 
+test("a supervisor executable that cannot start reports a launch error", async (t) => {
+  const { env, data, runAt } = await fixture(t);
+  const toolchain = join(data, "test-bin");
+  await mkdir(toolchain);
+  await writeFile(
+    join(toolchain, "go"),
+    `#!/bin/sh
+[ "$1" = build ] && [ "$2" = -o ] || exit 2
+printf '#!%s\\n' "\${WHIRLWIND_DATA_DIR}/missing-interpreter" > "$3" || exit 2
+chmod 700 "$3"
+`,
+    { mode: 0o700 },
+  );
+  const result = await runAt(entry, { ...env, PATH: `${toolchain}:${env.PATH}` }, "start");
+  assert.equal(result.code, 1, result.output);
+  assert.match(result.output, /spawn .*whirlwind-supervisor ENOENT/);
+  await access(join(data, "runtime/whirlwind-supervisor"));
+  await assert.rejects(access(join(data, "control/supervisor.json")), { code: "ENOENT" });
+});
+
 test("a stale PID cannot signal an unrelated process", async (t) => {
   const { run, data } = await fixture(t);
   const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
@@ -442,7 +560,10 @@ test("executable symlink finds checkout from an unrelated working directory", as
 test("an unrelated active Unix socket cannot impersonate the supervisor", async (t) => {
   const { data, run } = await fixture(t);
   const owner = process.getuid();
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const key = createHash("sha256")
+    .update(await realpath(data))
+    .digest("hex")
+    .slice(0, 16);
   const socketPath = join("/tmp", `whirlwind-${owner}`, `${key}.sock`);
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
   const server = net.createServer((socket) =>
@@ -510,7 +631,10 @@ test("stop rejects a malformed legacy process registration", async (t) => {
 test("stop waits for the owned process to finish after its control socket closes", async (t) => {
   const { run, data, env } = await fixture(t);
   const token = "d".repeat(32);
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const key = createHash("sha256")
+    .update(await realpath(data))
+    .digest("hex")
+    .slice(0, 16);
   const socketPath = join("/tmp", `whirlwind-${process.getuid()}`, `${key}.sock`);
   const marker = join(data, "cleanup-finished");
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });

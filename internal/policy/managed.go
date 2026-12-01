@@ -118,6 +118,13 @@ func CanonicalQualityRoot(path string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		resolved, err := os.Stat(canonical)
+		if err != nil {
+			return "", err
+		}
+		if !resolved.IsDir() {
+			return "", errors.New("external quality path must resolve through directories")
+		}
 		return filepath.Join(append([]string{canonical}, suffix...)...), nil
 	}
 }

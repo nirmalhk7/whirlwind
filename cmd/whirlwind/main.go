@@ -22,9 +22,17 @@ func main() {
 
 // run owns the state directory and delegates setup and listener lifecycle to focused helpers.
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "state" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		return runStateCommand(ctx, os.Args[2:])
+	}
 	config, err := readConfig()
 	if err != nil {
 		return err
+	}
+	if config.preflight {
+		return config.checkPrerequisites()
 	}
 	s, lock, err := config.openState()
 	if err != nil {

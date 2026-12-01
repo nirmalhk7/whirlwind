@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
+
 	"whirlwind/internal/control"
 	"whirlwind/internal/dashboard"
 	"whirlwind/internal/model"
@@ -35,8 +37,9 @@ func run() error {
 		}
 		data = filepath.Join(home, ".local", "share", "whirlwind", "parity-v1")
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+	signals, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(signals)
 	app := dashboard.New(data)
 	client := control.NewClient(control.SocketPath(data))
 	app.SetCommandHandler(func(ctx context.Context, request control.Request) (json.RawMessage, error) {
@@ -47,6 +50,12 @@ func run() error {
 		encoded, err := json.Marshal(response.Result)
 		return encoded, err
 	})
+	// Let the event loop handle shutdown after the screen has initialized.
+	// A startup error can leave tview holding a partially initialized screen.
+	stopOnSignal := context.AfterFunc(signals, func() {
+		app.QueueEvent(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone))
+	})
+	defer stopOnSignal()
 	done := app.Watch(ctx, func(ctx context.Context) (control.Snapshot, error) { return loadSnapshot(ctx, data) })
 	err := app.Run()
 	cancel()

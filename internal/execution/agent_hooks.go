@@ -177,7 +177,7 @@ func prepareAgentHookChecks(checks []model.Check) ([]model.Check, error) {
 		check := &prepared[i]
 		check.Command = slices.Clone(check.Command)
 		if !strings.ContainsRune(check.Command[0], filepath.Separator) {
-			target, err := commandTarget(check.Command[0])
+			target, err := ResolveCommandTarget(check.Command[0])
 			if err != nil {
 				return nil, fmt.Errorf("hook %q executable: %w", check.Name, err)
 			}

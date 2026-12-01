@@ -258,6 +258,37 @@ func retainSetupFixtureCatalog(t *testing.T, e *Engine, project model.Project) s
 	return catalogHash
 }
 
+func TestRetainedSetupCatalogRejectsMismatchedManifest(t *testing.T) {
+	for _, name := range []string{"other project", "other purpose"} {
+		t.Run(name, func(t *testing.T) {
+			e, _, _ := testEngine(t)
+			ctx := t.Context()
+			project, err := e.Project(ctx, "p")
+			requireWorkflowSuccess(t, err)
+			catalogHash := retainSetupFixtureCatalog(t, e, project)
+			qualification := projectSetupEvidence{PreviousOperationID: setupFixtureCatalog, PluginCatalogHash: catalogHash}
+			_, err = e.retainedSetupCatalog(ctx, project.ID, qualification)
+			requireWorkflowSuccess(t, err)
+			record, err := e.Store.Get(ctx, "operations", setupFixtureCatalog)
+			requireWorkflowSuccess(t, err)
+			operation, err := store.Decode[model.Operation](record)
+			requireWorkflowSuccess(t, err)
+			prior := setupEvidenceFromInput(operation.Input)
+			switch name {
+			case "other project":
+				prior.Manifest.ProjectID = "another-project"
+			case "other purpose":
+				prior.Manifest.Purpose = "candidate"
+			}
+			operation.Input = prior
+			requireWorkflowSuccess(t, e.Store.Put(ctx, "operations", record.ID, operation, record.Version))
+			if _, err := e.retainedSetupCatalog(ctx, project.ID, qualification); err == nil {
+				t.Fatal("qualification accepted catalog from an unrelated manifest")
+			}
+		})
+	}
+}
+
 func TestProjectSetupPreparationDurablyQueuesQualification(t *testing.T) {
 	e, _, repository := testEngine(t)
 	installSetupRunner(t)
@@ -402,6 +433,7 @@ func assertQueuedSetupQualification(t *testing.T, ctx context.Context, e *Engine
 	t.Helper()
 	operations, err := e.Store.List(ctx, "operations")
 	requireWorkflowSuccess(t, err)
+	queued := 0
 	for _, item := range operations {
 		candidate, decodeErr := store.Decode[model.Operation](item)
 		requireWorkflowSuccess(t, decodeErr)
@@ -410,8 +442,11 @@ func assertQueuedSetupQualification(t *testing.T, ctx context.Context, e *Engine
 			if meta.Phase != "qualify" || meta.PreviousOperationID != catalogID || meta.PluginCatalogHash == "" {
 				t.Fatalf("qualification checkpoint lacks effective catalog: %+v", meta)
 			}
-			break
+			queued++
 		}
+	}
+	if queued != 1 {
+		t.Fatalf("queued qualification count = %d, want one", queued)
 	}
 }
 

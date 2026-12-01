@@ -1,10 +1,28 @@
-# Whirlwind HTTP API
+# Whirlwind integration interfaces
 
-The Go backend owns `/api/v1` compatibility and integration handlers. The human interface is `./bin/whirlwind dashboard`, using the supervisor's private Unix command/event interface. There is no browser frontend or Next.js proxy. See [local supervisor setup](docs/local-supervisor.md) and the [OpenAPI contract](docs/openapi.json).
+The shipped supervisor exposes two same-user Unix-domain sockets.
 
-Historical task/publication terminology below does not authorize remote publication or alternate model transports. The current local workflow requires explicit plan approval, ACP in nono, a requirement score strictly greater than 80%, every mandatory verification gate, and local delivery only; see [workflow details](docs/workflow-modes.md).
+- The [command socket](docs/local-supervisor.md#private-command-socket)
+  accepts named JSON commands, paged inspection, and
+  [versioned role-queue requests](docs/local-supervisor.md#private-role-queue-commands).
+  The terminal dashboard uses this socket.
+- The [dedicated role-queue socket](docs/local-supervisor.md#dedicated-queue-socket)
+  accepts HTTP push and pop over its Unix socket. The supervisor retains
+  worker lease ownership, completion and retries.
 
-## Contracts
+See [local supervisor setup](docs/local-supervisor.md) for startup and
+[legacy flag behavior](docs/local-supervisor.md#legacy-http-and-webhook-flags).
+
+## Historical REST and webhook reference
+
+> All remaining sections and the [legacy OpenAPI file](docs/openapi.json)
+> describe retired interfaces. The shipped launcher opens no TCP REST or
+> GitHub webhook listener. Retained internal compatibility handlers do not
+> make these routes reachable. The private queue socket serves only its
+> documented push and pop routes. For current approval and local delivery,
+> see [workflow modes](docs/workflow-modes.md).
+
+### Contracts
 
 JSON resources use `{id,version,data,updated_at}`. Lists return resource arrays. Versions start at 1. Mutations require `Idempotency-Key`; resource updates/actions additionally require `If-Match` containing current numeric version. Same key/request returns recorded response; reusing key for different input returns 409. Keys are server-global. Requests require JSON objects and are limited to 1 MiB. External writes reconcile their GitHub marker/branch before retrying; DB resource and event updates commit atomically. Mutation response receipts are stored after action completion, so clients must retain current resource versions when recovering interrupted mutations.
 
@@ -12,7 +30,7 @@ Persisted resource envelopes also include `created_order`, an original insertion
 
 Control Host must be localhost/loopback; Origin, when present, must exactly match HTTP Host. Responses disable caching and include `nosniff` and `no-referrer`. Errors use `{error:{code,message,request_id}}`.
 
-## Routes
+### Routes
 
 | Method | Path | Input / behavior |
 | --- | --- | --- |
@@ -67,11 +85,11 @@ Tasks expose `stage`, `plan_version`, issue snapshot, acceptance criteria, quest
 
 SSE emits `event: update`, ordered numeric `id`, and JSON `{id,kind,resource_id,data,created_at}`. Cursor must be nonnegative safe integer. Stream emits heartbeat comments each idle second. Reconnect with last consumed ID. Events are retained; delivery is at least once across reconnects, so consumers deduplicate by ID.
 
-## Public webhook listener
+### Historical public webhook listener
 
-Separate optional listener exposes only `POST /webhooks/github`. Requires `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event`. HMAC uses `WHIRLWIND_WEBHOOK_SECRET`. Supported events: `issues` and `ping`. Valid issue events return 202; unregistered repository returns 404. Control routes are never registered on this listener.
+The former optional listener exposed only `POST /webhooks/github`. It required `X-Hub-Signature-256`, `X-GitHub-Delivery`, and `X-GitHub-Event`. HMAC used `WHIRLWIND_WEBHOOK_SECRET`. It handled `issues` and `ping`. Valid issue events returned 202, and unknown repositories returned 404. The listener served only webhook traffic.
 
-## Errors
+### Errors
 
 403: invalid Host/Origin or webhook signature. 404: unknown route/resource/repository. 409: stale version, reused mutation key, invalid task stage, or active project work. 413: oversized request. 422: invalid JSON/configuration/action or failed onboarding. 428: missing mutation key or resource version. 503: Next.js cannot reach backend, or webhook storage temporarily unavailable.
 
@@ -79,7 +97,7 @@ Generated directions include `category`: `expand`, `optimize`, `harden`, or `sim
 
 Empty project policies permit registration and ideation with an empty `policy_hash`. Task execution still requires a configured, committed policy confirmed through `/projects/{id}/policy`. Confirming a changed policy clears the prior scanner qualification, sets the project to draft, and queues fresh setup without starting another ideation run. Confirming the same committed policy preserves its qualification. Native providers accept optional `model_command:["executable", "argument", ...]` for ACP discovery; otherwise pinned official npm adapters are used.
 
-## Thinking, Run history, and ideation schedules
+### Thinking, Run history, and ideation schedules
 
 Automatic issue execution requires an open issue tagged `whirlwind:ready`; `whirlwind:plan` alone does not authorize coding. Selected ideas run the planner first, then publish a ready issue with the specification, acceptance checklist, scoped implementation units, verification requirements, and structured plan before coding begins. Existing task checkpoints and publication markers retain their identity.
 
@@ -93,7 +111,7 @@ The default ideation schedule is `"CRON_TZ=America/Denver 0 10 * * *"`. In `sett
 
 Project onboarding preserves custom `.whirlwind.yml`/`.whirlwind.yaml` policies, including committed/staged policies missing from the checkout. Exact unchanged app-generated empty starters upgrade to execution policies. Automatic commits include generated `.whirlwind.yml` and missing `.qlty/qlty.toml`, preserving unrelated staged/unstaged changes. Registration is blocked if Git cannot commit; existing Git hooks and signing settings are respected. Qlty must be installed for validation; missing configuration is initialized, invalid existing configuration remains intact for repair.
 
-## Durable run evidence
+### Durable run evidence
 
 `GET /sessions/{id}/events?after=0&limit=100` returns `{items,next_after}`.
 Each item contains `sequence`, `attempt_id`, `kind`, `created_at`, `replay`, compact
@@ -107,6 +125,17 @@ records. Reviewer inspection includes the verification referenced by its review.
 `GET /artifacts/{id}` returns metadata without loading content;
 `GET /artifacts/{id}/content` returns retained plain text with
 `X-Evidence-Truncated`. Content is fetched lazily by Run inspection.
+
+New agent attempts record a version 1 `capability_manifest` event. Its JSON
+artifact describes the prepared launch profile, including filesystem exceptions,
+private runtime state, network domains, committed check IDs, and integration
+mode. Check IDs describe the policy catalog and remain subject to role and
+snapshot checks. Selected broker scopes appear as fingerprints tied to their
+connection references. Native access and discovery are recorded separately.
+Authentication material and broker addresses are excluded. The attempt ID,
+originating attempt on resume, and policy and profile hashes identify the
+snapshot. Older attempts may lack this event. Runtime lifecycle events show
+what happened after launch.
 
 New session fields include `attempt_id`, `unit_id`, `operation_id`, `purpose`,
 `previous_attempt_id`, `owner`, `status`, `policy_hash`, input/output artifact
@@ -124,13 +153,13 @@ replay receipts commit atomically; delayed version conflicts still return 409.
 See [persistence and recovery](docs/persistence.md) for capture limits, credential
 handling, restart reconciliation, and publication intent guarantees.
 
-## Authoritative settings file
+### Authoritative settings file
 
 `GET /provider-status` returns `{providers,interval_seconds,stopped}`. Each provider contains `id`, `name`, `kind`, `status` (`working`, `failed`, `unavailable`, `paused`, or `unknown`), `detail`, and `checked_at`. Metadata-only connection checks are bounded to ten seconds (including capacity waits), cached across tabs for `workers.provider_status_check_seconds` (default 30; valid 1–86400), and invalidated by configuration/stop changes. Checks send no model prompts. `workers.stopped: true` prevents provider process launches; the response marks installed providers paused. A successful check confirms protocol readiness, not an inference result.
 
 Root `settings.yaml` owns worker settings, provider definitions and ordered agent choices. Existing API shapes and numeric versions remain unchanged. UI POST/PATCH configuration mutations write YAML and cache state together; failed receipts restore the previous file. Valid external file edits refresh cache versions and emit normal events, so stale UI saves fail rather than overwrite those edits. Quota and availability observations remain runtime state and never rewrite YAML. Invalid YAML/schema/configuration returns an error instead of silently reverting to defaults. UI routes `/agents` and `/providers` redirect to `/settings#agents` and `/settings#providers`; API routes remain available.
 
-## Bounded orchestration additions
+### Bounded orchestration additions
 
 All paths below use `/api/v1`. Mutations retain `Idempotency-Key` and current resource `If-Match`; stale versions return conflict.
 
@@ -139,7 +168,7 @@ All paths below use `/api/v1`. Mutations retain `Idempotency-Key` and current re
 | GET | `/tasks/{id}/usage` | Whole-task reported usage, unknown coverage, active/uncertain reservations and ledger entries |
 | GET | `/tasks/{id}/budget` | Task override `budget` (nullable), resolved `effective_budget` (nullable), `budget_source` (`task`, `project_policy`, `default`, `unconfigured`), usage, enforcement limits and current task version |
 | PATCH | `/tasks/{id}/budget` | Replace allowance without resetting previous consumption |
-| POST | `/tasks/{id}/budget-reconcile` | Explicitly confirm interrupted child or legacy session termination; body `{attempt_id,confirmed_terminated:true,usage:null}` releases its concurrent slot while retaining unknown consumption reservations. Supplying attempt-scoped `usage` additionally requires observed `active_runtime_ms`; 200 updated task resource, 409 for unreconcilable reservation, 422 without termination confirmation |
+| POST | `/tasks/{id}/budget-reconcile` | Confirm that an attempt with uncertain consumption has terminated; body `{attempt_id,confirmed_terminated:true,usage:null}` releases its concurrent slot while retaining unknown consumption reservations. Supplying attempt-scoped `usage` additionally requires observed `active_runtime_ms`; 200 updated task resource, 409 for unreconcilable reservation, 422 without termination confirmation |
 | POST | `/tasks/{id}/adopt` | Explicitly authorize a legacy task objective before further execution |
 | POST | `/tasks/{id}/outcome` | Append audited user feedback `{decision:"accepted"|"rejected"|"regression"|"reverted",reason?:string}`; 200 updated task version, execution stage unchanged; 422 invalid decision |
 | POST | `/directions/{id}/dismiss` | Suppress candidate until relevant evidence changes |
@@ -158,9 +187,3 @@ Generated directions include `rank`, `expected_benefit`, `effort_estimate`, `unc
 `GET /provider-status` reports optional `quota_pool` and `quota_snapshot` separately from protocol connectivity. Quota snapshots retain the complete native response in `raw_metadata`; `applicability` remains `unknown`, including historical snapshots, because provider model/account applicability is not inferred. Routing remains conservative across reported windows. Its `quota_fresh` is boolean or null; null means native quota freshness is unknown. No token-to-subscription-percentage conversion is performed.
 
 Usage reports preserve missing historical runtime in `unknown_runtime_attempts`; admission blocks instead of treating it as zero. Entry `kind` distinguishes model attempts from synthetic `legacy` unknowns, deterministic `verification` checks, and `preflight` with no model turn. Reconciliation of legacy session IDs also requires confirmed termination; supplying usage requires attempt scope and observed `active_runtime_ms`.
-
-## Private role queue admission
-
-The [dedicated queue socket](docs/local-supervisor.md#dedicated-queue-socket)
-provides same-user HTTP push and pop for authorized plan revisions on a
-private Unix socket. The supervisor retains lease ownership and completion.
