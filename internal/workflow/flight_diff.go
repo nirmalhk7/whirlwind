@@ -42,14 +42,19 @@ func findFlightHunk(ctx context.Context, repo string, receipt model.LocalFinaliz
 	if !flightTextEntry(entry, query.Path) {
 		return nil, nil
 	}
-	patch, err := flightGit(ctx, repo, receipt.Commit, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-		"--diff-algorithm=myers", "--no-indent-heuristic", "--unified=0", "--inter-hunk-context=0",
-		"--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ",
-		receipt.Base, receipt.Commit, "--", query.Path)
+	patch, err := flightPathPatch(ctx, repo, receipt, query.Path)
 	if err != nil {
 		return nil, err
 	}
 	return scanFlightHunk(patch, query), nil
+}
+
+func flightPathPatch(ctx context.Context, repo string, receipt model.LocalFinalization, file string) ([]byte, error) {
+	return flightGit(ctx, repo, receipt.Commit, "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+		"--no-relative", "--ignore-submodules=none", "--submodule=short", "-O"+os.DevNull,
+		"--diff-algorithm=myers", "--no-indent-heuristic", "--unified=0", "--inter-hunk-context=0",
+		"--output-indicator-new=+", "--output-indicator-old=-", "--output-indicator-context= ",
+		receipt.Base, receipt.Commit, "--", file)
 }
 
 func validateFlightTrees(ctx context.Context, repo string, receipt model.LocalFinalization) error {

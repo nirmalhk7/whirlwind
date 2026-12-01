@@ -38,6 +38,51 @@ The response includes coordinates, judgment status, and record references.
 Plan and review prose, patches, command arguments, and output bodies stay
 out of the response.
 
+## Inspect patch scope during Review and Finalizer
+
+```sh
+./bin/whirlwind evidence scope PLAN VERSION COMMIT
+```
+
+Supply the full candidate SHA recorded by verification or Review, or the full
+delivered SHA. The private local supervisor reads saved records and pinned Git
+objects. It works without network access while the local supervisor is running.
+It launches no checks or providers. Review and Finalizer can use the report to
+find gaps before a human decides how to proceed.
+
+The JSON lists changed paths in sorted order. A path is `direct` when a
+reviewer supplied at least one span fully contained in a changed hunk on the
+recorded old or new side. A path is `indirect` when a reviewer cited the
+exact path or linked an unconfirmed span. A path is `unlinked` when the
+report found neither association. A direct link describes the recorded span.
+Use `trace` for individual lines and hunks. Renames appear as an old and a
+new path. Conventional source, test, and documentation paths have separate
+labels. Ambiguous types and non-regular entries remain `unknown`.
+
+For each direct criterion link, inspect the saved reviewer judgment and the
+named check's status. A `passed` check points to its zero-based result index
+in the indicated verification record. Runner-backed evidence must agree with
+the pinned candidate, plan, tree, configuration, and manifest. Missing,
+reused, ambiguous, stale, incomplete, and non-passing evidence stays explicit.
+A missing review can leave every path unlinked even when candidate
+verification is available. The report includes record identities and changed
+paths with local redaction. It omits check names, command arguments, output,
+patch bodies, and review prose. Exit 0 means the path inventory is available.
+An unavailable snapshot or an exceeded inspection limit returns a reason and
+a nonzero status.
+
+The expected benefit is faster manual investigation of changes that lack
+scope or verification evidence. Goel et al. found that patch size obscures
+what changed and that pruning using visible tests can remove needed code.
+Wang et al. found that incomplete benchmark tests could accept patches with
+incorrect behavior. RETRACE provides a separate example of evaluating how a
+patch aligns with its intended outcome. This report exposes recorded
+associations and gaps for a human to assess. Its output provides no coverage,
+necessity, or correctness estimate. Its effect on Whirlwind delivery quality
+has yet to be measured. [Goel et al.](https://arxiv.org/abs/2611.34875)
+[Wang et al.](https://arxiv.org/abs/2503.15223)
+[Li et al.](https://arxiv.org/abs/2608.08950)
+
 ## Reproduce the resume demo
 
 ```sh
@@ -48,9 +93,9 @@ The demo uses a disposable repository and supervisor state directory. Its
 fixture supplies the approved plan and reviewer judgment. It stops the
 supervisor with a verification journal saved, executes a check against the
 committed fixture, and resumes with the ordinary local promotion code. It
-then runs the shipped `trace` command across a supervisor restart and
-checks the exact delivered SHA, omitted body content, an unmapped changed
-line, and stale verification. No provider account is required.
+then runs the shipped `scope` command and runs `trace` across a supervisor
+restart. It checks the exact delivered SHA, omitted body content, an
+unmapped changed line, and stale verification. No provider account is required.
 
 ## Export and verify portable evidence
 

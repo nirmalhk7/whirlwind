@@ -21,7 +21,7 @@ The dashboard never mutates SQLite directly. Closing, redrawing, or reopening th
 
 From an approved or active idea, **Cancel planning** revokes that approval even if the Planner is still waiting for a slot. A later worker reply cannot write the cancelled plan into the plans directory. Use **Retry planning** to approve a fresh attempt. If Markdown already reached the plans directory, the supervisor resumes publication with the same file and attempt after interruption. Reopen the idea to inspect the completed plan.
 
-Use the [PR flight recorder](pr-flight-recorder.md) to trace a changed line or hunk on the exact delivered commit to its approved requirement, review, and check evidence.
+Use the [PR flight recorder](pr-flight-recorder.md) to trace a changed line or hunk on the exact delivered commit to its approved requirement, review, and check evidence. Use the recorder’s [patch scope report](pr-flight-recorder.md#inspect-patch-scope-during-review-and-finalizer) to see where a candidate needs manual follow-up.
 
 ## Project memory
 

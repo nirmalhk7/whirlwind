@@ -58,6 +58,13 @@ func TestFlightRecorderInterruptedDelivery(t *testing.T) {
 	f.launcher("start")
 	trace := f.trace(f.head, "1", "--hunk")
 	assertFlightDemoMapped(t, trace)
+	raw := f.launcher("evidence", "scope", flightDemoPlan, "1", f.head)
+	var scope model.PatchScopeReport
+	requireWorkflowSuccess(t, json.Unmarshal([]byte(raw), &scope))
+	if scope.Status != "available" || len(scope.Paths) != 1 || scope.Paths[0].Link != "direct" ||
+		scope.Paths[0].Criteria[0].Checks[0].Status != "passed" || strings.Contains(raw, flightDemoCanary) {
+		t.Fatalf("scope command lost exact evidence or exposed a fixture body: %s", raw)
+	}
 	f.launcher("restart")
 	repeated := f.trace(f.head, "1", "--hunk")
 	firstJSON, err := json.Marshal(trace)
