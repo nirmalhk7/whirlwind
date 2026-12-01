@@ -40,8 +40,8 @@ function mockSupervisor(scenario) {
       write(chunk, encoding, callback) {
         assert.equal(chunk.at(-1), 10);
         const request = JSON.parse(chunk.toString("utf8"));
-        if (scenario.evidence || scenario.evidenceError) {
-          assert.equal(request.operation, "inspect.evidence");
+        if (scenario.evidence || scenario.evidenceError || scenario.scope) {
+          assert.equal(request.operation, scenario.scope ? "inspect.scope" : "inspect.evidence");
           assert.equal(request.plan_id, "synthetic-request-identifier");
           assert.equal(request.expected_version, 1);
           assert.deepEqual(request.payload, { commit: scenario.commit });
@@ -50,7 +50,7 @@ function mockSupervisor(scenario) {
             socket.push(
               JSON.stringify({
                 request_id: request.request_id,
-                result: scenario.evidence,
+                result: scenario.scope ?? scenario.evidence,
                 error: scenario.evidenceError,
               }) + "\n",
             ),
@@ -276,4 +276,35 @@ test("shipped evidence launcher round-trips a deterministic export with injected
       return true;
     },
   );
+});
+
+test("shipped scope command uses a read-only pinned inspection", async () => {
+  const commit = "a".repeat(40);
+  const scope = {
+    status: "available",
+    plan_version: 1,
+    commit,
+    paths: [{ path: "fixture.go", kind: "source", link: "unlinked" }],
+  };
+  const run = (report) =>
+    launchWithInjectedTransport(
+      { scope: report, commit },
+      "evidence",
+      "scope",
+      "synthetic-request-identifier",
+      "1",
+      commit,
+    );
+  assert.deepEqual(JSON.parse((await run(scope)).stdout), scope);
+  const missing = {
+    ...scope,
+    status: "unavailable",
+    reason: "candidate_commit_mismatch",
+    paths: [],
+  };
+  await assert.rejects(run(missing), (error) => {
+    assert.equal(error.code, 1);
+    assert.deepEqual(JSON.parse(error.stdout), missing);
+    return true;
+  });
 });

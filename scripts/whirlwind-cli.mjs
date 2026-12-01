@@ -41,6 +41,7 @@ const help = `Usage: whirlwind <command>
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
   eval coding-efficiency FILE
+  evidence scope PLAN VERSION COMMIT
   evidence export PLAN VERSION COMMIT
   evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT
 
@@ -331,7 +332,7 @@ async function portableEvidence(args) {
   }
   const [plan, version, commit] = fields;
   if (
-    action !== "export" ||
+    !["export", "scope"].includes(action) ||
     fields.length !== 3 ||
     !plan ||
     !/^[1-9]\d*$/.test(version) ||
@@ -339,8 +340,17 @@ async function portableEvidence(args) {
     !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)
   ) {
     throw new Error(
-      "Use evidence export PLAN VERSION COMMIT or evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT",
+      "Use evidence scope|export PLAN VERSION COMMIT or evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT",
     );
+  }
+  if (action === "scope") {
+    const { result } = await request(await localConfiguration(), "inspect.scope", {
+      plan_id: plan,
+      expected_version: Number(version),
+      payload: { commit },
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return result.status === "available" ? 0 : 1;
   }
   const { result } = await localConfiguration()
     .then((config) =>
