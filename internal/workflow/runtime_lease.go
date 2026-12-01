@@ -23,7 +23,7 @@ func (a *agentAttempt) recordWorkerHeartbeat(ctx context.Context, at time.Time) 
 	if a.state.Finished {
 		return fmt.Errorf("%w: attempt already finished", store.ErrConflict)
 	}
-	return a.updateRuntimeState(ctx, at, "")
+	return a.updateRuntimeState(ctx, at, time.Now().UTC(), "")
 }
 
 func (a *agentAttempt) updateProcessState(ctx context.Context, state string) error {
@@ -32,11 +32,11 @@ func (a *agentAttempt) updateProcessState(ctx context.Context, state string) err
 	if a.state.Finished {
 		return store.ErrConflict
 	}
-	return a.updateRuntimeState(ctx, time.Now().UTC(), state)
+	now := time.Now().UTC()
+	return a.updateRuntimeState(ctx, now, now, state)
 }
 
-func (a *agentAttempt) updateRuntimeState(ctx context.Context, at time.Time, processState string) error {
-	now := time.Now().UTC()
+func (a *agentAttempt) updateRuntimeState(ctx context.Context, at, now time.Time, processState string) error {
 	if err := validateHeartbeatSample(at, now); err != nil {
 		return err
 	}
@@ -51,9 +51,8 @@ func (a *agentAttempt) updateRuntimeState(ctx context.Context, at time.Time, pro
 	if !sameRuntimeOwner(stored, a.state) {
 		return fmt.Errorf("%w: runtime owner changed (finished=%t status=%s generation=%d expected=%d)", store.ErrConflict, stored.Finished, stored.Status, stored.ExecutionGeneration, a.state.ExecutionGeneration)
 	}
-	leaseExpires, err := time.Parse(time.RFC3339Nano, stored.LeaseExpiresAt)
-	if err != nil || !now.Before(leaseExpires) {
-		return fmt.Errorf("%w: runtime lease expired or invalid (expiry=%s observed=%s)", store.ErrConflict, stored.LeaseExpiresAt, now.Format(time.RFC3339Nano))
+	if err := checkRuntimeLease(stored, now); err != nil {
+		return err
 	}
 	stored.WorkerHeartbeatAt = now.Format(time.RFC3339Nano)
 	stored.LeaseExpiresAt = now.Add(runtimeLeaseLifetime).Format(time.RFC3339Nano)
