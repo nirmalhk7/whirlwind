@@ -290,8 +290,8 @@ func TestWholeTaskUsageAcrossStagesAndDelayedSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Attempts != 5 || got.PreflightFailures != 1 || got.TotalTokens != 148 || got.Cost != 2 ||
-		got.UnknownTokenAttempts != 2 || got.UnknownCostAttempts != 4 || got.UncertainAttempts != 0 ||
-		got.ReservedTokens != 0 || got.ReservedCost != 0 || len(got.Entries) != 6 {
+		got.UnknownTokenAttempts != 2 || got.UnknownCostAttempts != 4 || got.UncertainAttempts != 1 ||
+		got.ReservedTokens != 0 || got.ReservedCost != 3 || len(got.Entries) != 6 {
 		t.Fatalf("report with delayed review: %+v", got)
 	}
 	repair := got.Entries[3]

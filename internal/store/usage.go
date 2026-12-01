@@ -86,10 +86,7 @@ func persistCompletedUsage(ctx context.Context, tx *sql.Tx, entry model.UsageEnt
 	if err := recordUsageEntry(ctx, tx, entry); err != nil {
 		return err
 	}
-	if err := settleBudgetReservation(ctx, tx, entry); err != nil {
-		return err
-	}
-	return nil
+	return refreshResumedUsage(ctx, tx, entry)
 }
 
 func recordUsageEntry(ctx context.Context, tx *sql.Tx, entry model.UsageEntry) error {
@@ -98,7 +95,47 @@ func recordUsageEntry(ctx context.Context, tx *sql.Tx, entry model.UsageEntry) e
 		return err
 	}
 	entry.Delta = delta
-	return put(ctx, tx, "usage", entry.AttemptID, entry, 0)
+	if err := put(ctx, tx, "usage", entry.AttemptID, entry, 0); err != nil {
+		return err
+	}
+	return settleBudgetReservation(ctx, tx, entry)
+}
+
+// A late snapshot changes only the delta of attempts that resumed directly
+// from it. Their raw cumulative snapshots stay unchanged.
+func refreshResumedUsage(ctx context.Context, tx *sql.Tx, baseline model.UsageEntry) error {
+	if baseline.Usage == nil || baseline.Usage.Scope != "session" {
+		return nil
+	}
+	entries, err := txValues[model.UsageEntry](ctx, tx, "usage")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.ResumedFromAttemptID != baseline.AttemptID || !sameUsageSession(baseline, entry) ||
+			entry.Usage == nil || entry.Usage.Scope != "session" {
+			continue
+		}
+		if err := refreshResumedUsageEntry(ctx, tx, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func refreshResumedUsageEntry(ctx context.Context, tx *sql.Tx, entry model.UsageEntry) error {
+	_, version, err := txResource[model.UsageEntry](ctx, tx, "usage", entry.AttemptID)
+	if err != nil {
+		return err
+	}
+	entry.Delta, err = usageDelta(ctx, tx, entry)
+	if err != nil {
+		return err
+	}
+	if err := put(ctx, tx, "usage", entry.AttemptID, entry, version); err != nil {
+		return err
+	}
+	return settleBudgetReservation(ctx, tx, entry)
 }
 
 func settleBudgetReservation(ctx context.Context, tx *sql.Tx, entry model.UsageEntry) error {
@@ -109,8 +146,10 @@ func settleBudgetReservation(ctx context.Context, tx *sql.Tx, entry model.UsageE
 	if err != nil {
 		return err
 	}
-	reservation.Status = "settled"
-	reservation.SettledAt = entry.RecordedAt
+	if reservation.TaskID != entry.TaskID {
+		return ErrConflict
+	}
+	settleReservationUsage(&reservation, entry.Delta, entry.RecordedAt)
 	return put(ctx, tx, "budget_reservations", entry.AttemptID, reservation, version)
 }
 

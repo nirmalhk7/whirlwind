@@ -126,6 +126,17 @@ records. Reviewer inspection includes the verification referenced by its review.
 `GET /artifacts/{id}/content` returns retained plain text with
 `X-Evidence-Truncated`. Content is fetched lazily by Run inspection.
 
+New agent attempts record a version 1 `capability_manifest` event. Its JSON
+artifact describes the prepared launch profile, including filesystem exceptions,
+private runtime state, network domains, committed check IDs, and integration
+mode. Check IDs describe the policy catalog and remain subject to role and
+snapshot checks. Selected broker scopes appear as fingerprints tied to their
+connection references. Native access and discovery are recorded separately.
+Authentication material and broker addresses are excluded. The attempt ID,
+originating attempt on resume, and policy and profile hashes identify the
+snapshot. Older attempts may lack this event. Runtime lifecycle events show
+what happened after launch.
+
 New session fields include `attempt_id`, `unit_id`, `operation_id`, `purpose`,
 `previous_attempt_id`, `owner`, `status`, `policy_hash`, input/output artifact
 references, requested native session ID, provider-confirmed `resumed`, and scoped
@@ -157,7 +168,7 @@ All paths below use `/api/v1`. Mutations retain `Idempotency-Key` and current re
 | GET | `/tasks/{id}/usage` | Whole-task reported usage, unknown coverage, active/uncertain reservations and ledger entries |
 | GET | `/tasks/{id}/budget` | Task override `budget` (nullable), resolved `effective_budget` (nullable), `budget_source` (`task`, `project_policy`, `default`, `unconfigured`), usage, enforcement limits and current task version |
 | PATCH | `/tasks/{id}/budget` | Replace allowance without resetting previous consumption |
-| POST | `/tasks/{id}/budget-reconcile` | Explicitly confirm interrupted child or legacy session termination; body `{attempt_id,confirmed_terminated:true,usage:null}` releases its concurrent slot while retaining unknown consumption reservations. Supplying attempt-scoped `usage` additionally requires observed `active_runtime_ms`; 200 updated task resource, 409 for unreconcilable reservation, 422 without termination confirmation |
+| POST | `/tasks/{id}/budget-reconcile` | Confirm that an attempt with uncertain consumption has terminated; body `{attempt_id,confirmed_terminated:true,usage:null}` releases its concurrent slot while retaining unknown consumption reservations. Supplying attempt-scoped `usage` additionally requires observed `active_runtime_ms`; 200 updated task resource, 409 for unreconcilable reservation, 422 without termination confirmation |
 | POST | `/tasks/{id}/adopt` | Explicitly authorize a legacy task objective before further execution |
 | POST | `/tasks/{id}/outcome` | Append audited user feedback `{decision:"accepted"|"rejected"|"regression"|"reverted",reason?:string}`; 200 updated task version, execution stage unchanged; 422 invalid decision |
 | POST | `/directions/{id}/dismiss` | Suppress candidate until relevant evidence changes |

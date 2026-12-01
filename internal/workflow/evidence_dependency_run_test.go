@@ -28,6 +28,7 @@ func TestIssueVerificationRequiresStableDeclaredDependencies(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			e, task, repo := testEngine(t)
+			t.Setenv("WHIRLWIND_EXECUTION_LAUNCHER", "")
 			ctx := t.Context()
 			task.Worktree = repo
 			const dependency = "fixture.lock"

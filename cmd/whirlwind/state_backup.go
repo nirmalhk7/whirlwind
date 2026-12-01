@@ -52,6 +52,9 @@ func runStateCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Printf("SQLite %s complete at %s (inspection only)\n", args[0], args[2])
+	if args[0] == "restore" {
+		fmt.Printf("%s: resumption blocked; see %s in the restored directory\n", incompleteRecoverySet, recoveryReportName)
+	}
 	return nil
 }
 
@@ -118,7 +121,7 @@ func restoreSQLite(ctx context.Context, backup, stage string) error {
 	if actual != expected {
 		return errors.New("SQLite backup checksum mismatch for whirlwind.db")
 	}
-	return checkSnapshotDatabase(ctx, target)
+	return writeRecoveryReport(ctx, stage, target)
 }
 
 func checkSQLiteSource(path string) error {

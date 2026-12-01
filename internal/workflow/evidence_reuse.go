@@ -6,9 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"time"
 
@@ -65,7 +63,7 @@ func (run *verificationRun) checkKey(policy model.Policy, check model.Check) (ev
 		}
 		key.Dependencies = dependencies
 	}
-	if !reusableCheck(check) {
+	if !reusableCheck(check) || !hostToolchainEvidenceAvailable() {
 		return key, false
 	}
 	// Shell command strings can hide untracked executables/toolchains; never reuse.
@@ -95,7 +93,8 @@ func reusableCheck(check model.Check) bool {
 	if len(check.Command) > 1 && filepath.Base(check.Command[0]) == "qlty" && (check.Command[1] == "check" || check.Command[1] == "smells") {
 		return false
 	}
-	return len(check.Command) > 0
+	// Per-check environment overrides are only applied by the independent idea runner.
+	return len(check.Command) > 0 && len(check.Environment) == 0
 }
 
 func (run *verificationRun) cleanWorktree() bool {
@@ -108,8 +107,12 @@ func (run *verificationRun) reusableEvidenceKey(policy model.Policy, check model
 	if err != nil {
 		return evidenceKey{}, false
 	}
-	executable, err := exec.LookPath(name)
-	if err != nil {
+	environment, known := reuseEnvironmentEvidence(policy.Sandbox)
+	if !known {
+		return evidenceKey{}, false
+	}
+	executable, err := execution.ResolveCommandTarget(name)
+	if err != nil || !filepath.IsAbs(executable) {
 		return evidenceKey{}, false
 	}
 	bytes, err := os.ReadFile(executable)
@@ -117,9 +120,7 @@ func (run *verificationRun) reusableEvidenceKey(policy model.Policy, check model
 		return evidenceKey{}, false
 	}
 	sum := sha256.Sum256(bytes)
-	env := os.Environ()
-	slices.Sort(env)
-	key := evidenceKey{Tree: tree, Base: run.task.Base, Policy: evidenceDigest(policy), PlanVersion: run.task.PlanVersion, Command: evidenceDigest(check), Environment: evidenceDigest([]any{runtime.GOOS, runtime.GOARCH, runtime.Version(), env}), Executable: hex.EncodeToString(sum[:])}
+	key := evidenceKey{Tree: tree, Base: run.task.Base, Policy: evidenceDigest(policy), PlanVersion: run.task.PlanVersion, Command: evidenceDigest(check), Environment: environment, Executable: evidenceDigest([]string{executable, hex.EncodeToString(sum[:])})}
 	return key, true
 }
 
@@ -204,9 +205,6 @@ func (run *verificationRun) runCheck(policy model.Policy, check model.Check, exe
 	key, cacheable := run.checkKey(policy, check)
 	if cacheable {
 		if result, reused := run.cachedResult(key, check); reused {
-			if key.Dependencies == "" {
-				return result, nil
-			}
 			current, known := run.checkKey(policy, check)
 			if known && key == current {
 				return result, nil

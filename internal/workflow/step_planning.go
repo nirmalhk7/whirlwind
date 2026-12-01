@@ -67,6 +67,7 @@ func (step *taskStep) planningIntegrationInput(path, prompt string) (provider.In
 	if err != nil {
 		return provider.Input{}, nil, err
 	}
+	input.SelectedIntegrationScopes = sources
 	input.MCPBroker = broker.descriptor
 	input.MCPBrokerToken = broker.token
 	input.Prompt += "\nSelected read-only connection scopes available through the supervisor broker: " + jsonText(sources) + ". Do not attempt any external write or use another connection."

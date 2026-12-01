@@ -4,7 +4,7 @@ import {
   restartSupervisor,
   supervisorStatus,
 } from "./local-supervisor.mjs";
-import { launcherPaths } from "./launcher-paths.mjs";
+import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 import { serializePortableEvidence, verifyPortableEvidence } from "./launcher-evidence.mjs";
 import { dashboard } from "./launcher-dashboard.mjs";
 import { logs } from "./launcher-logs.mjs";
@@ -31,7 +31,12 @@ const help = `Usage: whirlwind <command>
   policy preview PROJECT FILE
   policy approve PROJECT FILE VERSION HASH
   memory list PROJECT ROLE
+  memory inspect PROJECT ROLE ATTEMPT
   memory remember PROJECT ROLE ATTEMPT TEXT
+  memory propose PROJECT ROLE ATTEMPT TEXT
+  memory validate PROJECT ROLE ATTEMPT VERSION
+  memory disable PROJECT ROLE ATTEMPT VERSION
+  memory rollback PROJECT ROLE ATTEMPT VERSION
   memory clear PROJECT ROLE
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
@@ -97,25 +102,25 @@ async function localState(args) {
       "Use state backup NEW_DIRECTORY, state restore BACKUP_DIRECTORY NEW_DIRECTORY, or state storage",
     );
   const { root, data } = await launcherPaths();
-  if (storage) return runLocalGo(root, "./cmd/whirlwind", ["state", action, data]);
+  if (storage) return runLocalCommand(root, "whirlwind", ["state", action, data]);
   const source = backup ? data : resolve(first);
   const destination = resolve(backup ? first : second);
-  return runLocalGo(root, "./cmd/whirlwind", ["state", action, source, destination]);
+  return runLocalCommand(root, "whirlwind", ["state", action, source, destination]);
 }
 
 async function onboard(args) {
   const { root } = await launcherPaths();
-  // Run trusted Whirlwind source from its checkout. The backend resolves the
-  // repository argument against the caller, not against the launcher checkout.
-  return runLocalGo(root, "./cmd/whirlwind-onboard", args, {
+  // Preserve the caller's working directory for relative repository arguments.
+  return runLocalCommand(root, "whirlwind-onboard", args, {
     ...process.env,
     WHIRLWIND_ONBOARD_CALLER: process.cwd(),
   });
 }
 
-function runLocalGo(root, command, args, env = process.env) {
+async function runLocalCommand(root, command, args, env = process.env) {
+  const bundled = await releaseCommand(root, command);
   return new Promise((resolveExit, reject) => {
-    const child = spawn("go", ["run", command, ...args], {
+    const child = spawn(bundled || "go", bundled ? args : ["run", `./cmd/${command}`, ...args], {
       cwd: root,
       env,
       stdio: "inherit",
@@ -126,36 +131,61 @@ function runLocalGo(root, command, args, env = process.env) {
 }
 
 async function projectMemory(args) {
-  const [action, project, role, attempt, note] = args;
-  const remember = action === "remember" && args.length === 5 && attempt && note;
+  const [action, project, role, attempt, value] = args;
+  const record = ["remember", "propose"].includes(action) && args.length === 5 && attempt && value;
+  const inspect = action === "inspect" && args.length === 4 && attempt;
+  const version = Number(value);
+  const candidateMutation =
+    ["disable", "rollback", "validate"].includes(action) &&
+    args.length === 5 &&
+    attempt &&
+    /^[1-9]\d*$/.test(value) &&
+    Number.isSafeInteger(version);
   if (
     !project ||
     !["ideate", "plan", "code", "review"].includes(role) ||
-    (!remember && !(["list", "clear"].includes(action) && args.length === 3))
+    (!record &&
+      !inspect &&
+      !candidateMutation &&
+      !(["list", "clear"].includes(action) && args.length === 3))
   ) {
     throw new Error(
-      "Use memory list PROJECT ROLE, memory remember PROJECT ROLE ATTEMPT TEXT, or memory clear PROJECT ROLE",
+      "Use memory list or clear PROJECT ROLE, inspect PROJECT ROLE ATTEMPT, remember or propose PROJECT ROLE ATTEMPT TEXT, or validate, disable or rollback PROJECT ROLE ATTEMPT VERSION",
     );
   }
   const config = await localConfiguration();
   const scope = { project_id: project, resource_id: role };
+  if (candidateMutation) {
+    const { result } = await request(config, `memory.${action}`, {
+      ...scope,
+      expected_version: version,
+      payload: { attempt_id: attempt },
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return 0;
+  }
   const { result: memory } = await request(config, "inspect.memory", scope);
   let result = memory;
-  if (action === "clear") {
+  if (inspect) {
+    const candidate = memory.candidates?.find((entry) => entry.attempt_id === attempt);
+    if (!candidate)
+      throw new Error("No memory candidate for that attempt in this project and role");
+    result = { version: memory.version, candidate };
+  } else if (action === "clear") {
     ({ result } = await request(config, "memory.clear", {
       ...scope,
       expected_version: memory.version,
     }));
-  } else if (remember) {
+  } else if (record) {
     if (!memory.enabled)
       throw new Error(
         "Project memory requires an approved external policy with project_memory enabled",
       );
-    ({ result } = await request(config, "memory.remember", {
+    ({ result } = await request(config, `memory.${action}`, {
       ...scope,
       expected_version: memory.version,
       content_hash: memory.policy_hash,
-      payload: { attempt_id: attempt, note },
+      payload: { attempt_id: attempt, note: value },
     }));
   }
   console.log(JSON.stringify(result, null, 2));
@@ -211,30 +241,34 @@ async function projectPolicy(args) {
 
 async function doctor() {
   const config = await localConfiguration();
+  const bundled = await releaseCommand(config.root, "whirlwind");
   console.log(
-    `Checkout: ${config.root}\nData: ${config.data}\nSettings: ${config.settings}\nSupervisor socket: ${config.socket}`,
+    `${bundled ? "Release" : "Checkout"}: ${config.root}\nData: ${config.data}\nSettings: ${config.settings}\nSupervisor socket: ${config.socket}`,
   );
-  console.log("UNCHECKED Supervisor readiness (startup, verifier build and private socket)");
+  console.log(
+    bundled
+      ? "UNCHECKED Supervisor readiness (startup and private socket)"
+      : "UNCHECKED Supervisor readiness (startup, verifier build and private socket)",
+  );
   console.log("UNCHECKED Native execution readiness (sandbox and provider)");
-  try {
-    const { stdout } = await exec("go", ["version"], { cwd: config.root, timeout: 15000 });
-    console.log(`OK Go toolchain: ${stdout.trim()}`);
-  } catch {
-    console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod.");
-    return 1;
+  if (bundled) {
+    for (const command of ["whirlwind-dashboard", "whirlwind-verify", "whirlwind-onboard"])
+      await releaseCommand(config.root, command);
+    console.log("OK Bundled Whirlwind commands present and executable");
+  } else {
+    try {
+      const { stdout } = await exec("go", ["version"], { cwd: config.root, timeout: 15000 });
+      console.log(`OK Go toolchain: ${stdout.trim()}`);
+    } catch {
+      console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod.");
+      return 1;
+    }
   }
   try {
+    const args = ["--check-prerequisites", "--data", config.data, "--settings", config.settings];
     const { stdout } = await exec(
-      "go",
-      [
-        "run",
-        "./cmd/whirlwind",
-        "--check-prerequisites",
-        "--data",
-        config.data,
-        "--settings",
-        config.settings,
-      ],
+      bundled || "go",
+      bundled ? args : ["run", "./cmd/whirlwind", ...args],
       { cwd: config.root, timeout: 300_000 },
     );
     console.log(stdout.trim());

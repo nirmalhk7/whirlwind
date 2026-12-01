@@ -52,6 +52,7 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	stopHeartbeat := a.startWorkerHeartbeat(ctx)
 	hooks := a.executionHooks()
 	input := a.input
+	input.SelectedIntegrationScopes = nil
 	if input.DiscoverConnected {
 		input.Prompt += "\nScope overrides for this provider only (unlisted connected sources remain discoverable):\n" + jsonText(input.IntegrationScopes)
 	}
@@ -281,12 +282,26 @@ func (a *agentAttempt) finalMetric(output provider.Output, started time.Time, ru
 }
 
 func (a *agentAttempt) finalUsageEntry(output provider.Output, activeElapsed int64) model.UsageEntry {
-	entry := model.UsageEntry{Transport: a.state.Transport, ExecutionProfile: a.state.ExecutionProfile, PlanVersion: a.task.PlanVersion, AttemptID: a.id, TaskID: a.task.ID, ProjectID: a.project.ID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, UnitID: a.input.UnitID, Provider: a.chosen.ID, Model: output.ResolvedModel, Role: a.input.Role, SessionID: output.SessionID, Resumed: a.state.RequestedSessionID != "", Usage: output.Usage, ElapsedMS: activeElapsed}
-	if entry.Model == "" {
-		entry.Model = a.input.Model
+	session := output.SessionID
+	if session == "" && (a.state.SessionID != a.state.RequestedSessionID || (a.state.Resumed != nil && *a.state.Resumed)) {
+		session = a.state.SessionID
 	}
+	entry := a.usageEntry(session, output.ResolvedModel, output.Usage)
+	entry.ElapsedMS = activeElapsed
 	if entry.Usage == nil && (output.Tokens != nil || output.Cost != nil) {
 		entry.Usage = &model.Usage{Scope: "attempt", TotalTokens: output.Tokens, Cost: output.Cost}
+	}
+	return entry
+}
+
+func (a *agentAttempt) usageEntry(session, resolvedModel string, usage *model.Usage) model.UsageEntry {
+	entry := model.UsageEntry{Transport: a.state.Transport, ExecutionProfile: a.state.ExecutionProfile, PlanVersion: a.task.PlanVersion, AttemptID: a.id, TaskID: a.task.ID, ProjectID: a.project.ID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, UnitID: a.input.UnitID, Provider: a.chosen.ID, Model: resolvedModel, Role: a.input.Role, SessionID: session, Usage: usage}
+	if session != "" && session == a.state.RequestedSessionID && (a.state.Resumed == nil || *a.state.Resumed) {
+		entry.Resumed = true
+		entry.ResumedFromAttemptID = a.state.ResumedFromAttemptID
+	}
+	if entry.Model == "" {
+		entry.Model = a.input.Model
 	}
 	return entry
 }

@@ -91,8 +91,9 @@ func renderTaskRecovery(text *strings.Builder, view model.TaskRecovery) {
 	fmt.Fprintf(text, "Tokens: %d known, %d reserved, %d attempts with unknown usage\n", b.KnownTokens, b.ReservedTokens, b.UnknownTokenAttempts)
 	fmt.Fprintf(text, "Cost: %g known, %g reserved, %d attempts with unknown cost\n", b.KnownCost, b.ReservedCost, b.UnknownCostAttempts)
 	fmt.Fprintf(text, "Uncertain reservations: %d\n", b.UncertainReservations)
-	fmt.Fprintf(text, "Remaining tokens: %s | Remaining cost: %s\n\n",
+	fmt.Fprintf(text, "Remaining tokens: %s | Remaining cost: %s\n",
 		recoveryRemainder(b.TokenLimit, b.RemainingTokens), recoveryRemainder(b.CostLimit, b.RemainingCost))
+	text.WriteString("Token and cost reservations are admission estimates. Live token and cost limits require provider measurements. Active runtime has a separate limit.\n\n")
 }
 
 func recoveryRemainder[T int64 | float64](limit T, remaining *T) string {

@@ -21,6 +21,17 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
 		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for the shipped-launcher socket test")
 	}
+	state, _ := startStoppedTestLauncher(t, "version: 1\nworkers: {stopped: true}\nproviders: []\nagents: {}\n")
+	commandPath := control.SocketPath(state)
+	assertPrivateLauncherSocket(t, commandPath)
+	queuePath := strings.TrimSuffix(commandPath, ".sock") + "-queues.sock"
+	assertPrivateLauncherSocket(t, queuePath)
+	assertLauncherQueueHTTP(t, queuePath)
+	assertLauncherCommands(t, state, commandPath)
+}
+
+func startStoppedTestLauncher(t *testing.T, configuration string) (state, home string) {
+	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -33,10 +44,9 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	if err := json.Unmarshal(goEnv, &caches); err != nil {
 		t.Fatal(err)
 	}
-	state := t.TempDir()
-	home := t.TempDir()
+	state, home = t.TempDir(), t.TempDir()
 	settings := filepath.Join(state, "settings.yaml")
-	if err := os.WriteFile(settings, []byte("version: 1\nworkers: {stopped: true}\nproviders: []\nagents: {}\n"), 0600); err != nil {
+	if err := os.WriteFile(settings, []byte(configuration), 0600); err != nil {
 		t.Fatal(err)
 	}
 	run := func(action string) {
@@ -55,12 +65,7 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	run("start")
 	t.Cleanup(func() { run("stop") })
 	run("status")
-	commandPath := control.SocketPath(state)
-	assertPrivateLauncherSocket(t, commandPath)
-	queuePath := strings.TrimSuffix(commandPath, ".sock") + "-queues.sock"
-	assertPrivateLauncherSocket(t, queuePath)
-	assertLauncherQueueHTTP(t, queuePath)
-	assertLauncherCommands(t, state, commandPath)
+	return state, home
 }
 
 func assertPrivateLauncherSocket(t *testing.T, path string) {

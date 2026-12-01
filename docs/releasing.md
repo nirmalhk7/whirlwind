@@ -2,6 +2,8 @@
 
 The [Whirlwind CI and release workflow](../.github/workflows/release.yml) runs
 launcher and bridge tests, vet, and builds on branch pushes and pull requests.
+Each runner checks its extracted archive against a disposable Git project with
+Go absent from the operator's PATH.
 Linux race-tests the dashboard and control packages and checks that the
 launcher refuses native execution. macOS runs the full Go race suite and the
 sandbox suites with pinned nono and Qlty and the locked legacy bridge
@@ -43,11 +45,35 @@ releases setting provides repository-wide protection after publication.
 | `whirlwind-linux-amd64.tar.gz` | Linux x86-64 | Dashboard inspection and supported opt-in offline verification |
 | `whirlwind-darwin-arm64.tar.gz` | Apple silicon macOS | Native execution requires the locally configured runtime described in the support matrix |
 
-Verify the downloaded archives with `sha256sum --check SHA256SUMS` (Linux)
-or `shasum -a 256 -c SHA256SUMS` (macOS). Each archive contains the
-`whirlwind`, `whirlwind-dashboard`, and `whirlwind-verify` Go commands.
-Use the matching tagged checkout and the [launcher instructions](../README.md#run-locally)
-for the complete workflow, including the Node launcher, bridges, and local
-configuration. The archives have no release signature. See the
-[support and verification matrix](support.md) for runtime prerequisites and
-native nono, configured provider, and offline Docker acceptance.
+Download your platform's archive and `SHA256SUMS` from the same GitHub release.
+Check the archive's SHA-256 against its line in `SHA256SUMS` using
+`sha256sum <archive>` on Linux or `shasum -a 256 <archive>` on macOS. The
+checksums detect corruption. The archives have no release signature.
+
+Extract into a directory you own. Use the bundled Node launcher, which needs
+Node.js 20.9+ and Git. Its supervisor, dashboard, verifier, and onboarding
+binaries ship in the archive alongside the runtime bridge files. Go and a
+Whirlwind source checkout are only needed for the source build.
+
+```sh
+tar -xzf whirlwind-linux-amd64.tar.gz
+cd whirlwind-linux-amd64
+./bin/whirlwind doctor
+./bin/whirlwind onboard --json /path/to/project
+./bin/whirlwind start
+./bin/whirlwind dashboard
+```
+
+Set `WHIRLWIND_SETTINGS_FILE` to select another YAML file. On first start, the
+supervisor can seed `settings.yaml` in the install directory. The
+[launcher and settings guide](../README.md#run-locally) describes project
+registration, state, and lifecycle commands. Keep the extracted directory in
+place while the supervisor runs.
+
+The Linux archive supports inspection and opt-in offline verification with
+its own Docker and image prerequisites. Native agents and nono-backed checks
+require macOS with pinned nono, and live agents need a configured,
+authenticated ACP adapter. Managed Qlty checks require their configured
+runtime as well. Optional legacy bridges that use npm packages ship with lock
+files for supported local setup. See the [support matrix](support.md) for
+which workflows and runtime dependencies apply to your platform.

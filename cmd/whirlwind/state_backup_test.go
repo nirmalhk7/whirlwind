@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
+	"whirlwind/internal/verification"
 )
 
 func TestStateBackupRestoreCommittedWAL(t *testing.T) {
@@ -24,14 +26,32 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	requireSnapshotSuccess(t, err)
 
 	plan := model.ExecutionPlan{
-		ID: "paused", PlanVersion: 2, Stage: "paused", Approved: true,
-		Wait: &model.ExecutionPlanWait{Kind: "quota", ResumeStage: "coding", PlanVersion: 2},
-		Plan: &model.PlanSpecification{Scope: []string{"README.md"}, Approval: &model.PlanApproval{PlanVersion: 2, DocumentHash: "approved-document"}},
+		ID: "paused", ProjectID: "fixture-project", PlanVersion: 2, Stage: "paused", Approved: true,
+		Wait:         &model.ExecutionPlanWait{Kind: "quota", ResumeStage: "coding", PlanVersion: 2},
+		PlanDocument: &model.PlanDocument{Path: filepath.Join(source, "external-plan.md"), Hash: "approved-document"},
+		Worktree:     filepath.Join(source, "missing-worktree"),
+		Plan: &model.PlanSpecification{
+			Scope: []string{"README.md"}, Approval: &model.PlanApproval{PlanVersion: 2, DocumentHash: "approved-document"},
+			Units: []model.Unit{{ID: "fixture-unit"}},
+		},
 	}
 	reservation := model.BudgetReservation{AttemptID: "attempt", TaskID: plan.ID, Status: "uncertain", Tokens: 120}
 	requireSnapshotSuccess(t, active.Put(ctx, "execution_plans", plan.ID, plan, 0))
 	requireSnapshotSuccess(t, active.Put(ctx, "budget_reservations", reservation.AttemptID, reservation, 0))
-	requireSnapshotSuccess(t, active.Put(ctx, "sessions", "attempt", model.Attempt{AttemptID: "attempt", Task: plan.ID, SandboxID: "inert-runtime", Finished: true}, 0))
+	attempt := model.Attempt{
+		AttemptID: "attempt", Task: plan.ID, PlanVersion: plan.PlanVersion, SandboxID: "inert-runtime", Finished: true,
+		LifecycleFile: filepath.Join(source, "corrupt-lifecycle.json"), SessionID: "private-native-session",
+	}
+	requireSnapshotSuccess(t, active.Put(ctx, "sessions", attempt.AttemptID, attempt, 0))
+	unitID := model.UnitCheckpointID(plan.ID, plan.PlanVersion, plan.Plan.Units[0].ID)
+	requireSnapshotSuccess(t, active.Put(ctx, "units", unitID, model.Unit{
+		ID: plan.Plan.Units[0].ID, Stage: "running", Worktree: filepath.Join(source, "missing-unit-worktree"),
+	}, 0))
+	job := verification.JobManifest{PlanID: plan.ID, PlanVersion: plan.PlanVersion, Root: filepath.Join(source, "missing-job")}
+	requireSnapshotSuccess(t, active.Put(ctx, "verification", "job", map[string]any{"runner_manifest": job}, 0))
+	job.PlanVersion--
+	requireSnapshotSuccess(t, active.Put(ctx, "verification", "old-job", map[string]any{"runner_manifest": job}, 0))
+	requireSnapshotSuccess(t, active.Put(ctx, "execution_plans", "completed", model.ExecutionPlan{ID: "completed", Stage: "complete", Worktree: plan.Worktree}, 0))
 	artifact, err := active.Capture(ctx, "attempt", "tool", "text/plain", []byte("inert evidence"), 80, false)
 	requireSnapshotSuccess(t, err)
 
@@ -39,6 +59,7 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	for _, name := range paths {
 		requireSnapshotSuccess(t, os.WriteFile(filepath.Join(source, name), []byte("inert credential or file sentinel"), 0600))
 	}
+	requireSnapshotSuccess(t, os.WriteFile(attempt.LifecycleFile, []byte("corrupt external evidence"), 0600))
 	wal, err := os.Stat(filepath.Join(source, stateDatabase+"-wal"))
 	requireSnapshotSuccess(t, err)
 	if wal.Size() == 0 {
@@ -52,9 +73,44 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	requireSnapshotSuccess(t, err)
 
 	requireSnapshotSuccess(t, runStateCommand(ctx, []string{"backup", source, backup}))
-	requireSnapshotSuccess(t, runStateCommand(ctx, []string{"restore", backup, restored}))
 	assertSnapshotNames(t, backup, []string{inspectionOnlyMarker, snapshotManifest, snapshotParityMarker, stateDatabase})
-	assertSnapshotNames(t, restored, []string{inspectionOnlyMarker, snapshotParityMarker, stateDatabase})
+	// Restore derives the report itself. These unexpected backup files are ignored.
+	requireSnapshotSuccess(t, writeSnapshotFile(backup, recoveryReportName, "forged report"))
+	requireSnapshotSuccess(t, writeSnapshotFile(backup, "external-plan.md", "corrupt replacement plan"))
+	requireSnapshotSuccess(t, runStateCommand(ctx, []string{"restore", backup, restored}))
+	assertSnapshotNames(t, restored, []string{inspectionOnlyMarker, recoveryReportName, snapshotParityMarker, stateDatabase})
+	reportPath := filepath.Join(restored, recoveryReportName)
+	reportFile, err := os.Stat(reportPath)
+	requireSnapshotSuccess(t, err)
+	if reportFile.Mode().Perm() != 0600 {
+		t.Errorf("report permissions = %o, want 600", reportFile.Mode().Perm())
+	}
+	reportBytes, err := os.ReadFile(reportPath)
+	requireSnapshotSuccess(t, err)
+	if bytes.Contains(reportBytes, []byte(source)) || bytes.Contains(reportBytes, []byte(attempt.SessionID)) {
+		t.Fatal("report exposed a recorded path or provider-native session ID")
+	}
+	var report stateRecoveryReport
+	requireSnapshotSuccess(t, json.Unmarshal(reportBytes, &report))
+	wantReport := stateRecoveryReport{
+		Diagnostic: incompleteRecoverySet,
+		Reason:     inspectionOnlyMessage,
+		Tasks: []taskRecoveryReferences{{
+			PlanID: plan.ID, PlanVersion: plan.PlanVersion, Stage: "paused",
+			Omitted: []omittedRecoveryReference{
+				{Kind: "project_checkout", ID: plan.ProjectID},
+				{Kind: "plan_document"},
+				{Kind: "task_worktree"},
+				{Kind: "unit_checkpoint_worktree", ID: unitID},
+				{Kind: "verification_job_files", ID: "job"},
+				{Kind: "runtime_lifecycle_file", ID: attempt.AttemptID},
+				{Kind: "provider_session_state", ID: attempt.AttemptID},
+			},
+		}},
+	}
+	if !reflect.DeepEqual(report, wantReport) {
+		t.Errorf("recovery report = %s, want %+v", reportBytes, wantReport)
+	}
 	requireSnapshotSuccess(t, tx.Commit())
 
 	reader, err := store.OpenReadOnly(filepath.Join(restored, stateDatabase))

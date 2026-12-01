@@ -17,10 +17,10 @@ const (
 	maxReuseDependencyBytes = 1 << 20
 )
 
-// Dependency files may contain sensitive values. A process-local key makes
-// stored fingerprints unusable for offline guessing and forces a rerun after
-// a supervisor restart.
-var reuseDependencyKey = sync.OnceValue(func() [32]byte {
+// Verification inputs may contain sensitive values. A process-local key
+// protects stored fingerprints from offline guessing and forces a rerun
+// after a supervisor restart.
+var reuseEvidenceKey = sync.OnceValue(func() [32]byte {
 	var key [32]byte
 	rand.Read(key[:])
 	return key
@@ -39,7 +39,7 @@ func dependencyEvidence(worktree string, names []string) (string, bool) {
 	}
 	defer func() { _ = root.Close() }()
 
-	key := reuseDependencyKey()
+	key := reuseEvidenceKey()
 	type dependency struct {
 		Digest string
 		Mode   os.FileMode
