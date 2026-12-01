@@ -35,6 +35,7 @@ ID and one role from `ideate`, `plan`, `code`, or `review`.
 ./bin/whirlwind memory propose PROJECT code ATTEMPT 'Remove generated fixtures after each test.'
 ./bin/whirlwind memory list PROJECT code
 ./bin/whirlwind memory inspect PROJECT code ATTEMPT
+./bin/whirlwind memory validate PROJECT code ATTEMPT VERSION
 ./bin/whirlwind memory disable PROJECT code ATTEMPT VERSION
 ./bin/whirlwind memory rollback PROJECT code ATTEMPT VERSION
 ./bin/whirlwind memory clear PROJECT code
@@ -60,6 +61,14 @@ a version conflict. Disabling preserves the candidate and its provenance.
 Rollback undoes a disable by returning the candidate to quarantine while the
 same source and approved policy apply. Both states keep candidate text out of
 agent input.
+
+Use the inspected memory version with `memory validate` to check a quarantined
+correction against its saved attempt, task and task-linked verification record.
+Inspect again to see the recorded status, reason and evidence versions. Stale
+or missing evidence is recorded as such. Matching evidence is inconclusive
+about the correction itself, even when the underlying task checks passed.
+Validation stores provenance and reason codes, leaves the correction in
+quarantine, and runs no commands or providers.
 
 Recall requires the exact approved opt-in policy. A new approval starts
 fresh recall. Use `memory clear` to remove a role's saved notes and candidates

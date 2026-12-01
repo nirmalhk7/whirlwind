@@ -43,7 +43,7 @@ func (s *Server) applyProjectMemoryMutation(ctx context.Context, command LocalCo
 		}
 		return s.Engine.ClearProjectMemory(ctx, project, role, command.ExpectedVersion)
 	}
-	if command.Operation == "memory.disable" || command.Operation == "memory.rollback" {
+	if command.Operation == "memory.disable" || command.Operation == "memory.rollback" || command.Operation == "memory.validate" {
 		var input struct {
 			AttemptID string `json:"attempt_id"`
 		}
@@ -52,6 +52,9 @@ func (s *Server) applyProjectMemoryMutation(ctx context.Context, command LocalCo
 		}
 		if err := validateMemoryAttemptID(input.AttemptID); err != nil {
 			return 0, err
+		}
+		if command.Operation == "memory.validate" {
+			return s.Engine.ValidateProjectLessonEvidence(ctx, project, role, input.AttemptID, command.ExpectedVersion)
 		}
 		return s.Engine.SetProjectLessonCandidateDisabled(ctx, project, role, input.AttemptID, command.ExpectedVersion, command.Operation == "memory.disable")
 	}

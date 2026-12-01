@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -88,13 +87,10 @@ func (e *Engine) SetProjectLessonCandidateDisabled(ctx context.Context, projectI
 	if !view.Enabled || view.Version != version {
 		return 0, store.ErrConflict
 	}
-	index := slices.IndexFunc(view.Candidates, func(candidate model.RoleLessonCandidate) bool {
-		return candidate.AttemptID == source
-	})
-	if index < 0 {
+	candidate := view.lessonCandidate(source)
+	if candidate == nil {
 		return 0, store.ErrNotFound
 	}
-	candidate := &view.Candidates[index]
 	if candidate.Trigger != model.LessonCorrection {
 		return 0, store.ErrConflict
 	}
@@ -118,6 +114,15 @@ func (e *Engine) SetProjectLessonCandidateDisabled(ctx context.Context, projectI
 	}
 	candidate.State = model.LessonQuarantined
 	return e.saveProjectMemoryView(ctx, view, project, role, store.VersionPrecondition("sessions", source, provenance.version))
+}
+
+func (view *ProjectMemoryView) lessonCandidate(attemptID string) *model.RoleLessonCandidate {
+	for index := range view.Candidates {
+		if view.Candidates[index].AttemptID == attemptID {
+			return &view.Candidates[index]
+		}
+	}
+	return nil
 }
 
 func (e *Engine) recordProjectLesson(ctx context.Context, projectID, role, source, note, policyHash string, version int, quarantine bool) (int, error) {

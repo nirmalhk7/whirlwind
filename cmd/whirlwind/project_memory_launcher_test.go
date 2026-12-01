@@ -129,8 +129,9 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 		t.Fatalf("read policy preview: %s", preview)
 	}
 	launcher("policy", "approve", id, policyPath, fields[1], fields[2])
-	const planID, attemptID = "fixture-completed-plan", "fixture-completed-code"
-	mustSeedTerminal(t, db.Put(ctx, "execution_plans", planID, model.ExecutionPlan{ID: planID, ProjectID: id, PlanVersion: 4, Stage: "complete"}, 0))
+	const planID, attemptID, verificationID = "fixture-completed-plan", "fixture-completed-code", "fixture-verification"
+	task := model.ExecutionPlan{ID: planID, ProjectID: id, PlanVersion: 4, Stage: "complete", Base: commit, ReviewedCommit: commit, VerificationID: verificationID}
+	mustSeedTerminal(t, db.Put(ctx, "execution_plans", planID, task, 0))
 	source := model.Attempt{AttemptID: attemptID, ProjectID: id, Task: planID, PlanVersion: 4, Role: "code", Finished: true,
 		Status: "complete", FinishedAt: time.Now().UTC().Format(time.RFC3339Nano), PolicyHash: fields[2], ContextCommit: commit}
 	mustSeedTerminal(t, db.Put(ctx, "sessions", attemptID, source, 0))
@@ -152,14 +153,48 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 		len(after.Candidates) != 1 || after.Candidates[0] != before.Candidates[0] {
 		t.Fatalf("rollback changed lesson or candidate provenance: %+v", after)
 	}
+	version = f.verifyCandidateEvidence(t, source, task, version)
 	launcher("memory", "clear", id, "code")
-	if view := list("code"); len(view.Lessons) != 0 || len(view.Candidates) != 0 || view.Version != after.Version+1 {
+	if view := list("code"); len(view.Lessons) != 0 || len(view.Candidates) != 0 || view.Version != version+1 {
 		t.Fatalf("clear did not remove the note and candidate: %+v", view)
 	}
 	if git("status", "--porcelain") != "" || git("rev-parse", "HEAD") != commit {
 		t.Fatal("supervisor changed the original checkout")
 	}
 	t.Log("shipped launcher fenced candidate changes and preserved Coding memory across restart")
+}
+
+func (f projectMemoryLaunchFixture) verifyCandidateEvidence(t *testing.T, source model.Attempt, task model.ExecutionPlan, version int) int {
+	t.Helper()
+	evidence := model.Provenance{Task: task.ID, PlanVersion: task.PlanVersion, Base: task.Base, Head: source.ContextCommit,
+		PolicyHash: source.PolicyHash, VerificationID: task.VerificationID, AttemptIDs: []string{source.AttemptID}}
+	const diagnostic = "synthetic verification output must stay private"
+	expectedVersion := 0
+	for _, test := range []struct{ status, reason string }{
+		{"inconclusive", "no_candidate_evaluation"},
+		{"stale", "verification_revision_mismatch"},
+	} {
+		record := map[string]any{"stage": "complete", "provenance": evidence, "report": map[string]any{"passed": true, "output": diagnostic}}
+		mustSeedTerminal(t, f.db.Put(t.Context(), "verification", task.VerificationID, record, expectedVersion))
+		f.launcher("memory", "validate", task.ProjectID, source.Role, source.AttemptID, strconv.Itoa(version))
+		version++
+		expectedVersion++
+		raw := f.launcher("memory", "inspect", task.ProjectID, source.Role, source.AttemptID)
+		var inspected struct {
+			Version   int                       `json:"version"`
+			Candidate model.RoleLessonCandidate `json:"candidate"`
+		}
+		mustSeedTerminal(t, json.Unmarshal([]byte(raw), &inspected))
+		got := inspected.Candidate.Validation
+		if inspected.Version != version || inspected.Candidate.State != model.LessonQuarantined || got == nil ||
+			got.Status != test.status || got.Reason != test.reason || got.VerificationVersion != expectedVersion ||
+			strings.Contains(raw, diagnostic) {
+			t.Fatalf("unexpected assessed candidate: %s", raw)
+		}
+		evidence.Head = strings.Repeat("0", len(source.ContextCommit))
+	}
+	f.reject("version conflict", "memory", "validate", task.ProjectID, source.Role, source.AttemptID, strconv.Itoa(version-1))
+	return version
 }
 
 func (f projectMemoryLaunchFixture) verifyCandidateLifecycle(t *testing.T, project, attempt string, before workflow.ProjectMemoryView) int {

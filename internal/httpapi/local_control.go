@@ -48,7 +48,7 @@ func (s *Server) ExecuteLocal(ctx context.Context, command LocalCommand) (json.R
 		return s.registerLocalProject(ctx, command)
 	case "project.setup.retry":
 		return s.retryLocalProjectSetup(ctx, command)
-	case "project.policy.preview", "project.policy.approve", "inspect.memory", "memory.remember", "memory.propose", "memory.clear", "memory.disable", "memory.rollback":
+	case "project.policy.preview", "project.policy.approve", "inspect.memory", "memory.remember", "memory.propose", "memory.clear", "memory.disable", "memory.rollback", "memory.validate":
 		return s.executeLocalProjectData(ctx, command)
 	case "inspect.evidence":
 		return s.inspectDeliveryEvidence(ctx, command)

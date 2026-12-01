@@ -34,6 +34,7 @@ const help = `Usage: whirlwind <command>
   memory inspect PROJECT ROLE ATTEMPT
   memory remember PROJECT ROLE ATTEMPT TEXT
   memory propose PROJECT ROLE ATTEMPT TEXT
+  memory validate PROJECT ROLE ATTEMPT VERSION
   memory disable PROJECT ROLE ATTEMPT VERSION
   memory rollback PROJECT ROLE ATTEMPT VERSION
   memory clear PROJECT ROLE
@@ -133,8 +134,8 @@ async function projectMemory(args) {
   const record = ["remember", "propose"].includes(action) && args.length === 5 && attempt && value;
   const inspect = action === "inspect" && args.length === 4 && attempt;
   const version = Number(value);
-  const transition =
-    ["disable", "rollback"].includes(action) &&
+  const candidateMutation =
+    ["disable", "rollback", "validate"].includes(action) &&
     args.length === 5 &&
     attempt &&
     /^[1-9]\d*$/.test(value) &&
@@ -144,16 +145,16 @@ async function projectMemory(args) {
     !["ideate", "plan", "code", "review"].includes(role) ||
     (!record &&
       !inspect &&
-      !transition &&
+      !candidateMutation &&
       !(["list", "clear"].includes(action) && args.length === 3))
   ) {
     throw new Error(
-      "Use memory list or clear PROJECT ROLE, inspect PROJECT ROLE ATTEMPT, remember or propose PROJECT ROLE ATTEMPT TEXT, or disable or rollback PROJECT ROLE ATTEMPT VERSION",
+      "Use memory list or clear PROJECT ROLE, inspect PROJECT ROLE ATTEMPT, remember or propose PROJECT ROLE ATTEMPT TEXT, or validate, disable or rollback PROJECT ROLE ATTEMPT VERSION",
     );
   }
   const config = await localConfiguration();
   const scope = { project_id: project, resource_id: role };
-  if (transition) {
+  if (candidateMutation) {
     const { result } = await request(config, `memory.${action}`, {
       ...scope,
       expected_version: version,

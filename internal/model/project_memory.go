@@ -22,7 +22,19 @@ const (
 // RoleLessonCandidate captures an explicit correction awaiting validation.
 type RoleLessonCandidate struct {
 	RoleLesson
-	State                string `json:"state"`
-	Trigger              string `json:"trigger"`
-	SourceAttemptVersion int    `json:"source_attempt_version"`
+	State                string               `json:"state"`
+	Trigger              string               `json:"trigger"`
+	SourceAttemptVersion int                  `json:"source_attempt_version"`
+	Validation           *LessonEvidenceCheck `json:"validation,omitempty"`
+}
+
+// LessonEvidenceCheck records a provenance check on one snapshot of the evidence.
+// Even attributable task verification may be inconclusive about the correction.
+type LessonEvidenceCheck struct {
+	Status               string `json:"status"`
+	Reason               string `json:"reason"`
+	SourceAttemptVersion int    `json:"source_attempt_version,omitempty"`
+	TaskVersion          int    `json:"task_version,omitempty"`
+	VerificationID       string `json:"verification_id,omitempty"`
+	VerificationVersion  int    `json:"verification_version,omitempty"`
 }
