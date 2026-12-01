@@ -215,12 +215,20 @@ def initial_session(session, data):
     quit_session(session)
 
 
+def answer_fixture_question(session, data):
+    step(session, b"c", b"Save answers")
+    # The focused non-secret field opens Vim on Enter.
+    see(session, b"whirlwind-answer-", send(session, ENTER), raw=True)
+    # Save the exact fixture answer without Vim adding a final newline.
+    step(session, b"iUTF-8" + ESCAPE + b":setlocal binary noeol\r:wq\r", b"Draft ready")
+    decision(session, data, "question.answer", 1, b"\t\t" + ENTER)
+
+
 def reopened_session(session, data):
     see(session, b"Terminal Fixture")
     send(session, b"\t\t\t")
     select_plan(session, 2, b"Which fixture encoding?")
-    step(session, b"c", b"Save answers")
-    decision(session, data, "question.answer", 1, b"UTF-8\t\t" + ENTER)
+    answer_fixture_question(session, data)
     select_plan(session, 3, b"delivered-fixture", keep_open=True)
     see(session, b"verification evidence (fixture-verification)")
     see(session, b"fixture-regression")
