@@ -204,7 +204,9 @@ func TestLegacySessionsRemainInAdmissionAccounting(t *testing.T) {
 func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	if err := s.Put(ctx, "sessions", "old", map[string]any{"plan_id": "t", "provider": "codex", "role": "code", "finished": true}, 0); err != nil {
+	legacy := model.Attempt{Task: "t", ProjectID: "project", Provider: "codex", Role: "code", Finished: true,
+		OperationID: "legacy-operation", Purpose: "integration", UnitID: "unit", PlanVersion: 2}
+	if err := s.Put(ctx, "sessions", "old", legacy, 0); err != nil {
 		t.Fatal(err)
 	}
 	b := model.BudgetPolicy{MaxAttempts: 3, MaxRuntimeSeconds: 60}
@@ -226,6 +228,11 @@ func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	}
 	if report.Attempts != 1 || report.TotalTokens != 10 || report.UnknownRuntimeAttempts != 0 {
 		t.Fatalf("legacy reconciliation doublecounted: %+v", report)
+	}
+	entry := report.Entries[0]
+	if entry.ProjectID != legacy.ProjectID || entry.OperationID != legacy.OperationID ||
+		entry.Purpose != legacy.Purpose || entry.UnitID != legacy.UnitID || entry.PlanVersion != legacy.PlanVersion || entry.Stage != "" {
+		t.Fatalf("legacy reconciliation lost stored attribution: %+v", entry)
 	}
 }
 

@@ -84,6 +84,12 @@ type BudgetReservation struct {
 	Kind            string  `json:"kind,omitempty"`
 	AttemptID       string  `json:"attempt_id"`
 	TaskID          string  `json:"plan_id"`
+	ProjectID       string  `json:"project_id,omitempty"`
+	OperationID     string  `json:"operation_id,omitempty"`
+	Stage           string  `json:"stage,omitempty"`
+	Purpose         string  `json:"purpose,omitempty"`
+	UnitID          string  `json:"unit_id,omitempty"`
+	PlanVersion     int     `json:"plan_version,omitempty"`
 	Owner           string  `json:"owner"`
 	Provider        string  `json:"provider"`
 	Model           string  `json:"model"`

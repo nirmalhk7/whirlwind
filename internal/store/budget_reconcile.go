@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -53,24 +54,45 @@ func validateReconciliationReservation(reservation model.BudgetReservation, task
 
 func reconciliationReservation(ctx context.Context, tx *sql.Tx, task, attempt string) (model.BudgetReservation, int, error) {
 	reservation, version, err := txResource[model.BudgetReservation](ctx, tx, "budget_reservations", attempt)
-	if !errors.Is(err, ErrNotFound) {
+	if err == nil && (reservation.ProjectID != "" || reservation.TaskID != task) {
+		return reservation, version, err
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return reservation, version, err
 	}
 	legacy, _, err := txResource[model.Attempt](ctx, tx, "sessions", attempt)
+	if version != 0 && errors.Is(err, ErrNotFound) {
+		return reservation, version, nil
+	}
 	if err != nil {
-		return model.BudgetReservation{}, 0, err
+		return reservation, version, err
 	}
 	if legacy.Task != task {
 		return model.BudgetReservation{}, 0, ErrNotFound
 	}
-	if !legacy.Finished {
-		return model.BudgetReservation{}, 0, errors.New("legacy provider attempt must be terminated before reconciliation")
+	if version == 0 {
+		reservation, err = legacyReconciliationReservation(legacy, task, attempt)
+		if err != nil {
+			return reservation, 0, err
+		}
 	}
-	reservation = model.BudgetReservation{AttemptID: attempt, TaskID: task, Provider: legacy.Provider, Model: legacy.Model, Role: legacy.Role, Owner: legacy.Owner, Status: "uncertain", RuntimeUnknown: legacy.ElapsedMS == nil}
+	reservation.ProjectID = legacy.ProjectID
+	reservation.OperationID = cmp.Or(reservation.OperationID, legacy.OperationID)
+	reservation.Purpose = cmp.Or(reservation.Purpose, legacy.Purpose)
+	reservation.UnitID = cmp.Or(reservation.UnitID, legacy.UnitID)
+	reservation.PlanVersion = cmp.Or(reservation.PlanVersion, legacy.PlanVersion)
+	return reservation, version, nil
+}
+
+func legacyReconciliationReservation(legacy model.Attempt, task, attempt string) (model.BudgetReservation, error) {
+	if !legacy.Finished {
+		return model.BudgetReservation{}, errors.New("legacy provider attempt must be terminated before reconciliation")
+	}
+	reservation := model.BudgetReservation{AttemptID: attempt, TaskID: task, Provider: legacy.Provider, Model: legacy.Model, Role: legacy.Role, Owner: legacy.Owner, Status: "uncertain", RuntimeUnknown: legacy.ElapsedMS == nil}
 	if legacy.ElapsedMS != nil && *legacy.ElapsedMS > 0 {
 		reservation.RuntimeSeconds = int((*legacy.ElapsedMS + 999) / 1000)
 	}
-	return reservation, 0, nil
+	return reservation, nil
 }
 
 type reconciledUsageInput struct {
@@ -100,6 +122,12 @@ func reconciledUsageEntry(input reconciledUsageInput) (model.UsageEntry, int, er
 	}
 	entry.Kind = reservation.Kind
 	entry.AttemptID, entry.TaskID, entry.Provider, entry.Model, entry.Role = reservation.AttemptID, reservation.TaskID, reservation.Provider, reservation.Model, reservation.Role
+	entry.ProjectID = cmp.Or(entry.ProjectID, reservation.ProjectID)
+	entry.OperationID = cmp.Or(entry.OperationID, reservation.OperationID)
+	entry.Stage = cmp.Or(entry.Stage, reservation.Stage)
+	entry.Purpose = cmp.Or(entry.Purpose, reservation.Purpose)
+	entry.UnitID = cmp.Or(entry.UnitID, reservation.UnitID)
+	entry.PlanVersion = cmp.Or(entry.PlanVersion, reservation.PlanVersion)
 	value := *usage
 	value.Source = "local_operator"
 	entry.Usage = &value
