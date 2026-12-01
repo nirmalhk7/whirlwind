@@ -100,12 +100,7 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 func (d *Dashboard) openInboxTask(taskID string) {
 	for index, task := range d.planRows {
 		if task.ID == taskID {
-			d.plans.SetCurrentItem(index)
-			d.selectPlan(index, "", "", 0)
-			d.taskView = true
-			d.detail.SetTitle(" Task details · Esc to close ")
-			d.modal = d.detail
-			d.SetRoot(d.detail, true).SetFocus(d.detail)
+			d.openTaskDetails(index)
 			return
 		}
 	}

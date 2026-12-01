@@ -16,6 +16,7 @@ import (
 )
 
 func (d *Dashboard) loadFinalizationReport(plan model.ExecutionPlan, version int, diffOffset int64, visitedOffsets []int64) {
+	origin := d.modal
 	d.status.SetText("Whirlwind | loading accepted review, exact candidate diff, and adherence report…")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -26,7 +27,14 @@ func (d *Dashboard) loadFinalizationReport(plan model.ExecutionPlan, version int
 				return
 			}
 			if err != nil {
-				d.status.SetText("Whirlwind | finalization report unavailable: " + tview.Escape(err.Error()))
+				if d.modal != origin {
+					return
+				}
+				d.status.SetText("Whirlwind | finalization report unavailable")
+				view := tview.NewTextView().SetScrollable(true).SetWrap(true).SetText(err.Error())
+				view.SetBorder(true).SetTitle(" Finalization report unavailable · Esc to close ")
+				d.modal = view
+				d.SetRoot(view, true).SetFocus(view)
 				return
 			}
 			var report control.FinalizationReport

@@ -32,7 +32,12 @@ ID and one role from `ideate`, `plan`, `code`, or `review`.
 
 ```sh
 ./bin/whirlwind memory remember PROJECT code ATTEMPT 'Keep the generated fixture in a temporary directory.'
+./bin/whirlwind memory propose PROJECT code ATTEMPT 'Remove generated fixtures after each test.'
 ./bin/whirlwind memory list PROJECT code
+./bin/whirlwind memory inspect PROJECT code ATTEMPT
+./bin/whirlwind memory validate PROJECT code ATTEMPT VERSION
+./bin/whirlwind memory disable PROJECT code ATTEMPT VERSION
+./bin/whirlwind memory rollback PROJECT code ATTEMPT VERSION
 ./bin/whirlwind memory clear PROJECT code
 ```
 
@@ -47,9 +52,27 @@ for that provider and keep credentials out of them.
 The saved context pack records source attempt IDs and reasons for including
 or omitting notes. This evidence contains no note text.
 
+Use `memory propose` to record an explicit correction for a completed attempt
+under the current approved policy. The attempt must record its source commit.
+`memory list` shows up to 12 candidates per role with their source attempt
+versions. `memory inspect` shows one candidate and the memory version to use
+with `memory disable` or `memory rollback`. Inspect the candidate again after
+a version conflict. Disabling preserves the candidate and its provenance.
+Rollback undoes a disable by returning the candidate to quarantine while the
+same source and approved policy apply. Both states keep candidate text out of
+agent input.
+
+Use the inspected memory version with `memory validate` to check a quarantined
+correction against its saved attempt, task and task-linked verification record.
+Inspect again to see the recorded status, reason and evidence versions. Stale
+or missing evidence is recorded as such. Matching evidence is inconclusive
+about the correction itself, even when the underlying task checks passed.
+Validation stores provenance and reason codes, leaves the correction in
+quarantine, and runs no commands or providers.
+
 Recall requires the exact approved opt-in policy. A new approval starts
-fresh recall. Use `memory clear` to remove a role's saved notes even when
-memory is disabled. Previously generated prompt evidence follows the
+fresh recall. Use `memory clear` to remove a role's saved notes and candidates
+even when memory is disabled. Previously generated prompt evidence follows the
 existing run-evidence retention.
 
 ## Existing state and legacy service cutover
@@ -74,26 +97,70 @@ eight bytes of the SHA-256 of the absolute data directory path, encoded as
 hex. The supervisor creates an owned mode `0700` directory and a mode
 `0600` socket.
 
-Send one JSON request per Unix connection and close the write side to signal
-the end of the request. Read one newline-terminated JSON response with the
-same `request_id` and either `result` (when present) or `error`. For example,
-this reads up to 20 events after cursor 0.
+After `./bin/whirlwind start`, set `COMMAND_SOCKET` to the `Supervisor socket`
+path printed by `./bin/whirlwind doctor` for the same state directory. Send one
+JSON object per connection and shut down the write side to signal the end of
+the request. Read one newline-terminated JSON response with the same
+`request_id` and either `result` (when present) or an `error` string. This
+example uses Python 3 to read up to 20 events after ID 0.
 
-```json
-{"request_id":"events-1","operation":"inspect.events","event_cursor":0,"limit":20}
+```sh
+python3 - "$COMMAND_SOCKET" <<'PY'
+import socket
+import sys
+
+request = b'{"request_id":"events-1","operation":"inspect.events","event_cursor":0,"limit":20}\n'
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+    connection.settimeout(15)
+    connection.connect(sys.argv[1])
+    connection.sendall(request)
+    connection.shutdown(socket.SHUT_WR)
+    with connection.makefile("r", encoding="utf-8") as response:
+        print(response.readline(), end="")
+PY
 ```
 
 Use a nonempty `request_id` of at most 128 bytes and a named `operation`.
 `inspect.records` accepts `resource_id` for the record kind, an optional
-`project_id` filter and a page limit of up to 100. `inspect.events` uses
-an event ID cursor and a page limit of up to 500. Requests and responses
-are bounded to 1 MiB and command payloads to 512 KiB.
+`project_id` filter and a page limit of up to 100 (default 100). Pass the
+result's `next_cursor` in `event_cursor` to request the next page when
+`has_more` is true. `inspect.events` returns an array in ascending event ID
+order, or `null` if there are no matching events. It reads IDs strictly after
+`event_cursor` with a page limit of up to 500 (default 100). Use the last
+returned ID as the next cursor. Requests and responses are bounded to 1 MiB
+and command payloads to 512 KiB.
+
+Run `./bin/whirlwind inspect PLAN` to read a saved plan's recovery summary from
+the running supervisor. In the dashboard, open Task details from the task
+picker or an Inbox task to see the same summary, including in database-only
+inspection. Reopen Task details to refresh the saved budget figures.
+Remaining token and cost allowances use saved ceilings and subtract known usage
+and existing reserves. Uncertain consumption leaves the corresponding remainder
+unknown. These figures are for inspection and carry no dispatch authority.
 
 Mutations require an `idempotency_key`. Versioned operations also require
 the current `expected_version`. Plan review and document mutations require
 the `content_hash` of the plan content. See the
 [operation list](../internal/control/protocol.go) and
 [request validation](../internal/control/request_validation.go).
+
+### Correct an approved plan before delivery
+
+1. Check the affected task with `./bin/whirlwind inspect PLAN`. Send
+   `plan.pause` to the private command socket with its `project_id`,
+   `plan_id`, and current record version in `expected_version`.
+2. Refresh the task version and use `plan.document.read` to get the current
+   document and its hash. Send `plan.document.save` with that version and
+   hash, and put the revised Markdown in `payload.content`.
+3. Review the new document. Send `plan.approve` with its new hash and the
+   current task record version. Use a distinct idempotency key for each
+   mutation and reuse that key when retrying the same request.
+
+Saving creates an unapproved plan version for the selected task. That task
+needs fresh review and verification for the new version. Previous approved
+versions and their evidence remain available in history. Other tasks in the
+project keep their approvals. The approval and evidence bindings cover the
+whole task, so the corrected task goes through its existing gates again.
 
 ## Legacy HTTP and webhook flags
 
@@ -139,21 +206,35 @@ directory. It has no TCP listener.
 
 Send a single JSON object of at most 4 KiB as `application/json` to
 `POST /api/v1/queues/{queue}/push` or `POST /api/v1/queues/{queue}/pop`.
-Use `Host: localhost` without a query string, `Origin` or `Sec-Fetch-Site`
-headers. The four queue names are the same as on the command socket.
+Use `Host: localhost`, omit `Origin` and `Sec-Fetch-Site`, and leave the query
+string empty. The four queue names are the same as on the command socket.
 
 An empty object (`{}`) on push wakes dispatch. On pop it requests the oldest
-eligible plan revision for the role. Use `plan_id` and its current `version`
-to request an exact plan revision. To push an approved idea awaiting Planner
-intake, use `idea_id`, `project_id`, and the idea's current `version`.
+eligible plan revision for the role. Use `plan_id` and its current record
+`version` to request an exact plan revision. Include `project_id` to require
+a match with the plan's project. The server infers it from the plan when
+omitted. To push an approved idea awaiting Planner intake, use `idea_id`,
+`project_id`, and the idea's current record `version`.
 
-The JSON response reports `queued` (push acknowledged), `scheduled` (pop
-admitted), or `waiting` (pop could not admit work). Stale or ineligible
-references return HTTP 409. For this example, set `COMMAND_SOCKET` to the
-command socket path printed by `./bin/whirlwind doctor`.
+HTTP 200 returns a JSON object with `status` set to `queued`, `scheduled`, or
+`waiting`. For a resolved plan revision it also includes `project_id`,
+`plan_id`, and `version`.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 400 | Malformed, oversized, or unsupported JSON object |
+| 403 | Host or browser-origin headers failed the local request checks |
+| 404 | Unsupported route or method, or a query string was supplied |
+| 409 | Unknown queue or missing, stale, or mismatched queue reference |
+| 415 | Content type other than `application/json` |
+| 503 | Supervisor rejected admission for another reason or could not process it |
+
+Use the same `COMMAND_SOCKET` as in the command example to wake Planner
+dispatch over the dedicated socket.
 
 ```sh
-curl --unix-socket "${COMMAND_SOCKET%.sock}-queues.sock" \
+curl --fail --silent --show-error --noproxy '*' \
+  --unix-socket "${COMMAND_SOCKET%.sock}-queues.sock" \
   --header 'Content-Type: application/json' --data '{}' \
   http://localhost/api/v1/queues/planner_tasks/push
 ```
@@ -165,6 +246,21 @@ current plan, approvals, and required evidence before work starts. Admission
 responses carry no authority to settle work. The paired Coding and Reviewer
 preparation retain their existing separate role reservations and shared
 approved base.
+
+## Verify the local transports
+
+From the checkout, run the launcher test with temporary state, stopped workers,
+and no configured providers or projects. It connects to both sockets and
+checks that the dedicated queue socket rejects the historical REST and webhook
+paths. The flag test covers help, compatibility warnings, and loopback validation
+through the Go executable's entry point.
+
+```sh
+WHIRLWIND_TEST_SEEDED_PTY=1 go test ./cmd/whirlwind \
+  -run '^(TestRoleQueueHTTPThroughLauncher|TestLegacyListenerFlagsThroughEntryPoint)$' -count=1
+```
+
+## Ideation intervals
 
 For an elapsed schedule, set `workers.ideation.interval_minutes` to 1–10080
 and omit `cron`. Set `interval_timezone` for the display day, which defaults

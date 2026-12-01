@@ -77,3 +77,34 @@ func TestProjectSetupRetryTraversesSupervisorIPCAndCommandAdapter(t *testing.T) 
 		t.Fatalf("supervisor did not return the durable retry operation: %+v (%v)", operation, err)
 	}
 }
+
+func TestPortableEvidenceTraversesCommandAdapter(t *testing.T) {
+	database, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	api := httpapi.New(database, workflow.New(database, github.CLI{}, t.TempDir()), "")
+	dispatcher := control.SupervisorDispatcher{DB: database.DB, Commands: localCommandExecutor{api: api}}
+	request := control.Request{RequestID: "evidence", Operation: "inspect.evidence", PlanID: "fixture", ExpectedVersion: 1,
+		Payload: json.RawMessage(`{"commit":"0123456789abcdef0123456789abcdef01234567"}`)}
+	response, err := dispatcher.Handle(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(response.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle model.PortableEvidence
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Version != 1 || bundle.Status != "missing" || bundle.Reason != "delivery_unavailable" {
+		t.Fatalf("unexpected evidence response: %s", raw)
+	}
+	request.Payload = json.RawMessage(`{"commit":"0123456789abcdef0123456789abcdef01234567","project_id":"unknown"}`)
+	if _, err := dispatcher.Handle(t.Context(), request); err == nil {
+		t.Fatal("unexpected field accepted by the evidence command")
+	}
+}

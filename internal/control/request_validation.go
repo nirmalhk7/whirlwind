@@ -52,7 +52,7 @@ func validateMutation(request Request) error {
 	}
 	switch request.Operation {
 	case "project.register", "supervisor.stop", "runners.toggle":
-	case "memory.remember", "memory.clear":
+	case "memory.remember", "memory.propose", "memory.clear":
 		if request.ExpectedVersion < 0 {
 			return errors.New("memory expected_version cannot be negative")
 		}

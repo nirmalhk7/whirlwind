@@ -62,8 +62,8 @@ func (a *agentRun) runRemainingChoiceAttempts(source model.Provider, choice mode
 	for restarts <= 3 {
 		a.recoveryRestartCount = restarts
 		output, kind, execution, err := a.runChoiceAttempt(source)
-		if execution != nil && attemptDeadlineExpired(execution.state, err) {
-			return output, true, err
+		if errors.Is(err, errAttemptDeadline) {
+			return output, a.canAdvanceAfterAttemptDeadline(err), fmt.Errorf("%s/%s: %w", source.ID, choice.Model, err)
 		}
 		// A failed publication transport may already have created the remote
 		// PR. Return to the persisted publication stage for lookup.

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { launcherPaths } from "./launcher-paths.mjs";
+import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 
 function foreground(command, args, options) {
   return new Promise((resolve, reject) => {
@@ -28,9 +28,11 @@ function foreground(command, args, options) {
 
 export async function dashboard() {
   const { root, data } = await launcherPaths();
+  const options = { cwd: root, env: { ...process.env, WHIRLWIND_DATA_DIR: data } };
+  const bundled = await releaseCommand(root, "whirlwind-dashboard");
+  if (bundled) return foreground(bundled, [], options);
   const temporary = await mkdtemp(join(tmpdir(), "whirlwind-dashboard-"));
   const binary = join(temporary, "dashboard");
-  const options = { cwd: root, env: { ...process.env, WHIRLWIND_DATA_DIR: data } };
   try {
     const built = await foreground(
       "go",

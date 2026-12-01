@@ -1,6 +1,6 @@
 # Coding efficiency evaluation
 
-Run the opt-in report from a source checkout with Node 24. The command reads the named JSON file or standard input and writes JSON to stdout. It does not read supervisor state, start a provider, run gates, or select a patch.
+Run the opt-in report with Node 24 from a source checkout or an extracted Whirlwind archive. The command reads the named JSON file or standard input and writes JSON to stdout. It does not read supervisor state, start a provider, run gates, or select a patch.
 
 ~~~sh
 ./bin/whirlwind eval coding-efficiency evidence.json

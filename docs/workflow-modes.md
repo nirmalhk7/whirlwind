@@ -50,6 +50,8 @@ Questions and permission requests pause only the affected plan and remain saved 
 
 Task and run details separate the worker heartbeat/lease from the last recorded ACP update. A quiet adapter can have a valid worker lease, and a recent update does not prove the lease is valid. Check the saved error and run logs before treating an exit, deadline, or transport warning as the same failure.
 
+A worker cannot renew its lease or record a result while the observed clock is earlier than its last durable heartbeat or at or past expiry. An interrupted launch can leave an action recorded as started with no recorded result. A clean process registry establishes that the process stopped. Inspect the preserved worktree and the action named in the recovery error to determine what it applied before retrying.
+
 Each active agent attempt has a fixed 300-second deadline. Progress, tools, and heartbeats do not extend it. Human waiting ends the active attempt; a normal supervisor restart preserves the original deadline of work still active.
 
 Recoverable process, transport, and sandbox failures allow three restarts after the initial launch of the same configured choice, with default backoff of 1, 2, and 4 seconds. Persisted counters survive restart. Exhaustion advances through the same role's queue; an unavailable model or expired deadline may advance directly. Exhausting the queue saves state and pauses for human retry or configuration repair.

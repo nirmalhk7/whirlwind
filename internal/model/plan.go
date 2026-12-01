@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"slices"
 )
 
@@ -99,4 +100,9 @@ type Unit struct {
 	Worktree     string   `json:"worktree,omitempty"`
 	Branch       string   `json:"branch,omitempty"`
 	Commit       string   `json:"commit,omitempty"`
+}
+
+// UnitCheckpointID identifies the durable unit record for a single plan version.
+func UnitCheckpointID(planID string, version int, unitID string) string {
+	return fmt.Sprintf("%s:%d:%s", planID, version, unitID)
 }

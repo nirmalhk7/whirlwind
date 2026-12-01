@@ -237,7 +237,7 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	run := &agentRun{
 		Engine:              e,
 		project:             request.project,
-		task:                model.ExecutionPlan{ID: request.budgetTaskID, Issue: model.Issue{Title: "innovation"}},
+		task:                model.ExecutionPlan{ID: request.budgetTaskID, ProjectID: request.project.ID, Stage: "discovery", Issue: model.Issue{Title: "innovation"}},
 		input:               provider.Input{Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: request.generationPrompt(durable, pending, rejected), ReadOnly: true},
 		ideationMemoryQuery: request.snapshot.memoryQuery,
 	}

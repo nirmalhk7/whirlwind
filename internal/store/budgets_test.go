@@ -204,7 +204,9 @@ func TestLegacySessionsRemainInAdmissionAccounting(t *testing.T) {
 func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	s := openTest(t)
 	ctx := context.Background()
-	if err := s.Put(ctx, "sessions", "old", map[string]any{"plan_id": "t", "provider": "codex", "role": "code", "finished": true}, 0); err != nil {
+	legacy := model.Attempt{Task: "t", ProjectID: "project", Provider: "codex", Role: "code", Finished: true,
+		OperationID: "legacy-operation", Purpose: "integration", UnitID: "unit", PlanVersion: 2}
+	if err := s.Put(ctx, "sessions", "old", legacy, 0); err != nil {
 		t.Fatal(err)
 	}
 	b := model.BudgetPolicy{MaxAttempts: 3, MaxRuntimeSeconds: 60}
@@ -226,6 +228,11 @@ func TestLegacyRuntimeRequiresExplicitReconciliation(t *testing.T) {
 	}
 	if report.Attempts != 1 || report.TotalTokens != 10 || report.UnknownRuntimeAttempts != 0 {
 		t.Fatalf("legacy reconciliation doublecounted: %+v", report)
+	}
+	entry := report.Entries[0]
+	if entry.ProjectID != legacy.ProjectID || entry.OperationID != legacy.OperationID ||
+		entry.Purpose != legacy.Purpose || entry.UnitID != legacy.UnitID || entry.PlanVersion != legacy.PlanVersion || entry.Stage != "" {
+		t.Fatalf("legacy reconciliation lost stored attribution: %+v", entry)
 	}
 }
 
@@ -283,8 +290,8 @@ func TestWholeTaskUsageAcrossStagesAndDelayedSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Attempts != 5 || got.PreflightFailures != 1 || got.TotalTokens != 148 || got.Cost != 2 ||
-		got.UnknownTokenAttempts != 2 || got.UnknownCostAttempts != 4 || got.UncertainAttempts != 0 ||
-		got.ReservedTokens != 0 || got.ReservedCost != 0 || len(got.Entries) != 6 {
+		got.UnknownTokenAttempts != 2 || got.UnknownCostAttempts != 4 || got.UncertainAttempts != 1 ||
+		got.ReservedTokens != 0 || got.ReservedCost != 3 || len(got.Entries) != 6 {
 		t.Fatalf("report with delayed review: %+v", got)
 	}
 	repair := got.Entries[3]

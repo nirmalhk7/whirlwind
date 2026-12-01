@@ -47,7 +47,11 @@ func (e *Engine) reserveVerificationBudget(ctx context.Context, p model.Project,
 		return model.BudgetReservation{}, "", err
 	}
 	id := store.ID()
-	reservation := model.BudgetReservation{AttemptID: id, TaskID: t.ID, Owner: e.owner, Role: "verify", Kind: "verification", RuntimeSeconds: p.Policy.RunTimeoutSeconds}
+	reservation := model.BudgetReservation{
+		AttemptID: id, TaskID: t.ID, ProjectID: p.ID, Owner: e.owner,
+		OperationID: operationID(ctx), Stage: t.Stage, PlanVersion: t.PlanVersion,
+		Role: "verify", Kind: "verification", RuntimeSeconds: p.Policy.RunTimeoutSeconds,
+	}
 	if err = e.Store.ReserveBudget(ctx, reservation, policy); err != nil {
 		return model.BudgetReservation{}, "", err
 	}

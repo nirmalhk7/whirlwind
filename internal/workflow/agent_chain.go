@@ -6,6 +6,7 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
+	"whirlwind/internal/store"
 )
 
 func (a *agentRun) routeConfigured(config model.AgentConfig) (provider.Output, error) {
@@ -34,6 +35,12 @@ func (a *agentRun) routeChoices(choices []model.AgentChoice) (provider.Output, e
 			continue
 		}
 		if skipped {
+			attempt := &agentAttempt{agentRun: a, id: store.ID()}
+			entry := preflightUsageEntry(a, attempt, model.Provider{ID: choice.Provider})
+			entry.Model = choice.Model
+			if err := a.Store.SettleUsage(a.ctx, entry); err != nil {
+				return provider.Output{}, fmt.Errorf("%w: record skipped route: %w", store.ErrPersistence, err)
+			}
 			failures = append(failures, failure)
 			continue
 		}

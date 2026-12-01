@@ -16,17 +16,18 @@ Whirlwind's identity rests on velocity, control, and correctness: maximize verif
 
 ## Run locally
 
-The dashboard and supervisor use the Go version specified in `go.mod` or newer, Git, and Node.js 20.9+. Native agents and nono-backed checks require macOS and nono 0.81.0. To run an agent, install and authenticate its configured ACP adapter. On Linux, use the dashboard to inspect state or opt in to offline verification for standalone jobs and managed project setup and candidate checks. See the [support and verification matrix](docs/support.md).
+Use a [release archive](docs/releasing.md#release-assets) to run the launcher with Git and Node.js 20.9+. Building from source also requires the Go version specified in `go.mod` or newer. Native agents and nono-backed checks require macOS and nono 0.81.0. To run an agent, install and authenticate its configured ACP adapter. On Linux, use the dashboard to inspect state or opt in to offline verification for standalone jobs and managed project setup and candidate checks. See the [support and verification matrix](docs/support.md).
 
 If you're upgrading from a pre-parity build, run `./bin/whirlwind status` before starting. Existing records and pending work stay in the old state directory. See [the state transition and recovery steps](docs/local-supervisor.md#existing-state-and-legacy-service-cutover).
 
+From a source checkout, run `go mod download` first. Then run these commands from the checkout or extracted archive.
+
 ```sh
-go mod download
 ./bin/whirlwind start
 ./bin/whirlwind dashboard
 ```
 
-`start` builds and starts the durable local supervisor. `dashboard` opens the Go/tview terminal interface and reconnects to saved supervisor state. The supervisor owns approvals, execution, deadlines, recovery counters, and local command/event IPC; closing the TUI leaves it running. You can open another dashboard later without replaying decisions.
+`start` starts the durable local supervisor, building it when run from source. `dashboard` opens the Go/tview terminal interface and reconnects to saved supervisor state. The supervisor owns approvals, execution, deadlines, recovery counters, and local command/event IPC; closing the TUI leaves it running. You can open another dashboard later without replaying decisions.
 
 ```sh
 ./bin/whirlwind status
@@ -35,7 +36,7 @@ go mod download
 ./bin/whirlwind doctor
 ```
 
-The launcher resolves its checkout from the executable, so its absolute path or a symlink also works outside the checkout. Set `WHIRLWIND_ROOT` to select a checkout and `WHIRLWIND_DATA_DIR` to select a state directory. The default database is `~/.local/share/whirlwind/parity-v1/whirlwind.db`. `WHIRLWIND_SETTINGS_FILE` selects the authoritative YAML configuration. Keep the checkout in place while the supervisor runs.
+The launcher resolves its install directory or checkout from the executable, so its absolute path or a symlink also works from another working directory. Set `WHIRLWIND_ROOT` to select an install directory or checkout and `WHIRLWIND_DATA_DIR` to select a state directory. The default database is `~/.local/share/whirlwind/parity-v1/whirlwind.db`. `WHIRLWIND_SETTINGS_FILE` selects the authoritative YAML configuration. Keep the install directory or checkout in place while the supervisor runs.
 
 If a legacy browser/HTTP instance still owns the data directory, `start` stops with an ownership message. Run `./bin/whirlwind stop` to stop only its registered processes, then start the supervisor. Whirlwind never kills an unrelated process or silently replaces the running instance. `make run` runs the local supervisor in the foreground; `make dev` opens the TUI.
 

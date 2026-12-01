@@ -6,9 +6,16 @@ import (
 
 	"whirlwind/internal/execution"
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 )
+
+func (a *agentRun) canAdvanceAfterAttemptDeadline(err error) bool {
+	return a.ctx.Err() == nil && a.input.Purpose != "integration:create_pr" &&
+		!terminalPersistenceFailure(err) && !terminalSetupFailure(err) && !isAdmissionWait(err) &&
+		!errors.Is(err, execution.ErrIsolationUnverified) && !errors.Is(err, process.ErrCleanup)
+}
 
 func (a *agentAttempt) failureKind(err error) (provider.FailureKind, error) {
 	if errors.Is(err, ErrMalformedRoleOutput) {
