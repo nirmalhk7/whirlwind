@@ -184,3 +184,36 @@ through the shipped launcher.
   `mutations`, and `quota_observations`.
 
 Historical records may lack newer fields. Absent values stay unknown.
+
+## Local SQLite backup
+
+Run the following from the Whirlwind checkout, using destinations whose parent
+directories already exist. Relative command arguments resolve from the caller's
+working directory. Backup reads the data directory selected by
+`WHIRLWIND_DATA_DIR` or the launcher default.
+
+```sh
+./bin/whirlwind state backup /path/to/new-snapshot
+./bin/whirlwind state restore /path/to/new-snapshot /path/to/new-inspection-state
+WHIRLWIND_DATA_DIR=/path/to/new-inspection-state ./bin/whirlwind dashboard
+```
+
+SQLite takes a consistent snapshot of committed state, including changes still
+in an active WAL. The snapshot contains the database, its parity identity, a
+SHA-256 manifest, and a startup guard. Both backup and restored copies store the
+identity under a separate filename so older supervisors also refuse startup. Restore verifies the manifest and
+SQLite integrity before publishing a new directory. The commands require
+a new destination outside the source and preserve existing directories.
+
+The database includes durable approvals, task and budget records, and evidence
+stored inside SQLite. The export excludes external plans, Git worktrees,
+checkpoints held in files, runtime files, settings YAML, environment files, and
+provider credential stores. Keep the snapshot private because retained task
+text and evidence can still contain sensitive user-supplied content. The
+checksum detects accidental damage and assumes a trusted backup source.
+
+Use restored state for offline inspection. The supervisor blocks startup from a
+snapshot or a restored directory because the external recovery files were
+omitted. After an interruption, the destination is published only if the
+snapshot completed. A forced termination can leave a private
+`.whirlwind-snapshot-*` directory beside the requested destination.

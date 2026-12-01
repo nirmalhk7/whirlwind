@@ -10,6 +10,7 @@ import { logs } from "./launcher-logs.mjs";
 import { localConfiguration, request } from "./local-supervisor.mjs";
 import { execFile, spawn } from "node:child_process";
 import { open } from "node:fs/promises";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -21,6 +22,8 @@ const help = `Usage: whirlwind <command>
   stop      Stop the local supervisor
   restart   Restart the local supervisor
   doctor    Check local supervisor prerequisites
+  state backup NEW_DIRECTORY
+  state restore BACKUP_DIRECTORY NEW_DIRECTORY
   logs [--follow] Print all logs; optionally follow new output
   onboard [--json] [--smoke ID --approve FINGERPRINT --image IMAGE@sha256:DIGEST] PROJECT
   policy preview PROJECT FILE
@@ -47,6 +50,7 @@ export async function runCLI(args) {
     onboardRequested ||
     memoryRequested ||
     traceRequested ||
+    args[0] === "state" ||
     (args.length === 1 &&
       ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
     (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
@@ -58,6 +62,7 @@ export async function runCLI(args) {
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
   if (traceRequested) return traceDelivery(args.slice(1));
+  if (args[0] === "state") return localState(args.slice(1));
   const commands = {
     dashboard,
     start: startSupervisor,
@@ -70,14 +75,35 @@ export async function runCLI(args) {
   return commands[args[0]]();
 }
 
+async function localState(args) {
+  const [action, first, second] = args;
+  const backup = action === "backup" && args.length === 2 && first;
+  const restore = action === "restore" && args.length === 3 && first && second;
+  if (!backup && !restore)
+    throw new Error(
+      "Use state backup NEW_DIRECTORY or state restore BACKUP_DIRECTORY NEW_DIRECTORY",
+    );
+  const { root, data } = await launcherPaths();
+  const source = backup ? data : resolve(first);
+  const destination = resolve(backup ? first : second);
+  return runLocalGo(root, "./cmd/whirlwind", ["state", action, source, destination]);
+}
+
 async function onboard(args) {
   const { root } = await launcherPaths();
   // Run trusted Whirlwind source from its checkout. The backend resolves the
   // repository argument against the caller, not against the launcher checkout.
+  return runLocalGo(root, "./cmd/whirlwind-onboard", args, {
+    ...process.env,
+    WHIRLWIND_ONBOARD_CALLER: process.cwd(),
+  });
+}
+
+function runLocalGo(root, command, args, env = process.env) {
   return new Promise((resolveExit, reject) => {
-    const child = spawn("go", ["run", "./cmd/whirlwind-onboard", ...args], {
+    const child = spawn("go", ["run", command, ...args], {
       cwd: root,
-      env: { ...process.env, WHIRLWIND_ONBOARD_CALLER: process.cwd() },
+      env,
       stdio: "inherit",
     });
     child.once("error", reject);

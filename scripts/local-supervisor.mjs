@@ -160,10 +160,24 @@ async function recordBuildFailure(config, error) {
 
 export async function startSupervisor() {
   const config = await localConfiguration();
+  await rejectInspectionOnlyState(config.data);
   return withLock({ directory: config.commandDirectory }, () => startLocked(config));
 }
 
+async function rejectInspectionOnlyState(data) {
+  try {
+    await lstat(join(data, "inspection-only.state"));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error(
+    "SQLite backup state is inspection only: external recovery files were not captured; supervisor startup is blocked.",
+  );
+}
+
 async function startLocked(config) {
+  await rejectInspectionOnlyState(config.data);
   if (await isHealthy(config)) {
     console.log("Whirlwind supervisor is already running.");
     return 0;
@@ -361,6 +375,7 @@ async function stopLocked(config) {
 
 export async function restartSupervisor() {
   const config = await localConfiguration();
+  await rejectInspectionOnlyState(config.data);
   return withLock({ directory: config.commandDirectory }, async () => {
     await stopLocked(config);
     return startLocked(config);
