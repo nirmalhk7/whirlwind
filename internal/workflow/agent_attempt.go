@@ -13,6 +13,8 @@ import (
 	"whirlwind/internal/store"
 )
 
+var errAttemptDeadline = errors.New("provider attempt reached its wall-clock deadline")
+
 type agentAttempt struct {
 	*agentRun
 	chosen      model.Provider
@@ -125,8 +127,12 @@ func attemptResultError(attempt *agentAttempt, output provider.Output, err error
 	if activeRuntimeExceeded(attempt) {
 		return fmt.Errorf("%w: active runtime ceiling reached", store.ErrBudgetExceeded)
 	}
-	if errors.Is(err, context.Canceled) && attempt.ctx.Err() == nil && attemptDeadlineNear(attempt.state) {
-		return context.DeadlineExceeded
+	budgetReachedAttemptDeadline := errors.Is(err, context.Canceled) && attempt.budgetClock != nil && attempt.budgetClock.exhausted() && attemptDeadlineNear(attempt.state)
+	if budgetReachedAttemptDeadline {
+		err = errors.Join(context.DeadlineExceeded, err)
+	}
+	if attempt.ctx.Err() == nil && (budgetReachedAttemptDeadline || attemptDeadlineExpired(attempt.state, err)) {
+		return fmt.Errorf("%w: inspect provider activity and process diagnostics before retrying: %w", errAttemptDeadline, err)
 	}
 	if providerTestReplyMissing(attempt, output, err) {
 		return errors.New("provider completed without a reply; check agent setup and retry")
@@ -213,6 +219,8 @@ func (a *agentAttempt) finishedAttemptRecovery(ctx context.Context, runErr error
 		if errors.Is(runErr, ErrHumanDecisionPending) {
 			recoveryStatus = "paused"
 			failureKind = "human_decision_pending"
+		} else if errors.Is(runErr, errAttemptDeadline) {
+			failureKind = "attempt_deadline"
 		} else if retryableEpisodeFailure(model.RecoveryEpisode{FailureKind: failureKind, Error: runErr.Error()}) && a.state.RestartCount < 3 {
 			retryAt = retryDeadline(a.state.RestartCount + 1).Format(time.RFC3339Nano)
 		}
