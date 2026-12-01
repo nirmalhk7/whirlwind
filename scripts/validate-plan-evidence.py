@@ -13,6 +13,10 @@ DESIGN = REPO / "docs" / "design"
 SHA = re.compile(r"[a-f0-9]{40}")
 PR = re.compile(r"https://github\.com/nirmalhk7/whirlwind/pull/[1-9][0-9]*")
 ISSUE = re.compile(r"https://github\.com/nirmalhk7/whirlwind/issues/[1-9][0-9]*")
+CI_JOB = re.compile(
+    r"https://github\.com/nirmalhk7/whirlwind/actions/runs/[1-9][0-9]*/job/[1-9][0-9]*"
+)
+PAGE_HASH = re.compile(r"[a-f0-9]{64}")
 SCOPES = {"applicable", "partly_deferred", "partly_waived", "deferred"}
 PR_EVIDENCE_KINDS = {
     "review_pr_fixture_pass",
@@ -54,6 +58,13 @@ def check_evidence(catalog, baseline):
             for name in names:
                 require(re.fullmatch(r"Test[A-Za-z0-9_]+", name), f"{key}: invalid Go test name")
                 main_tests.add(name)
+        elif kind == "revision_fixture_pass":
+            require(SHA.fullmatch(record["revision"]), f"{key}: missing tested revision")
+            require(record.get("commands") or record.get("tests"), f"{key}: no executable case")
+            for name in record.get("tests", []):
+                require(re.fullmatch(r"Test[A-Za-z0-9_]+", name), f"{key}: invalid Go test name")
+            for job in record.get("jobs", []):
+                require(CI_JOB.fullmatch(job), f"{key}: invalid CI job link")
         elif kind in PR_EVIDENCE_KINDS:
             check_pr_evidence(key, record, baseline)
         else:
@@ -108,6 +119,11 @@ def validate(archived, current):
         require(
             row["source_hash"] == expected[block], f"{block}: source change requires reassessment"
         )
+        if "canonical_source_hash" in row:
+            require(
+                PAGE_HASH.fullmatch(row["canonical_source_hash"]) and row.get("scope_note"),
+                f"{block}: missing canonical hash or scope decision",
+            )
         scope = row["scope"]
         require(scope in SCOPES, f"{block}: unknown scope")
         require(scope == "applicable" or row.get("scope_note"), f"{block}: missing scope decision")
