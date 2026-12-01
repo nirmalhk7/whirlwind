@@ -1,14 +1,18 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/policy"
+	"whirlwind/internal/store"
 	"whirlwind/internal/testutil/openshell"
 	"whirlwind/internal/verification"
 )
@@ -38,6 +42,108 @@ func TestEvidenceReuseRejectsChangedInputsOrExpiredEvidence(t *testing.T) {
 	original.VerificationID = ""
 	if original.valid(key, now, 60) {
 		t.Fatal("missing provenance reused")
+	}
+}
+
+func TestVerificationBindsReuseToDeclaredDependency(t *testing.T) {
+	fixture := openshell.Install(t)
+	fixture.EnableCommandExecution()
+	t.Setenv("WHIRLWIND_OPENSHELL_CLI", fixture.Binary)
+	e, task, repo := testEngine(t)
+	ctx := context.Background()
+	task.Worktree = repo
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	const dependency = "vendor/versions.lock"
+	policyPath := filepath.Join(repo, ".whirlwind.yaml")
+	config, err := os.ReadFile(policyPath)
+	requireWorkflowSuccess(t, err)
+	config = bytes.Replace(config, []byte("    command: [sh, -c, 'test -f result.txt']"), []byte(
+		"    command: [/usr/bin/grep, -qx, fixture-version-1, "+dependency+"]\n"+
+			"    reusable: true\n    freshness_seconds: 300\n    reuse_dependency_files: ["+dependency+"]"), 1)
+	requireWorkflowSuccess(t, os.WriteFile(policyPath, config, 0600))
+	submissionGit(t, repo, "add", ".whirlwind.yaml")
+	submissionGit(t, repo, "commit", "-m", "Declare verification dependency")
+	task.Base = submissionGit(t, repo, "rev-parse", "HEAD")
+	project.Policy, project.PolicyHash, err = policy.Load(repo)
+	requireWorkflowSuccess(t, err)
+	path := filepath.Join(repo, dependency)
+	requireWorkflowSuccess(t, os.Mkdir(filepath.Dir(path), 0700))
+	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("/"+dependency+"\n"), 0600))
+	const dependencyContents = "fixture-version-1\nsynthetic-private-fixture-value\n"
+	requireWorkflowSuccess(t, os.WriteFile(path, []byte(dependencyContents), 0600))
+
+	verify := func(passed bool, reusedFrom string) {
+		t.Helper()
+		verifyErr := e.verify(ctx, project, &task)
+		wantOverallPass := passed && runtime.GOOS == "darwin"
+		if (verifyErr == nil) != wantOverallPass {
+			t.Fatalf("verify with overall pass=%v: %v", wantOverallPass, verifyErr)
+		}
+		record, err := e.Store.Get(ctx, "verification", task.VerificationID)
+		requireWorkflowSuccess(t, err)
+		saved, err := store.Decode[flightVerification](record)
+		requireWorkflowSuccess(t, err)
+		if len(saved.Report.Results) != 4 {
+			t.Fatalf("expected declared check and all three mandatory checks, got %+v: %v", saved.Report.Results, verifyErr)
+		}
+		result := saved.Report.Results[0]
+		if result.Name != "test" || result.Passed != passed || result.ReusedFrom != reusedFrom {
+			t.Fatalf("unexpected declared-check result: %+v", result)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		verify(true, "")
+	} else {
+		// Linux can verify cache behavior through the engine, but the shipped
+		// launcher refuses fresh execution. Supply inert prior evidence and
+		// leave the platform guard in place for every actual verification.
+		run, err := e.startVerification(ctx, project, &task)
+		requireWorkflowSuccess(t, err)
+		check := project.Policy.Checks[0]
+		key, cacheable := run.checkKey(project.Policy, check)
+		if !cacheable {
+			t.Fatal("declared dependency is not cacheable")
+		}
+		exit := 0
+		result := verification.Result{Name: check.Name, Command: check.Command, Passed: true, ExitCode: &exit, FinishedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+		requireWorkflowSuccess(t, run.cacheResult(ctx, key, result))
+		report := verification.Report{Passed: true, Results: []verification.Result{result}}
+		requireWorkflowSuccess(t, run.finish(report, report, nil))
+	}
+	verify(true, task.VerificationID)
+	requireWorkflowSuccess(t, os.WriteFile(path, []byte("fixture-version-2\n"), 0600))
+	verify(false, "")
+	requireWorkflowSuccess(t, os.Remove(path))
+	verify(false, "")
+
+	cache, err := e.Store.List(ctx, "check_cache")
+	requireWorkflowSuccess(t, err)
+	if len(cache) != 1 || bytes.Contains(cache[0].Data, []byte("synthetic-private-fixture-value")) {
+		t.Fatalf("expected one cache record with no raw dependency contents, got %d", len(cache))
+	}
+}
+
+func TestDependencyEvidenceRejectsUnknownInputs(t *testing.T) {
+	root := t.TempDir()
+	requireWorkflowSuccess(t, os.Mkdir(filepath.Join(root, "vendor"), 0700))
+	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(root, "vendor", "lock"), []byte("inert"), 0600))
+	requireWorkflowSuccess(t, os.Symlink("vendor", filepath.Join(root, "alias")))
+	requireWorkflowSuccess(t, os.Symlink("vendor/lock", filepath.Join(root, "link")))
+	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(root, "oversized"), make([]byte, maxReuseDependencyBytes+1), 0600))
+	first, ok := dependencyEvidence(root, []string{"vendor/lock"})
+	if !ok || first == "" {
+		t.Fatal("regular dependency file has no evidence")
+	}
+	requireWorkflowSuccess(t, os.Chmod(filepath.Join(root, "vendor", "lock"), 0700))
+	second, ok := dependencyEvidence(root, []string{"vendor/lock"})
+	if !ok || second == first {
+		t.Fatal("dependency mode change did not invalidate the fingerprint")
+	}
+	for _, name := range []string{"missing", "vendor", "link", "alias/lock", "oversized", ".", ".git/config", "../outside", "/outside", "vendor/../vendor/lock"} {
+		if digest, ok := dependencyEvidence(root, []string{"vendor/lock", name}); ok || digest != "" {
+			t.Errorf("unknown dependency %q supplied evidence", name)
+		}
 	}
 }
 

@@ -20,13 +20,14 @@ import (
 )
 
 type evidenceKey struct {
-	Tree        string `json:"tree"`
-	Base        string `json:"base"`
-	Policy      string `json:"policy"`
-	PlanVersion int    `json:"plan_version"`
-	Command     string `json:"command"`
-	Environment string `json:"environment"`
-	Executable  string `json:"executable"`
+	Tree         string `json:"tree"`
+	Base         string `json:"base"`
+	Policy       string `json:"policy"`
+	PlanVersion  int    `json:"plan_version"`
+	Command      string `json:"command"`
+	Environment  string `json:"environment"`
+	Executable   string `json:"executable"`
+	Dependencies string `json:"dependencies,omitempty"`
 }
 type cachedCheck struct {
 	Key            evidenceKey         `json:"key"`
@@ -100,9 +101,13 @@ func (run *verificationRun) reusableEvidenceKey(policy model.Policy, check model
 		return evidenceKey{}, false
 	}
 	sum := sha256.Sum256(bytes)
+	dependencies, ok := dependencyEvidence(run.task.Worktree, check.ReuseDependencyFiles)
+	if !ok {
+		return evidenceKey{}, false
+	}
 	env := os.Environ()
 	slices.Sort(env)
-	key := evidenceKey{Tree: tree, Base: run.task.Base, Policy: evidenceDigest(policy), PlanVersion: run.task.PlanVersion, Command: evidenceDigest(check), Environment: evidenceDigest([]any{runtime.GOOS, runtime.GOARCH, runtime.Version(), env}), Executable: hex.EncodeToString(sum[:])}
+	key := evidenceKey{Tree: tree, Base: run.task.Base, Policy: evidenceDigest(policy), PlanVersion: run.task.PlanVersion, Command: evidenceDigest(check), Environment: evidenceDigest([]any{runtime.GOOS, runtime.GOARCH, runtime.Version(), env}), Executable: hex.EncodeToString(sum[:]), Dependencies: dependencies}
 	return key, true
 }
 
@@ -180,7 +185,14 @@ func (run *verificationRun) runCheck(policy model.Policy, check model.Check, pro
 	key, cacheable := run.checkKey(policy, check)
 	if cacheable {
 		if result, reused := run.cachedResult(key, check); reused {
-			return result, nil
+			if key.Dependencies == "" {
+				return result, nil
+			}
+			current, known := run.checkKey(policy, check)
+			if known && key == current {
+				return result, nil
+			}
+			key, cacheable = current, known
 		}
 	}
 	result, err := run.engine.runOwnedCheck(run.ctx, run.task.Worktree, check, profile, runtimeCheckOwner{TaskID: run.task.ID, VerificationID: run.id, Role: "verify"})
@@ -188,10 +200,12 @@ func (run *verificationRun) runCheck(policy model.Policy, check model.Check, pro
 		return verification.Result{}, err
 	}
 	// A concurrent source/toolchain change invalidates the just-produced result.
-	after, stillCacheable := run.checkKey(policy, check)
-	if cacheable && stillCacheable && key == after {
-		if err = run.cacheResult(run.ctx, key, result); err != nil {
-			return verification.Result{}, err
+	if cacheable && result.Passed {
+		after, stillCacheable := run.checkKey(policy, check)
+		if stillCacheable && key == after {
+			if err = run.cacheResult(run.ctx, key, result); err != nil {
+				return verification.Result{}, err
+			}
 		}
 	}
 	return result, nil
