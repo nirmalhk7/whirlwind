@@ -103,6 +103,23 @@ func TestPortableEvidenceTraversesCommandAdapter(t *testing.T) {
 	if bundle.Version != 1 || bundle.Status != "missing" || bundle.Reason != "delivery_unavailable" {
 		t.Fatalf("unexpected evidence response: %s", raw)
 	}
+	request.Operation = "inspect.scope"
+	response, err = dispatcher.Handle(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(response.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scope model.PatchScopeReport
+	if err := json.Unmarshal(raw, &scope); err != nil {
+		t.Fatal(err)
+	}
+	if scope.Status != "unavailable" || scope.Reason != "candidate_unavailable" || scope.PlanVersion != 1 {
+		t.Fatalf("unexpected patch scope response: %s", raw)
+	}
+
 	request.Payload = json.RawMessage(`{"commit":"0123456789abcdef0123456789abcdef01234567","project_id":"unknown"}`)
 	if _, err := dispatcher.Handle(t.Context(), request); err == nil {
 		t.Fatal("unexpected field accepted by the evidence command")

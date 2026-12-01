@@ -52,6 +52,8 @@ func (s *Server) ExecuteLocal(ctx context.Context, command LocalCommand) (json.R
 		return s.executeLocalProjectData(ctx, command)
 	case "inspect.evidence":
 		return s.inspectDeliveryEvidence(ctx, command)
+	case "inspect.scope":
+		return s.inspectPatchScope(ctx, command)
 	case "inspect.flight":
 		return s.inspectFlightTrace(ctx, command)
 	case "finalization.inspect":

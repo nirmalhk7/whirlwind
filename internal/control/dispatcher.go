@@ -62,7 +62,7 @@ func allowedAdapterOperation(operation string) bool {
 		return false
 	}
 	switch operation {
-	case "inspect.plan", "inspect.artifact", "inspect.memory", "inspect.flight", "inspect.evidence":
+	case "inspect.plan", "inspect.artifact", "inspect.memory", "inspect.flight", "inspect.evidence", "inspect.scope":
 		return true
 	default:
 		return !strings.HasPrefix(operation, inspectOperationPrefix)
