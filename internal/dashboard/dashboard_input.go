@@ -24,11 +24,10 @@ func (d *Dashboard) input(event *tcell.EventKey) *tcell.EventKey {
 }
 
 func (d *Dashboard) modalInput(event *tcell.EventKey) *tcell.EventKey {
-	if event.Rune() == 'v' && d.modal == d.detail && d.taskView {
-		d.openDeliveryDiff()
+	if event.Rune() == 'v' && d.modal == d.detail && d.taskView && d.openTaskContent() {
 		return nil
 	}
-	if event.Rune() == 'v' && d.planReviewView != nil && d.planReviewView.HasFocus() {
+	if event.Rune() == 'v' && d.planReviewVim != nil {
 		d.planReviewVim()
 		return nil
 	}
