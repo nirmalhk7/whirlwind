@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,8 +27,17 @@ const (
 )
 
 func runStateCommand(ctx context.Context, args []string) error {
+	if len(args) == 2 && args[0] == "storage" {
+		report, err := previewStateStorage(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(report)
+	}
 	if len(args) != 3 || (args[0] != "backup" && args[0] != "restore") {
-		return errors.New("expected state backup|restore SOURCE NEW_DIRECTORY")
+		return errors.New("expected state backup|restore SOURCE NEW_DIRECTORY or state storage DATA_DIRECTORY")
 	}
 	source, err := filepath.EvalSymlinks(args[1])
 	if err != nil {

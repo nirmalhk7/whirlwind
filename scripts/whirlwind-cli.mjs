@@ -25,6 +25,7 @@ const help = `Usage: whirlwind <command>
   doctor    Check local supervisor prerequisites
   state backup NEW_DIRECTORY
   state restore BACKUP_DIRECTORY NEW_DIRECTORY
+  state storage Show disk usage and preview retention
   logs [--follow] Print all logs; optionally follow new output
   onboard [--json] [--smoke ID --approve FINGERPRINT --image IMAGE@sha256:DIGEST] PROJECT
   policy preview PROJECT FILE
@@ -89,11 +90,13 @@ async function localState(args) {
   const [action, first, second] = args;
   const backup = action === "backup" && args.length === 2 && first;
   const restore = action === "restore" && args.length === 3 && first && second;
-  if (!backup && !restore)
+  const storage = action === "storage" && args.length === 1;
+  if (!backup && !restore && !storage)
     throw new Error(
-      "Use state backup NEW_DIRECTORY or state restore BACKUP_DIRECTORY NEW_DIRECTORY",
+      "Use state backup NEW_DIRECTORY, state restore BACKUP_DIRECTORY NEW_DIRECTORY, or state storage",
     );
   const { root, data } = await launcherPaths();
+  if (storage) return runLocalGo(root, "./cmd/whirlwind", ["state", action, data]);
   const source = backup ? data : resolve(first);
   const destination = resolve(backup ? first : second);
   return runLocalGo(root, "./cmd/whirlwind", ["state", action, source, destination]);

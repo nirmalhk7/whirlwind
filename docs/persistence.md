@@ -217,3 +217,22 @@ snapshot or a restored directory because the external recovery files were
 omitted. After an interruption, the destination is published only if the
 snapshot completed. A forced termination can leave a private
 `.whirlwind-snapshot-*` directory beside the requested destination.
+
+## Local storage and retention preview
+
+Run `./bin/whirlwind state storage` to report the local directory selected by
+`WHIRLWIND_DATA_DIR` or the launcher default. The JSON report totals regular
+files and breaks them down by top-level entry. Logical bytes sum file lengths,
+and allocated bytes sum filesystem-reported blocks. Hard links are counted per
+path. Directory metadata, symlinks, and special files do not contribute bytes.
+Symlinks and special files are counted as excluded entries.
+
+The preview retains every entry with a reason. SQLite state and journals can
+hold active work, approvals, budget records, and evidence. Plans and worktrees
+can be needed to recover paused tasks. Other data stays in place while recovery
+dependencies and ownership remain unverified. External paths referenced by
+tasks, including separately stored verification jobs, are outside this report.
+The command reads filesystem metadata without opening SQLite or starting the
+supervisor. The totals reflect files as they were observed during the scan. If
+an entry disappears before it can be measured, the command reports the path
+and exits without publishing a partial report.
