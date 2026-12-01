@@ -142,7 +142,8 @@ def select_plan(session, offset, title, *, expected_title=None, keep_open=False)
 def open_plan_review(session, objective):
     # The selected task can display the objective before the asynchronous
     # review dialog finishes loading. Wait for that dialog and its controls.
-    step(session, b"r", b"F6 plan/controls")
+    step(session, b"r", b"Plan review")
+    see(session, b"F6 focus")
     see(session, b"Request changes")
     see(session, objective)
 
