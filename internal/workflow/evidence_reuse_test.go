@@ -45,7 +45,7 @@ func TestEvidenceReuseRejectsChangedInputsOrExpiredEvidence(t *testing.T) {
 	}
 }
 
-func TestVerificationBindsReuseToDeclaredDependency(t *testing.T) {
+func TestGuestVerificationRerunsWithDeclaredDependency(t *testing.T) {
 	fixture := openshell.Install(t)
 	fixture.EnableCommandExecution()
 	t.Setenv("WHIRLWIND_OPENSHELL_CLI", fixture.Binary)
@@ -73,7 +73,7 @@ func TestVerificationBindsReuseToDeclaredDependency(t *testing.T) {
 	const dependencyContents = "fixture-version-1\nsynthetic-private-fixture-value\n"
 	requireWorkflowSuccess(t, os.WriteFile(path, []byte(dependencyContents), 0600))
 
-	verify := func(passed bool, reusedFrom string) {
+	verify := func(passed bool) {
 		t.Helper()
 		verifyErr := e.verify(ctx, project, &task)
 		wantOverallPass := passed && runtime.GOOS == "darwin"
@@ -88,39 +88,21 @@ func TestVerificationBindsReuseToDeclaredDependency(t *testing.T) {
 			t.Fatalf("expected declared check and all three mandatory checks, got %+v: %v", saved.Report.Results, verifyErr)
 		}
 		result := saved.Report.Results[0]
-		if result.Name != "test" || result.Passed != passed || result.ReusedFrom != reusedFrom {
+		if result.Name != "test" || result.Passed != passed || result.ReusedFrom != "" {
 			t.Fatalf("unexpected declared-check result: %+v", result)
 		}
 	}
-	if runtime.GOOS == "darwin" {
-		verify(true, "")
-	} else {
-		// Linux can verify cache behavior through the engine, but the shipped
-		// launcher refuses fresh execution. Supply inert prior evidence and
-		// leave the platform guard in place for every actual verification.
-		run, err := e.startVerification(ctx, project, &task)
-		requireWorkflowSuccess(t, err)
-		check := project.Policy.Checks[0]
-		key, cacheable := run.checkKey(project.Policy, check)
-		if !cacheable {
-			t.Fatal("declared dependency is not cacheable")
-		}
-		exit := 0
-		result := verification.Result{Name: check.Name, Command: check.Command, Passed: true, ExitCode: &exit, FinishedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-		requireWorkflowSuccess(t, run.cacheResult(ctx, key, result))
-		report := verification.Report{Passed: true, Results: []verification.Result{result}}
-		requireWorkflowSuccess(t, run.finish(report, report, nil))
-	}
-	verify(true, task.VerificationID)
+	verify(runtime.GOOS == "darwin")
+	verify(runtime.GOOS == "darwin")
 	requireWorkflowSuccess(t, os.WriteFile(path, []byte("fixture-version-2\n"), 0600))
-	verify(false, "")
+	verify(false)
 	requireWorkflowSuccess(t, os.Remove(path))
-	verify(false, "")
+	verify(false)
 
 	cache, err := e.Store.List(ctx, "check_cache")
 	requireWorkflowSuccess(t, err)
-	if len(cache) != 1 || bytes.Contains(cache[0].Data, []byte("synthetic-private-fixture-value")) {
-		t.Fatalf("expected one cache record with no raw dependency contents, got %d", len(cache))
+	if len(cache) != 0 {
+		t.Fatalf("guest verification produced %d cache records", len(cache))
 	}
 }
 
@@ -179,10 +161,8 @@ func TestQltyChecksAlwaysRunAgainstCurrentBaseline(t *testing.T) {
 }
 
 func TestReusableCheckUsesEvidenceButDirtySourceForcesExecution(t *testing.T) {
-	fixture := openshell.Install(t)
-	fixture.EnableCommandExecution()
-	t.Setenv("WHIRLWIND_OPENSHELL_CLI", fixture.Binary)
 	e, task, repo := testEngine(t)
+	t.Setenv("WHIRLWIND_EXECUTION_LAUNCHER", "")
 	task.Worktree = repo
 	policy := model.Policy{Checks: []model.Check{{Name: "pure", Command: []string{"/usr/bin/true"}, Reusable: true, FreshnessSeconds: 60}}}
 	project := model.Project{Policy: policy, PolicyHash: "policy"}
@@ -190,7 +170,7 @@ func TestReusableCheckUsesEvidenceButDirtySourceForcesExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := first.runChecks(policy, policy.Checks, func(verification.Result) error { return nil })
+	report, err := first.runIssueChecks(policy, policy.Checks, nil, passEvidenceFixture)
 	if err != nil || !report.Passed {
 		t.Fatalf("initial check: %+v %v", report, err)
 	}
@@ -206,14 +186,14 @@ func TestReusableCheckUsesEvidenceButDirtySourceForcesExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err = second.runChecks(policy, policy.Checks, func(verification.Result) error { return nil })
+	report, err = second.runIssueChecks(policy, policy.Checks, nil, passEvidenceFixture)
 	if err != nil || report.Results[0].ReusedFrom != first.id {
 		t.Fatalf("missing reuse provenance: %+v %v", report, err)
 	}
 	if err = os.WriteFile(filepath.Join(repo, "untracked.txt"), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	report, err = second.runChecks(policy, policy.Checks, func(verification.Result) error { return nil })
+	report, err = second.runIssueChecks(policy, policy.Checks, nil, passEvidenceFixture)
 	if err != nil || report.Results[0].ReusedFrom != "" {
 		t.Fatalf("dirty source reused: %+v %v", report, err)
 	}
