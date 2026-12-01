@@ -124,19 +124,25 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 	mustSeedTerminal(t, db.Put(ctx, "sessions", attemptID, source, 0))
 	note := "Keep the generated fixture in a temporary directory."
 	launcher("memory", "remember", id, "code", attemptID, note)
+	requireMemoryLesson(t, list("code"), model.RoleLesson{Note: note, PlanID: planID, PlanVersion: 4, SourcePolicy: fields[2], SourceCommit: commit})
+	const correction = "Remove generated fixtures after each test."
+	launcher("memory", "propose", id, "code", attemptID, correction)
 	before := list("code")
-	requireMemoryLesson(t, before, model.RoleLesson{Note: note, PlanID: planID, PlanVersion: 4, SourcePolicy: fields[2], SourceCommit: commit})
-	if view := list("plan"); len(view.Lessons) != 0 {
-		t.Fatalf("Coding note appeared in Planner memory: %+v", view)
+	if len(before.Candidates) != 1 || len(before.Lessons) != 1 || before.Candidates[0].State != model.LessonQuarantined || before.Candidates[0].Note != correction {
+		t.Fatalf("proposal did not preserve the note and quarantine the correction: %+v", before)
+	}
+	if view := list("plan"); len(view.Lessons) != 0 || len(view.Candidates) != 0 {
+		t.Fatalf("Coding memory appeared in Planner memory: %+v", view)
 	}
 	launcher("restart")
 	after := list("code")
-	if !after.Enabled || after.Version != before.Version || len(after.Lessons) != 1 || after.Lessons[0] != before.Lessons[0] {
-		t.Fatalf("lesson changed after supervisor restart: %+v", after)
+	if !after.Enabled || after.Version != before.Version || len(after.Lessons) != 1 || after.Lessons[0] != before.Lessons[0] ||
+		len(after.Candidates) != 1 || after.Candidates[0] != before.Candidates[0] {
+		t.Fatalf("memory changed after supervisor restart: %+v", after)
 	}
 	launcher("memory", "clear", id, "code")
-	if view := list("code"); len(view.Lessons) != 0 || view.Version != after.Version+1 {
-		t.Fatalf("clear did not remove the recalled note: %+v", view)
+	if view := list("code"); len(view.Lessons) != 0 || len(view.Candidates) != 0 || view.Version != after.Version+1 {
+		t.Fatalf("clear did not remove the note and candidate: %+v", view)
 	}
 	if git("status", "--porcelain") != "" || git("rev-parse", "HEAD") != commit {
 		t.Fatal("supervisor changed the original checkout")

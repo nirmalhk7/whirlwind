@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS project_role_memory (
     lessons TEXT NOT NULL CHECK(json_valid(lessons) AND json_type(lessons) = 'array' AND json_array_length(lessons) <= 12 AND length(CAST(lessons AS BLOB)) <= 49152),
     PRIMARY KEY(project_id, role)
 );
+CREATE TABLE IF NOT EXISTS project_role_memory_candidates (
+    project_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    candidates TEXT NOT NULL CHECK(json_valid(candidates) AND json_type(candidates) = 'array' AND json_array_length(candidates) <= 12 AND length(CAST(candidates AS BLOB)) <= 49152),
+    PRIMARY KEY(project_id, role),
+    FOREIGN KEY(project_id, role) REFERENCES project_role_memory(project_id, role) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS leases (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,

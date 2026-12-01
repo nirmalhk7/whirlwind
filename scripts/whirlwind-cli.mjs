@@ -32,6 +32,7 @@ const help = `Usage: whirlwind <command>
   policy approve PROJECT FILE VERSION HASH
   memory list PROJECT ROLE
   memory remember PROJECT ROLE ATTEMPT TEXT
+  memory propose PROJECT ROLE ATTEMPT TEXT
   memory clear PROJECT ROLE
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
@@ -126,14 +127,14 @@ async function runLocalCommand(root, command, args, env = process.env) {
 
 async function projectMemory(args) {
   const [action, project, role, attempt, note] = args;
-  const remember = action === "remember" && args.length === 5 && attempt && note;
+  const record = ["remember", "propose"].includes(action) && args.length === 5 && attempt && note;
   if (
     !project ||
     !["ideate", "plan", "code", "review"].includes(role) ||
-    (!remember && !(["list", "clear"].includes(action) && args.length === 3))
+    (!record && !(["list", "clear"].includes(action) && args.length === 3))
   ) {
     throw new Error(
-      "Use memory list PROJECT ROLE, memory remember PROJECT ROLE ATTEMPT TEXT, or memory clear PROJECT ROLE",
+      "Use memory list or clear PROJECT ROLE, or memory remember or propose PROJECT ROLE ATTEMPT TEXT",
     );
   }
   const config = await localConfiguration();
@@ -145,12 +146,12 @@ async function projectMemory(args) {
       ...scope,
       expected_version: memory.version,
     }));
-  } else if (remember) {
+  } else if (record) {
     if (!memory.enabled)
       throw new Error(
         "Project memory requires an approved external policy with project_memory enabled",
       );
-    ({ result } = await request(config, "memory.remember", {
+    ({ result } = await request(config, `memory.${action}`, {
       ...scope,
       expected_version: memory.version,
       content_hash: memory.policy_hash,

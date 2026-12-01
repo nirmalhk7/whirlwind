@@ -18,10 +18,11 @@ const maxLessonBytes = 400
 
 type ProjectMemoryView struct {
 	policyVersion int
-	Enabled       bool               `json:"enabled"`
-	Version       int                `json:"version"`
-	PolicyHash    string             `json:"policy_hash,omitempty"`
-	Lessons       []model.RoleLesson `json:"lessons"`
+	Enabled       bool                        `json:"enabled"`
+	Version       int                         `json:"version"`
+	PolicyHash    string                      `json:"policy_hash,omitempty"`
+	Lessons       []model.RoleLesson          `json:"lessons"`
+	Candidates    []model.RoleLessonCandidate `json:"candidates,omitempty"`
 }
 
 func memoryRole(role string) bool {
@@ -62,6 +63,7 @@ func (e *Engine) projectMemoryView(ctx context.Context, projectID, role string) 
 			view.policyVersion = revision
 			if memory.PolicyHash == view.PolicyHash && memory.PolicyVersion == view.policyVersion {
 				view.Lessons = memory.Lessons
+				view.Candidates = memory.Candidates
 			}
 		}
 	}
@@ -69,6 +71,14 @@ func (e *Engine) projectMemoryView(ctx context.Context, projectID, role string) 
 }
 
 func (e *Engine) RememberProjectLesson(ctx context.Context, projectID, role, source, note, policyHash string, version int) (int, error) {
+	return e.recordProjectLesson(ctx, projectID, role, source, note, policyHash, version, false)
+}
+
+func (e *Engine) ProposeProjectLesson(ctx context.Context, projectID, role, source, note, policyHash string, version int) (int, error) {
+	return e.recordProjectLesson(ctx, projectID, role, source, note, policyHash, version, true)
+}
+
+func (e *Engine) recordProjectLesson(ctx context.Context, projectID, role, source, note, policyHash string, version int, quarantine bool) (int, error) {
 	note, err := normalizeMemoryNote(note)
 	if err != nil {
 		return 0, err
@@ -84,7 +94,7 @@ func (e *Engine) RememberProjectLesson(ctx context.Context, projectID, role, sou
 	if err != nil {
 		return 0, err
 	}
-	return e.saveMemoryLesson(ctx, view, project, provenance, note)
+	return e.saveMemoryLesson(ctx, view, project, provenance, note, quarantine)
 }
 
 func normalizeMemoryNote(note string) (string, error) {
@@ -129,29 +139,69 @@ func completedMemorySource(attempt model.Attempt) bool {
 	return attempt.Purpose != "provider_test" && (attempt.Task != "" || attempt.OperationID != "")
 }
 
-func (e *Engine) saveMemoryLesson(ctx context.Context, view ProjectMemoryView, project model.Record, provenance lessonSource, note string) (int, error) {
+func (e *Engine) saveMemoryLesson(ctx context.Context, view ProjectMemoryView, project model.Record, provenance lessonSource, note string, quarantine bool) (int, error) {
 	attempt := provenance.attempt
 	source := attempt.AttemptID
-	for _, current := range view.Lessons {
-		if current.AttemptID == source {
-			if current.Note != note {
-				return 0, errors.New("a lesson already exists for that attempt")
-			}
-			return view.Version, nil
-		}
-	}
 	lesson := model.RoleLesson{AttemptID: source, PlanID: attempt.Task, PlanVersion: attempt.PlanVersion, OperationID: attempt.OperationID,
 		SourcePolicy: attempt.PolicyHash, SourceCommit: attempt.ContextCommit, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano), Note: note}
-	lessons := append([]model.RoleLesson{lesson}, view.Lessons...)
-	if len(lessons) > maxRoleLessons {
-		lessons = lessons[:maxRoleLessons]
+	var added bool
+	var err error
+	if quarantine {
+		added, err = view.addCandidate(lesson, provenance.version)
+	} else {
+		added, err = view.addOperatorLesson(lesson)
 	}
-	memory := store.ProjectRoleMemory{Version: view.Version, PolicyHash: view.PolicyHash, PolicyVersion: view.policyVersion, Lessons: lessons}
-	err := e.Store.SaveProjectRoleMemory(ctx, attempt.ProjectID, attempt.Role, memory,
+	if err != nil {
+		return 0, err
+	}
+	if !added {
+		return view.Version, nil
+	}
+	memory := store.ProjectRoleMemory{Version: view.Version, PolicyHash: view.PolicyHash, PolicyVersion: view.policyVersion, Lessons: view.Lessons, Candidates: view.Candidates}
+	err = e.Store.SaveProjectRoleMemory(ctx, attempt.ProjectID, attempt.Role, memory,
 		store.VersionPrecondition("projects", project.ID, project.Version),
 		store.VersionPrecondition(policy.ManagedPolicyResource, project.ID, view.policyVersion),
 		store.VersionPrecondition("sessions", source, provenance.version))
 	return view.Version + 1, err
+}
+
+func (view *ProjectMemoryView) addOperatorLesson(lesson model.RoleLesson) (bool, error) {
+	for _, current := range view.Lessons {
+		if current.AttemptID == lesson.AttemptID {
+			if current.Note != lesson.Note {
+				return false, errors.New("a lesson already exists for that attempt")
+			}
+			return false, nil
+		}
+	}
+	view.Lessons = append([]model.RoleLesson{lesson}, view.Lessons...)
+	if len(view.Lessons) > maxRoleLessons {
+		view.Lessons = view.Lessons[:maxRoleLessons]
+	}
+	return true, nil
+}
+
+func (view *ProjectMemoryView) addCandidate(lesson model.RoleLesson, sourceVersion int) (bool, error) {
+	if lesson.SourceCommit == "" || lesson.SourcePolicy != view.PolicyHash {
+		return false, errors.New("a candidate requires a source commit and the current approved policy")
+	}
+	for _, current := range view.Candidates {
+		if current.AttemptID == lesson.AttemptID {
+			if current.SourceAttemptVersion != sourceVersion {
+				return false, errors.New("a candidate already exists for a different revision of that attempt")
+			}
+			if current.Note != lesson.Note {
+				return false, errors.New("a different correction already exists for that attempt")
+			}
+			return false, nil
+		}
+	}
+	if len(view.Candidates) >= maxRoleLessons {
+		return false, errors.New("project role memory candidate limit reached")
+	}
+	candidate := model.RoleLessonCandidate{RoleLesson: lesson, State: model.LessonQuarantined, Trigger: model.LessonCorrection, SourceAttemptVersion: sourceVersion}
+	view.Candidates = append([]model.RoleLessonCandidate{candidate}, view.Candidates...)
+	return true, nil
 }
 
 func (e *Engine) ClearProjectMemory(ctx context.Context, projectID, role string, version int) (int, error) {

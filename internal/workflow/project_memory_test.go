@@ -63,6 +63,76 @@ const (
 	memoryTestIssue  = "Indexing regression"
 )
 
+func TestProposedProjectLessonRemainsQuarantined(t *testing.T) {
+	ctx := t.Context()
+	engine, task, _ := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+	source := model.Attempt{AttemptID: "correction-source", ProjectID: project.ID, Role: "code",
+		Task: task.ID, PlanVersion: 4, Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: project.PolicyHash}
+	persist := func(version int) {
+		t.Helper()
+		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, source, version))
+	}
+	propose := func(note string, version int) (int, error) {
+		return engine.ProposeProjectLesson(ctx, project.ID, source.Role, source.AttemptID, note, project.PolicyHash, version)
+	}
+	task.Issue.Title = memoryTestIssue
+	run := &agentRun{Engine: engine, ctx: ctx, project: project, task: task, input: provider.Input{Role: source.Role}}
+	requireQuarantine := func() {
+		t.Helper()
+		recall, err := run.projectMemoryPrompt()
+		requireWorkflowSuccess(t, err)
+		if recall.Prompt != "" || len(recall.Decisions) != 0 {
+			t.Fatalf("quarantined correction entered recall: %+v", recall)
+		}
+	}
+	const note = "Keep the indexing sample small. api_key=synthetic-test-token"
+	persist(0)
+	if _, err := propose(note, 0); err == nil {
+		t.Fatal("candidate without a source commit was accepted")
+	}
+	const sourceCommit = "1111111111111111111111111111111111111111"
+	source.ContextCommit = sourceCommit
+	persist(1)
+	version, err := propose(note, 0)
+	requireWorkflowSuccess(t, err)
+	requireQuarantine()
+	if repeated, err := propose("  "+note+"  ", version); err != nil || repeated != version {
+		t.Fatalf("equivalent correction did not deduplicate: version=%d error=%v", repeated, err)
+	}
+	if _, err := propose("Keep the indexing sample large.", version); err == nil {
+		t.Fatal("conflicting feedback overwrote the existing candidate")
+	}
+	source.ContextCommit = "2222222222222222222222222222222222222222"
+	persist(2)
+	if _, err := propose(note, version); err == nil {
+		t.Fatal("existing candidate was rebound to a changed source revision")
+	}
+	if _, err := engine.ProposeProjectLesson(ctx, project.ID, "plan", source.AttemptID, note, project.PolicyHash, 0); !errors.Is(err, errInvalidMemorySource) {
+		t.Fatalf("candidate crossed role boundary: %v", err)
+	}
+	other := project
+	other.ID = "separate-correction-project"
+	other = setTestMemoryPolicy(t, engine, other, true)
+	if _, err := engine.ProposeProjectLesson(ctx, other.ID, source.Role, source.AttemptID, note, other.PolicyHash, 0); !errors.Is(err, errInvalidMemorySource) {
+		t.Fatalf("candidate crossed project boundary: %v", err)
+	}
+	view, err := engine.ReadProjectMemory(ctx, project.ID, source.Role)
+	requireWorkflowSuccess(t, err)
+	if view.Version != 1 || len(view.Lessons) != 0 || len(view.Candidates) != 1 {
+		t.Fatalf("unexpected inspected memory: %+v", view)
+	}
+	candidate := view.Candidates[0]
+	if candidate.State != model.LessonQuarantined || candidate.Trigger != model.LessonCorrection ||
+		candidate.Note != "Keep the indexing sample small. api_key=[redacted]" ||
+		candidate.SourceCommit != sourceCommit || candidate.SourceAttemptVersion != 2 || candidate.AttemptID != source.AttemptID {
+		t.Fatalf("unexpected candidate: %+v", candidate)
+	}
+	requireQuarantine()
+}
+
 func TestRenderProjectMemoryOmitsUnmatchedNotes(t *testing.T) {
 	const unmatchedNote = "Use small typography samples"
 	notes := []model.RoleLesson{{AttemptID: "unmatched-attempt", Note: unmatchedNote}}

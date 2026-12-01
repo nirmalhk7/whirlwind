@@ -47,6 +47,9 @@ func (s *Server) applyProjectMemoryMutation(ctx context.Context, command LocalCo
 	if err != nil {
 		return 0, err
 	}
+	if command.Operation == "memory.propose" {
+		return s.Engine.ProposeProjectLesson(ctx, project, role, input.AttemptID, input.Note, command.ContentHash, command.ExpectedVersion)
+	}
 	return s.Engine.RememberProjectLesson(ctx, project, role, input.AttemptID, input.Note, command.ContentHash, command.ExpectedVersion)
 }
 

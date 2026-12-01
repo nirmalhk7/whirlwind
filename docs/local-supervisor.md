@@ -32,6 +32,7 @@ ID and one role from `ideate`, `plan`, `code`, or `review`.
 
 ```sh
 ./bin/whirlwind memory remember PROJECT code ATTEMPT 'Keep the generated fixture in a temporary directory.'
+./bin/whirlwind memory propose PROJECT code ATTEMPT 'Remove generated fixtures after each test.'
 ./bin/whirlwind memory list PROJECT code
 ./bin/whirlwind memory clear PROJECT code
 ```
@@ -47,9 +48,15 @@ for that provider and keep credentials out of them.
 The saved context pack records source attempt IDs and reasons for including
 or omitting notes. This evidence contains no note text.
 
+Use `memory propose` to record an explicit correction for a completed attempt
+under the current approved policy. The attempt must record its source commit.
+`memory list` shows up to 12 quarantined candidates per role with their source
+attempt versions. Quarantined candidates are available for operator inspection
+only and stay out of agent input.
+
 Recall requires the exact approved opt-in policy. A new approval starts
-fresh recall. Use `memory clear` to remove a role's saved notes even when
-memory is disabled. Previously generated prompt evidence follows the
+fresh recall. Use `memory clear` to remove a role's saved notes and candidates
+even when memory is disabled. Previously generated prompt evidence follows the
 existing run-evidence retention.
 
 ## Existing state and legacy service cutover

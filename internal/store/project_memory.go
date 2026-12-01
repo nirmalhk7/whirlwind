@@ -16,20 +16,26 @@ type ProjectRoleMemory struct {
 	PolicyHash    string
 	PolicyVersion int
 	Lessons       []model.RoleLesson
+	Candidates    []model.RoleLessonCandidate
 }
 
 func (s *Store) ProjectRoleMemory(ctx context.Context, project, role string) (ProjectRoleMemory, error) {
 	var memory ProjectRoleMemory
-	var raw []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT version,policy_hash,policy_version,lessons FROM project_role_memory WHERE project_id=? AND role=?", project, role).
-		Scan(&memory.Version, &memory.PolicyHash, &memory.PolicyVersion, &raw)
+	var lessons, candidates []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT m.version,m.policy_hash,m.policy_version,m.lessons,COALESCE(c.candidates,'[]')
+		FROM project_role_memory m LEFT JOIN project_role_memory_candidates c USING(project_id,role)
+		WHERE m.project_id=? AND m.role=?`, project, role).
+		Scan(&memory.Version, &memory.PolicyHash, &memory.PolicyVersion, &lessons, &candidates)
 	if errors.Is(err, sql.ErrNoRows) {
 		return memory, nil
 	}
 	if err != nil {
 		return memory, err
 	}
-	return memory, json.Unmarshal(raw, &memory.Lessons)
+	if err := json.Unmarshal(lessons, &memory.Lessons); err != nil {
+		return memory, err
+	}
+	return memory, json.Unmarshal(candidates, &memory.Candidates)
 }
 
 func (s *Store) SaveProjectRoleMemory(ctx context.Context, project, role string, memory ProjectRoleMemory, preconditions ...Change) error {
@@ -37,8 +43,25 @@ func (s *Store) SaveProjectRoleMemory(ctx context.Context, project, role string,
 		if err := assertMemoryPreconditions(ctx, tx, preconditions); err != nil {
 			return err
 		}
-		return writeProjectRoleMemory(ctx, tx, project, role, memory)
+		if err := writeProjectRoleMemory(ctx, tx, project, role, memory); err != nil {
+			return err
+		}
+		return writeProjectRoleMemoryCandidates(ctx, tx, project, role, memory.Candidates)
 	})
+}
+
+func writeProjectRoleMemoryCandidates(ctx context.Context, tx *sql.Tx, project, role string, candidates []model.RoleLessonCandidate) error {
+	if len(candidates) == 0 {
+		_, err := tx.ExecContext(ctx, "DELETE FROM project_role_memory_candidates WHERE project_id=? AND role=?", project, role)
+		return err
+	}
+	raw, err := json.Marshal(candidates)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO project_role_memory_candidates VALUES(?,?,?)
+		ON CONFLICT(project_id,role) DO UPDATE SET candidates=excluded.candidates`, project, role, string(raw))
+	return err
 }
 
 func assertMemoryPreconditions(ctx context.Context, tx *sql.Tx, preconditions []Change) error {

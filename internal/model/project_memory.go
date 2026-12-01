@@ -12,3 +12,16 @@ type RoleLesson struct {
 	RecordedAt   string `json:"recorded_at"`
 	Note         string `json:"note"`
 }
+
+const (
+	LessonQuarantined = "quarantined"
+	LessonCorrection  = "explicit_correction"
+)
+
+// RoleLessonCandidate captures an explicit correction awaiting validation.
+type RoleLessonCandidate struct {
+	RoleLesson
+	State                string `json:"state"`
+	Trigger              string `json:"trigger"`
+	SourceAttemptVersion int    `json:"source_attempt_version"`
+}
