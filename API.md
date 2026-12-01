@@ -3,8 +3,9 @@
 The shipped supervisor exposes two same-user Unix-domain sockets.
 
 - The [command socket](docs/local-supervisor.md#private-command-socket)
-  accepts named JSON commands and paged inspection. The terminal dashboard
-  uses this socket.
+  accepts named JSON commands, paged inspection, and
+  [versioned role-queue requests](docs/local-supervisor.md#private-role-queue-commands).
+  The terminal dashboard uses this socket.
 - The [dedicated role-queue socket](docs/local-supervisor.md#dedicated-queue-socket)
   accepts HTTP push and pop over its Unix socket. The supervisor retains
   worker lease ownership, completion and retries.
