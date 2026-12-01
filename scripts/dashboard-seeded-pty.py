@@ -15,7 +15,6 @@ ENTER = b"\r"
 ESCAPE = b"\x1b"
 DOWN = b"\x1bOB"
 F6 = b"\x1b[17~"
-PAGE_DOWN = b"\x1b[6~"
 TIMEOUT = 12
 
 
@@ -229,16 +228,25 @@ def reopened_session(session, data):
     send(session, b"\t\t\t")
     select_plan(session, 2, b"Which fixture encoding?")
     answer_fixture_question(session, data)
-    select_plan(session, 3, b"delivered-fixture", keep_open=True)
+    select_plan(session, 3, b"Reviewed commit: reviewed-fixture", keep_open=True)
+    see(session, b"Inspect completed fixture")
+    see(session, b"State: complete")
+    see(session, b"Recovery and budget at time of inspection")
     see(session, b"verification evidence (fixture-verification)")
     see(session, b"fixture-regression")
+    # The delivery receipt and its reviewed diff are below the recovery and
+    # verification details. Go to the end of the focused Task details pane.
+    step(session, b"G", b"Reviewed local diff")
     for marker in (
+        b"Local delivery",
+        b"Stage: complete | branch: delivery/fixture | commit: delivered-fixture",
+        b"Verification: fixture-verification",
+        b"Review: fixture-review",
         b"Computed adherence: 90%",
         b"REQ-OPTIONAL",
         b"+expected fixture output",
     ):
-        if marker.decode() not in terminal_text(session.output):
-            step(session, PAGE_DOWN, marker)
+        see(session, marker)
     close_modal(session)
     select_plan(session, 4, b"Reject fixture plan")
     open_plan_review(session, b"Reject fixture plan")
