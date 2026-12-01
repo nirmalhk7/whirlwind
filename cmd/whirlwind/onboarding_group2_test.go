@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -43,12 +44,16 @@ func (f onboardingFixture) verifyIdeation(t *testing.T, project model.Project, c
 
 func waitOnboardingOperation(t *testing.T, f onboardingFixture, id string) {
 	t.Helper()
+	startup, cancelStartup := context.WithTimeout(f.ctx, time.Minute)
+	defer cancelStartup()
+	ctx := startup
+	phase := "waiting for ACP session readiness"
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		record, err := f.server.Store.Get(f.ctx, "operations", id)
+		record, err := f.server.Store.Get(ctx, "operations", id)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("onboarding ideation %s (%s): read operation: %v", id, phase, err)
 		}
 		var operation struct{ Stage, Error string }
 		if err := json.Unmarshal(record.Data, &operation); err != nil {
@@ -58,14 +63,39 @@ func waitOnboardingOperation(t *testing.T, f onboardingFixture, id string) {
 			return
 		}
 		if operation.Stage == "failed" {
-			t.Fatal("onboarded agent failed:", operation.Error)
+			t.Fatalf("onboarding ideation %s (%s): %s", id, phase, operation.Error)
+		}
+		if ctx == startup && onboardingSessionReady(t, ctx, f.server.Store, id) {
+			var cancelCompletion context.CancelFunc
+			ctx, cancelCompletion = context.WithTimeout(f.ctx, 30*time.Second)
+			defer cancelCompletion()
+			cancelStartup()
+			phase = "waiting for ideation completion after ACP session readiness"
 		}
 		select {
-		case <-f.ctx.Done():
-			t.Fatal("onboarding timed out:", f.ctx.Err())
+		case <-ctx.Done():
+			t.Fatalf("onboarding ideation %s (%s): %v", id, phase, ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+func onboardingSessionReady(t *testing.T, ctx context.Context, s *store.Store, id string) bool {
+	t.Helper()
+	records, err := s.List(ctx, "sessions")
+	if err != nil {
+		t.Fatalf("onboarding ideation %s: read ACP readiness: %v", id, err)
+	}
+	for _, record := range records {
+		attempt, err := store.Decode[model.Attempt](record)
+		if err != nil {
+			t.Fatalf("onboarding ideation %s: decode ACP readiness: %v", id, err)
+		}
+		if attempt.OperationID == id && attempt.SessionID == onboardingSessionID {
+			return true
+		}
+	}
+	return false
 }
 
 func TestGoOnboardingRejectsInvalidSetup(t *testing.T) {

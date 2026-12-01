@@ -9,6 +9,9 @@ import (
 )
 
 type Input struct {
+	// SelectedIntegrationScopes is supervisor-only evidence for a prepared broker.
+	SelectedIntegrationScopes []model.IntegrationSource `json:"-"`
+
 	AgentHooks             model.AgentHookChecks `json:"agent_hooks,omitzero"`
 	hookRuntimeDir         string
 	PlannerOutputDirectory string

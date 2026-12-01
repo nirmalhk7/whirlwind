@@ -16,12 +16,12 @@ RENDER_MARKER = b"Projects"
 
 
 class PTYSession:
-    def __init__(self, env, *, rows=32, columns=112):
+    def __init__(self, env, *, rows=32, columns=112, entry=ENTRY, cwd=REPO):
         self.pid, self.master = pty.fork()
         if self.pid == 0:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-            os.chdir(REPO)
-            os.execve(ENTRY, [ENTRY, "dashboard"], env)
+            os.chdir(cwd)
+            os.execve(entry, [entry, "dashboard"], env)
         self.output = bytearray()
         self.reaped = False
 
@@ -108,9 +108,16 @@ class PTYSession:
 
 
 def dashboard_pty(
-    env, *, rows=32, columns=112, additional_markers=(), project_marker=b"No projects"
+    env,
+    *,
+    rows=32,
+    columns=112,
+    additional_markers=(),
+    project_marker=b"No projects",
+    entry=ENTRY,
+    cwd=REPO,
 ):
-    session = PTYSession(env, rows=rows, columns=columns)
+    session = PTYSession(env, rows=rows, columns=columns, entry=entry, cwd=cwd)
     try:
         session.wait_for_render(
             (RENDER_MARKER, b"Agents", b"Runs", b"Inbox", project_marker, *additional_markers)

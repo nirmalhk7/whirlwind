@@ -5106,6 +5106,12 @@
           },
           "freshness_seconds": {
             "type": "integer"
+          },
+          "reuse_dependency_files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

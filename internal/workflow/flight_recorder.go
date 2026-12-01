@@ -346,24 +346,38 @@ func (v flightVerification) runnerPassed(index int) bool {
 }
 
 func (e *Engine) attachFlightArtifacts(ctx context.Context, trace *model.FlightTrace, v flightVerification) {
-	owner, id := "verification", trace.VerificationID
-	if v.AttemptID != "" {
-		owner, id = "sessions", v.AttemptID
-	}
 	for i := range trace.Associations {
 		for j := range trace.Associations[i].Checks {
 			check := &trace.Associations[i].Checks[j]
 			if check.Status != "passed" || check.ResultIndex == nil {
 				continue
 			}
-			result := v.Report.Results[*check.ResultIndex]
-			if result.OutputArtifact == "" {
-				continue
-			}
-			artifact, err := e.Store.ArtifactMetadata(ctx, result.OutputArtifact)
-			if err == nil && artifact.OwnerKind == owner && artifact.AttemptID == id && artifact.Kind == "check:"+check.Name {
+			artifact, err := e.flightArtifact(ctx, trace.VerificationID, v, *check)
+			if err == nil {
 				check.ArtifactID, check.ArtifactHash, check.Truncated = artifact.ID, artifact.SHA256, artifact.Truncated
 			}
 		}
 	}
+}
+
+func (e *Engine) flightArtifact(ctx context.Context, verificationID string, v flightVerification, check model.FlightCheck) (model.Artifact, error) {
+	if check.ResultIndex == nil {
+		return model.Artifact{}, store.ErrNotFound
+	}
+	result := v.Report.Results[*check.ResultIndex]
+	if result.OutputArtifact == "" {
+		return model.Artifact{}, store.ErrNotFound
+	}
+	artifact, err := e.Store.ArtifactMetadata(ctx, result.OutputArtifact)
+	if err != nil {
+		return model.Artifact{}, err
+	}
+	owner, id := "verification", verificationID
+	if v.AttemptID != "" {
+		owner, id = "sessions", v.AttemptID
+	}
+	if artifact.OwnerKind != owner || artifact.AttemptID != id || artifact.Kind != "check:"+check.Name {
+		return model.Artifact{}, errors.New("artifact provenance mismatch")
+	}
+	return artifact, nil
 }

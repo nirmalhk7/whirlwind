@@ -72,9 +72,13 @@ func (d *Dashboard) showPlanReview(plan model.ExecutionPlan, content, hash strin
 func (d *Dashboard) showPlanReviewControls(plan model.ExecutionPlan, content, hash string, expectedVersion int) {
 	view := tview.NewTextView().SetDynamicColors(false).SetScrollable(true).SetWrap(true)
 	view.SetText("Plan: " + plan.PlanDocument.Path + "\nHash: " + hash + "\nVersion: " + strconv.Itoa(expectedVersion) + "\n\n" + content)
-	form := tview.NewForm()
+	form := tview.NewForm().SetHorizontal(true)
 	feedback := ""
-	form.AddInputField("Feedback", "", 36, nil, func(value string) { feedback = value })
+	form.AddButton("Feedback (Vim)", func() {
+		if edited, ok := d.editMarkdown(feedback, "whirlwind-feedback-*.md"); ok {
+			feedback = edited
+		}
+	})
 	form.AddButton("Approve", func() { d.submitPlanReview(plan, "approve", feedback, hash, expectedVersion) })
 	form.AddButton("Request changes", func() { d.submitPlanReview(plan, "revise", feedback, hash, expectedVersion) })
 	form.AddButton("Reject", func() { d.submitPlanReview(plan, "reject", feedback, hash, expectedVersion) })
@@ -82,7 +86,7 @@ func (d *Dashboard) showPlanReviewControls(plan model.ExecutionPlan, content, ha
 	modal := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(view, 0, 1, false).
 		AddItem(form, 5, 0, true)
-	modal.SetBorder(true).SetTitle(" Plan review · F6 plan/controls · v Vim editor from plan · PgUp/PgDn scroll · Esc cancel ")
+	modal.SetBorder(true).SetTitle(" Plan review · v edit plan in Vim · F6 focus · Esc cancel ")
 	d.modal = form
 	d.planReviewView = view
 	d.planReviewForm = form
@@ -95,7 +99,7 @@ func (d *Dashboard) showPlanReviewControls(plan model.ExecutionPlan, content, ha
 		if !d.hasCommandHandler("Whirlwind | local supervisor unavailable; plan remains unchanged") {
 			return
 		}
-		edited, ok := d.editMarkdown(content)
+		edited, ok := d.editMarkdown(content, "whirlwind-plan-*.md")
 		if ok {
 			payload, _ := json.Marshal(map[string]string{"content": edited})
 			d.closeModal()

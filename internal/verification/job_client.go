@@ -111,7 +111,7 @@ func (report JobReport) validateCommandResults(m JobManifest) (bool, *model.Qual
 		}
 		if baselineQlty(result.Result) {
 			if err := validateJobQltyIdentity(m.Quality, result); err != nil {
-				return false, nil, err
+				return false, nil, fmt.Errorf("Qlty check %q: %w", result.Name, err)
 			}
 			if !mergeJobQualityIdentity(&observed, result.QualityIdentity) {
 				return false, nil, errors.New(jobQualityIdentityConflict)
@@ -125,14 +125,19 @@ func (report JobReport) validateCommandResults(m JobManifest) (bool, *model.Qual
 }
 
 func validateJobQltyIdentity(quality *model.QualitySnapshot, result JobResult) error {
-	if result.QualityIdentity == nil || result.QualityIdentity.Validate() != nil {
+	if result.QualityIdentity == nil {
 		if result.Error != "" {
-			return fmt.Errorf("missing complete actual runtime identity in Qlty report: %s", result.Error)
+			return errors.New(result.Error)
 		}
 		return errors.New("missing complete actual runtime identity in Qlty report")
 	}
-	if quality != nil && quality.Identity != nil && !model.SameQualityIdentity(quality.Identity, result.QualityIdentity) {
-		return errors.New("runtime identity from Qlty does not match approved setup")
+	if err := result.QualityIdentity.Validate(); err != nil {
+		return fmt.Errorf("invalid actual runtime identity in Qlty report: %w", err)
+	}
+	if quality != nil && quality.Identity != nil {
+		if err := model.CompareQualityIdentity(quality.Identity, result.QualityIdentity); err != nil {
+			return fmt.Errorf("runtime identity from Qlty does not match approved setup: %w", err)
+		}
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,34 +11,36 @@ import (
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 )
 
-const (
-	concurrentDeliveryFixtureCandidateFile = "candidate.txt"
-)
+const draftPlanA = "plan A draft\n"
 
-const secondCandidateBody = "independently reviewed second candidate\n"
-
-// Portable coverage of interleaved deliveries after accepted evidence. The
-// same-repository worktrees, refs, SQLite restart and supervisor step handlers
-// are real; the verifier reports and finalizer text are fixtures.
-func TestConcurrentAcceptedDeliveriesIsolatePausedPlanAndReconcileAfterRestart(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// Verification results are seeded to keep this fixture portable. Review,
+// correction, SQLite restart, and local Git delivery use workflow code.
+func TestConcurrentApprovedPlansIsolateCorrectionAndReconcileAfterRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	engine, first, project, _ := acceptedDeliveryFixture(t)
-	second := secondAcceptedDeliveryCandidate(t, ctx, engine, first, project)
-	assertPortableReviewAccepted(t, ctx, engine, first)
-	assertPortableReviewAccepted(t, ctx, engine, second)
-	assertCrossPlanEvidenceRejected(t, ctx, engine, first, second, project)
+	engine, template, project := concurrentDeliveryEngine(t)
+	first := approveDeliveryPlan(t, engine, project, template, "plan-a", concurrentPlanAFile, concurrentPlanBFile)
+	second := approveDeliveryPlan(t, engine, project, template, "plan-b", concurrentPlanBFile, concurrentPlanAFile)
 
+	buildConcurrentCandidate(t, ctx, engine, project, &first)
+	buildConcurrentCandidate(t, ctx, engine, project, &second)
+	rejected := reviewConcurrentCandidate(t, ctx, engine, first.ID, "repair")
+	if !rejected.ChecksPassed || rejected.ReviewID == "" || rejected.Delivery != nil {
+		t.Fatalf("expected verified candidate to require a review correction: %+v", rejected)
+	}
 	_, firstVersion := localStoredTask(t, engine, first.ID)
 	requireWorkflowSuccess(t, engine.SetPlanPaused(ctx, first.ID, firstVersion, true))
 	paused, pausedVersion := localStoredTask(t, engine, first.ID)
-	if paused.Stage != "paused" || paused.ResumeStage != "submitting" || paused.Delivery != nil {
+	if paused.Stage != "paused" || paused.ResumeStage != "repair" {
 		t.Fatalf("unexpected checkpoint before restart: %+v", paused)
 	}
 	mainBefore := submissionGit(t, project.Path, gitRevParseCommand, "refs/heads/main")
+	second = reviewConcurrentCandidate(t, ctx, engine, second.ID, "submitting")
+	assertPortableReviewAccepted(t, ctx, engine, second)
 	requireWorkflowSuccess(t, engine.Step(ctx, second.ID))
 	prepared, _ := localStoredTask(t, engine, second.ID)
 	if prepared.Delivery == nil || prepared.Delivery.Stage != "prepared" {
@@ -51,30 +55,33 @@ func TestConcurrentAcceptedDeliveriesIsolatePausedPlanAndReconcileAfterRestart(t
 	}
 	previousOwner := engine.Owner()
 	engine = reopenPortableDeliveryEngine(t, ctx, engine)
-	assertPortableReviewAccepted(t, ctx, engine, first)
 	assertPortableReviewAccepted(t, ctx, engine, second)
 	if engine.Owner() == previousOwner {
 		t.Fatal("fixture did not replace the supervisor owner")
 	}
-	assertCompletedPortableDelivery(t, ctx, engine, second)
+	peerDelivery := assertCompletedPortableDelivery(t, ctx, engine, second)
+	_, peerVersion := localStoredTask(t, engine, second.ID)
 	paused, version := localStoredTask(t, engine, first.ID)
-	if version != pausedVersion || paused.Stage != "paused" || paused.Delivery != nil || paused.ReviewedCommit != first.ReviewedCommit {
+	if version != pausedVersion || paused.Stage != "paused" || paused.Delivery != nil || paused.ReviewID != rejected.ReviewID {
 		t.Fatalf("peer finalization altered the paused record: version=%d plan=%+v", version, paused)
 	}
 	requireWorkflowSuccess(t, engine.SetPlanPaused(ctx, first.ID, version, false))
+	repairConcurrentCandidate(t, ctx, engine, project, first.ID)
+	first = reviewConcurrentCandidate(t, ctx, engine, first.ID, "submitting")
+	if first.PlanDocument.ApprovedHash != rejected.PlanDocument.ApprovedHash ||
+		first.ReviewedCommit == rejected.ReviewedCommit || first.ReviewID == rejected.ReviewID || first.VerificationID == rejected.VerificationID {
+		t.Fatalf("repair must keep approval and produce new candidate evidence: rejected=%+v repaired=%+v", rejected, first)
+	}
+	assertCrossPlanEvidenceRejected(t, ctx, engine, first, second, project)
 	firstDelivery := assertCompletedPortableDelivery(t, ctx, engine, first)
-	secondDelivery, _ := localStoredTask(t, engine, second.ID)
-	if firstDelivery.Branch == secondDelivery.Delivery.Branch || firstDelivery.Worktree == secondDelivery.Delivery.Worktree ||
-		firstDelivery.Tree == secondDelivery.Delivery.Tree {
-		t.Fatalf("crossed delivery identities: A=%+v B=%+v", firstDelivery, secondDelivery.Delivery)
+	if _, version := localStoredTask(t, engine, second.ID); version != peerVersion {
+		t.Fatal("repair or delivery of the first plan rewrote the completed peer")
 	}
-	for i, d := range []*model.LocalDelivery{firstDelivery, secondDelivery.Delivery} {
-		content, err := os.ReadFile(filepath.Join(d.Worktree, concurrentDeliveryFixtureCandidateFile))
-		requireWorkflowSuccess(t, err)
-		if want := []string{"reviewed candidate\n", secondCandidateBody}[i]; string(content) != want {
-			t.Fatalf("plan %d delivered peer content: got %q want %q", i+1, content, want)
-		}
+	if firstDelivery.Branch == peerDelivery.Branch || firstDelivery.Worktree == peerDelivery.Worktree || firstDelivery.Tree == peerDelivery.Tree {
+		t.Fatalf("crossed delivery identities: A=%+v B=%+v", firstDelivery, peerDelivery)
 	}
+	assertConcurrentDeliveryContents(t, firstDelivery, "plan-a-unit", concurrentPlanBFile)
+	assertConcurrentDeliveryContents(t, peerDelivery, "plan-b-unit", concurrentPlanAFile)
 	if got := submissionGit(t, project.Path, gitRevParseCommand, "refs/heads/main"); got != mainBefore {
 		t.Fatalf("local delivery modified the source branch: %s != %s", got, mainBefore)
 	}
@@ -85,40 +92,171 @@ func TestConcurrentAcceptedDeliveriesIsolatePausedPlanAndReconcileAfterRestart(t
 	assertOneDeliveryNoticeEach(t, ctx, engine, first.ID, second.ID)
 }
 
-func secondAcceptedDeliveryCandidate(t *testing.T, ctx context.Context, engine *Engine, template model.ExecutionPlan, project model.Project) model.ExecutionPlan {
+func concurrentDeliveryEngine(t *testing.T) (*Engine, model.ExecutionPlan, model.Project) {
 	t.Helper()
-	second := model.ExecutionPlan{
-		ID: "second-concurrent-accepted-plan", ProjectID: project.ID, Mode: template.Mode,
-		Stage: "planning", PlanVersion: 1, Issue: template.Issue, Selection: template.Selection, Plan: template.Plan,
+	engine, task, repo := testEngine(t)
+	submissionGit(t, repo, "config", "core.logAllRefUpdates", "true")
+	if remotes := submissionGit(t, repo, "remote"); remotes != "" {
+		t.Fatalf("delivery fixture has remotes: %s", remotes)
 	}
-	requireWorkflowSuccess(t, engine.WriteLocalPlan(ctx, project, &second))
-	requireWorkflowSuccess(t, engine.Store.Put(ctx, "execution_plans", second.ID, second, 0))
-	view, err := engine.ReadLocalPlan(ctx, second.ID)
+	configureDeliveryFixtureFinalizer(t, engine)
+	engine.Adapter = func(model.Provider) provider.Adapter { return concurrentDeliveryAdapter{} }
+	project, err := engine.Project(t.Context(), task.ProjectID)
 	requireWorkflowSuccess(t, err)
-	requireWorkflowSuccess(t, engine.ReviewLocalPlan(ctx, second.ID, 1, "approve", view.Hash, ""))
-	second, version := localStoredTask(t, engine, second.ID)
+	return engine, task, project
+}
 
-	second.Branch = "independent-accepted-candidate"
-	second.Worktree = filepath.Join(engine.Root, "independent-worktree")
-	second.Base = template.Base
-	submissionGit(t, project.Path, "worktree", "add", "-b", second.Branch, second.Worktree, second.Base)
-	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(second.Worktree, concurrentDeliveryFixtureCandidateFile), []byte(secondCandidateBody), 0600))
-	submissionGit(t, second.Worktree, "add", concurrentDeliveryFixtureCandidateFile)
-	submissionGit(t, second.Worktree, "commit", "-m", "independent reviewed candidate")
-	second.ReviewedCommit = submissionGit(t, second.Worktree, gitRevParseCommand, "HEAD")
-	second.Stage, second.ChecksPassed = "submitting", true
-	second.VerificationID, second.ReviewID = "verification-second-concurrent", second.ID+":1:1"
-	requireWorkflowSuccess(t, engine.Store.Put(ctx, "execution_plans", second.ID, second, version))
-	provenance := acceptedReviewProvenance(second, project.PolicyHash)
-	verification := map[string]any{"stage": "running", "provenance": provenance}
-	requireWorkflowSuccess(t, engine.Store.Put(ctx, "verification", second.VerificationID, verification, 0))
-	fixture := acceptedReviewFixture{ctx: ctx, engine: engine, task: second, project: project}
-	verification["stage"], verification["report"] = "complete", fixture.completeReport(t)
-	requireWorkflowSuccess(t, engine.Store.Put(ctx, "verification", second.VerificationID, verification, 1))
-	review := model.Review{Provenance: &provenance, Requirements: []model.RequirementResult{{ID: "REQ-RESULT", Status: "pass",
-		Code: []string{concurrentDeliveryFixtureCandidateFile}, Evidence: []string{"independent verified candidate"}, Explanation: "The second snapshot satisfies the requirement."}}}
-	requireWorkflowSuccess(t, engine.Store.Put(ctx, "reviews", second.ReviewID, review, 0))
-	return second
+func approveDeliveryPlan(t *testing.T, engine *Engine, project model.Project, template model.ExecutionPlan, id, own, peer string) model.ExecutionPlan {
+	t.Helper()
+	check := model.Check{Name: id + "-isolation", Command: []string{"sh", "-c", "test -f " + own + " && test ! -e " + peer}}
+	scanner := model.Check{Name: "quality", Command: []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}, Mode: "autofix", ReportFormat: "sarif"}
+	return approveConcurrentPlan(t, engine, project, template, id, id+"-unit", own, check, scanner)
+}
+
+func buildConcurrentCandidate(t *testing.T, ctx context.Context, engine *Engine, project model.Project, plan *model.ExecutionPlan) {
+	t.Helper()
+	requireWorkflowSuccess(t, engine.prepareWorkspace(ctx, project, plan))
+	requireWorkflowSuccess(t, engine.runUnits(ctx, project, plan, []int{0}))
+	requireWorkflowSuccess(t, engine.integrateUnits(ctx, project, plan, []int{0}, map[string]bool{}))
+	_, version := localStoredTask(t, engine, plan.ID)
+	saveConcurrentVerification(t, ctx, engine, project, plan, version)
+}
+
+func repairConcurrentCandidate(t *testing.T, ctx context.Context, engine *Engine, project model.Project, id string) {
+	t.Helper()
+	plan, version := localStoredTask(t, engine, id)
+	if plan.Stage != "repair" {
+		t.Fatalf("%s resumed at %s, want repair", id, plan.Stage)
+	}
+	repairScope, err := repairProject(project, plan.Plan)
+	requireWorkflowSuccess(t, err)
+	priorReview := engine.latestReview(ctx, fmt.Sprintf("%s:%d", plan.ID, plan.PlanVersion))
+	out, err := engine.agent(ctx, repairScope, plan, provider.Input{Role: "code", CWD: plan.Worktree, Prompt: priorReview})
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, engine.commit(ctx, repairScope, plan.Worktree, "Address review findings"))
+	plan.LastAttemptID = out.AttemptID
+	plan.ImplementationAttempts = append(plan.ImplementationAttempts, out.AttemptID)
+	saveConcurrentVerification(t, ctx, engine, project, &plan, version)
+}
+
+func saveConcurrentVerification(t *testing.T, ctx context.Context, engine *Engine, project model.Project, plan *model.ExecutionPlan, version int) {
+	t.Helper()
+	plan.Stage, plan.ChecksPassed = "review", true
+	plan.VerificationID = store.ID()
+	provenance := acceptedReviewProvenance(*plan, project.PolicyHash)
+	provenance.Head = submissionGit(t, plan.Worktree, gitRevParseCommand, "HEAD")
+	fixture := acceptedReviewFixture{ctx: ctx, engine: engine, project: project, task: *plan}
+	evidence := map[string]any{"stage": "running", "provenance": provenance}
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "verification", plan.VerificationID, evidence, 0))
+	evidence["stage"], evidence["report"] = "complete", fixture.completeReport(t)
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "verification", plan.VerificationID, evidence, 1))
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "execution_plans", plan.ID, *plan, version))
+}
+
+func reviewConcurrentCandidate(t *testing.T, ctx context.Context, engine *Engine, id, wantStage string) model.ExecutionPlan {
+	t.Helper()
+	plan, _ := localStoredTask(t, engine, id)
+	owned, release, lease, err := engine.acquireStepLease(ctx, id, plan.ProjectID)
+	requireWorkflowSuccess(t, err)
+	defer release()
+	defer func() { requireWorkflowSuccess(t, engine.Store.Release(ctx, "task:"+id, engine.Owner(), lease.Fence)) }()
+	step, err := engine.prepareStep(owned, id)
+	requireWorkflowSuccess(t, err)
+	review, commit, err := step.performReview()
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, step.ensureReadOnly(commit))
+	step.task.ReviewedCommit = commit
+	requireWorkflowSuccess(t, step.saveReview(review))
+	requireWorkflowSuccess(t, step.applyReview(review))
+	changes := append(step.pending, store.Change{Kind: "execution_plans", ID: id, Value: step.task, Expected: step.record.Version})
+	requireWorkflowSuccess(t, engine.Store.Write(owned, changes, nil))
+	plan, _ = localStoredTask(t, engine, id)
+	if plan.Stage != wantStage {
+		t.Fatalf("%s reached %q, want %q", id, plan.Stage, wantStage)
+	}
+	return plan
+}
+
+func assertConcurrentDeliveryContents(t *testing.T, delivery *model.LocalDelivery, unit, peer string) {
+	t.Helper()
+	own, want := concurrentPlanFile(unit)
+	content, err := os.ReadFile(filepath.Join(delivery.Worktree, own))
+	requireWorkflowSuccess(t, err)
+	if string(content) != want {
+		t.Fatalf("%s delivered %q in %s, want %q", delivery.Branch, content, own, want)
+	}
+	if _, err := os.Stat(filepath.Join(delivery.Worktree, peer)); !os.IsNotExist(err) {
+		t.Fatalf("%s contains sibling content %s: %v", delivery.Branch, peer, err)
+	}
+	if reflog := submissionGit(t, delivery.Worktree, "reflog", "show", "--format=%H", "refs/heads/"+delivery.Branch); reflog != delivery.ReviewedCommit {
+		t.Fatalf("expected exactly one ref update for %s, got %q", delivery.Branch, reflog)
+	}
+}
+
+type concurrentDeliveryAdapter struct{}
+
+func (concurrentDeliveryAdapter) Run(ctx context.Context, input provider.Input, hooks provider.Hooks) (provider.Output, error) {
+	switch input.Role {
+	case "code":
+		return codeConcurrentDelivery(input)
+	case "review":
+		return reviewConcurrentDelivery(input)
+	case "finalizer":
+		return (localDeliverySummaryAdapter{}).Run(ctx, input, hooks)
+	default:
+		return provider.Output{}, fmt.Errorf("unexpected delivery fixture role %q", input.Role)
+	}
+}
+
+const planADraftFinding = "resolve-plan-a-draft"
+
+func codeConcurrentDelivery(input provider.Input) (provider.Output, error) {
+	unit := input.UnitID
+	if unit == "" && strings.Contains(input.Prompt, planADraftFinding) {
+		unit = "plan-a-unit"
+	}
+	name, content := concurrentPlanFile(unit)
+	switch input.UnitID {
+	case "plan-a-unit":
+		content = draftPlanA
+	case "plan-b-unit":
+	case "":
+		if unit == "" {
+			return provider.Output{}, fmt.Errorf("repair request is missing plan A's finding")
+		}
+	default:
+		return provider.Output{}, fmt.Errorf("unexpected delivery fixture unit %q", unit)
+	}
+	if err := os.WriteFile(filepath.Join(input.CWD, resultFile), []byte("verified\n"), 0600); err != nil {
+		return provider.Output{}, err
+	}
+	return provider.Output{Text: "Candidate written."}, os.WriteFile(filepath.Join(input.CWD, name), []byte(content), 0600)
+}
+
+func reviewConcurrentDelivery(input provider.Input) (provider.Output, error) {
+	if !input.ReadOnly || input.Purpose != "primary" {
+		return provider.Output{}, fmt.Errorf("expected a read-only primary reviewer")
+	}
+	id, file := "REQ-PLAN-A", concurrentPlanAFile
+	if !strings.Contains(input.Prompt, id) {
+		id, file = "REQ-PLAN-B", concurrentPlanBFile
+	}
+	body, err := os.ReadFile(filepath.Join(input.CWD, file))
+	if err != nil {
+		return provider.Output{}, err
+	}
+	result := model.RequirementResult{ID: id, Status: "pass", Code: []string{file}, Evidence: []string{"plan isolation check"}, Explanation: "The reviewed snapshot contains the final plan content."}
+	review := model.Review{Summary: result.Explanation, Requirements: []model.RequirementResult{result}}
+	if file == concurrentPlanAFile {
+		pending := string(body) == draftPlanA
+		if pending {
+			review.Requirements[0].Status = "fail"
+			review.Requirements[0].Explanation = "Plan A still contains draft content."
+		}
+		review.Findings = []model.Finding{{ID: planADraftFinding, File: file, Message: "Replace plan A's draft with the approved content.", Blocking: true, Resolved: !pending}}
+	}
+	text, err := json.Marshal(review)
+	return provider.Output{Text: string(text)}, err
 }
 
 func assertPortableReviewAccepted(t *testing.T, ctx context.Context, engine *Engine, plan model.ExecutionPlan) {

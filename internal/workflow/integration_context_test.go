@@ -150,11 +150,16 @@ func integrationDiscoveryFixture(t *testing.T) (*Engine, model.Project, *integra
 
 func TestIntegrationContextUsesOnlyConfiguredConnectionsAndScopes(t *testing.T) {
 	e, project, adapter := integrationDiscoveryFixture(t)
-	index, err := e.index(context.Background(), project)
+	ctx, finish, err := e.ensureIdeationOperation(context.Background(), project, "2026-11-30")
+	requireWorkflowSuccess(t, err)
+	t.Cleanup(func() { requireWorkflowSuccess(t, finish(nil)) })
+	requireWorkflowSuccess(t, e.pinIdeationRunIdentity(ctx, project))
+	parent := operationID(ctx)
+	index, err := e.index(ctx, project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.integrationContext(context.Background(), project, index.Commit); err != nil {
+	if _, _, err := e.integrationContext(ctx, project, index.Commit); err != nil {
 		t.Fatal(err)
 	}
 	input := adapter.input
@@ -163,6 +168,15 @@ func TestIntegrationContextUsesOnlyConfiguredConnectionsAndScopes(t *testing.T) 
 	}
 	if input.NativeIntegrations || input.DiscoverConnected || len(input.RequiredIntegrations) != 0 || len(input.IntegrationScopes) != 0 {
 		t.Fatalf("integration discovery exposed native or unselected capabilities: %+v", input)
+	}
+	entries, err := e.Store.List(ctx, "usage")
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected one discovery usage entry: %d (%v)", len(entries), err)
+	}
+	entry, err := store.Decode[model.UsageEntry](entries[0])
+	if err != nil || entry.ProjectID != project.ID || entry.OperationID != parent || entry.Stage != "discovery" ||
+		entry.Role != "ideate" || entry.Purpose != "integration_context" || entry.Usage != nil {
+		t.Fatalf("discovery usage missing attribution or absence of telemetry: %+v (%v)", entry, err)
 	}
 }
 

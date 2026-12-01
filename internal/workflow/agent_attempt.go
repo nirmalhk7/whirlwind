@@ -13,6 +13,8 @@ import (
 	"whirlwind/internal/store"
 )
 
+var errAttemptDeadline = errors.New("provider attempt reached its wall-clock deadline")
+
 type agentAttempt struct {
 	*agentRun
 	chosen      model.Provider
@@ -50,6 +52,7 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	stopHeartbeat := a.startWorkerHeartbeat(ctx)
 	hooks := a.executionHooks()
 	input := a.input
+	input.SelectedIntegrationScopes = nil
 	if input.DiscoverConnected {
 		input.Prompt += "\nScope overrides for this provider only (unlisted connected sources remain discoverable):\n" + jsonText(input.IntegrationScopes)
 	}
@@ -125,8 +128,12 @@ func attemptResultError(attempt *agentAttempt, output provider.Output, err error
 	if activeRuntimeExceeded(attempt) {
 		return fmt.Errorf("%w: active runtime ceiling reached", store.ErrBudgetExceeded)
 	}
-	if errors.Is(err, context.Canceled) && attempt.ctx.Err() == nil && attemptDeadlineNear(attempt.state) {
-		return context.DeadlineExceeded
+	budgetReachedAttemptDeadline := errors.Is(err, context.Canceled) && attempt.budgetClock != nil && attempt.budgetClock.exhausted() && attemptDeadlineNear(attempt.state)
+	if budgetReachedAttemptDeadline {
+		err = errors.Join(context.DeadlineExceeded, err)
+	}
+	if attempt.ctx.Err() == nil && (budgetReachedAttemptDeadline || attemptDeadlineExpired(attempt.state, err)) {
+		return fmt.Errorf("%w: inspect provider activity and process diagnostics before retrying: %w", errAttemptDeadline, err)
 	}
 	if providerTestReplyMissing(attempt, output, err) {
 		return errors.New("provider completed without a reply; check agent setup and retry")
@@ -213,6 +220,8 @@ func (a *agentAttempt) finishedAttemptRecovery(ctx context.Context, runErr error
 		if errors.Is(runErr, ErrHumanDecisionPending) {
 			recoveryStatus = "paused"
 			failureKind = "human_decision_pending"
+		} else if errors.Is(runErr, errAttemptDeadline) {
+			failureKind = "attempt_deadline"
 		} else if retryableEpisodeFailure(model.RecoveryEpisode{FailureKind: failureKind, Error: runErr.Error()}) && a.state.RestartCount < 3 {
 			retryAt = retryDeadline(a.state.RestartCount + 1).Format(time.RFC3339Nano)
 		}
@@ -273,12 +282,26 @@ func (a *agentAttempt) finalMetric(output provider.Output, started time.Time, ru
 }
 
 func (a *agentAttempt) finalUsageEntry(output provider.Output, activeElapsed int64) model.UsageEntry {
-	entry := model.UsageEntry{Transport: a.state.Transport, ExecutionProfile: a.state.ExecutionProfile, PlanVersion: a.task.PlanVersion, AttemptID: a.id, TaskID: a.task.ID, ProjectID: a.project.ID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, UnitID: a.input.UnitID, Provider: a.chosen.ID, Model: output.ResolvedModel, Role: a.input.Role, SessionID: output.SessionID, Resumed: a.state.RequestedSessionID != "", Usage: output.Usage, ElapsedMS: activeElapsed}
-	if entry.Model == "" {
-		entry.Model = a.input.Model
+	session := output.SessionID
+	if session == "" && (a.state.SessionID != a.state.RequestedSessionID || (a.state.Resumed != nil && *a.state.Resumed)) {
+		session = a.state.SessionID
 	}
+	entry := a.usageEntry(session, output.ResolvedModel, output.Usage)
+	entry.ElapsedMS = activeElapsed
 	if entry.Usage == nil && (output.Tokens != nil || output.Cost != nil) {
 		entry.Usage = &model.Usage{Scope: "attempt", TotalTokens: output.Tokens, Cost: output.Cost}
+	}
+	return entry
+}
+
+func (a *agentAttempt) usageEntry(session, resolvedModel string, usage *model.Usage) model.UsageEntry {
+	entry := model.UsageEntry{Transport: a.state.Transport, ExecutionProfile: a.state.ExecutionProfile, PlanVersion: a.task.PlanVersion, AttemptID: a.id, TaskID: a.task.ID, ProjectID: a.project.ID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, UnitID: a.input.UnitID, Provider: a.chosen.ID, Model: resolvedModel, Role: a.input.Role, SessionID: session, Usage: usage}
+	if session != "" && session == a.state.RequestedSessionID && (a.state.Resumed == nil || *a.state.Resumed) {
+		entry.Resumed = true
+		entry.ResumedFromAttemptID = a.state.ResumedFromAttemptID
+	}
+	if entry.Model == "" {
+		entry.Model = a.input.Model
 	}
 	return entry
 }

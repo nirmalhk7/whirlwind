@@ -84,6 +84,7 @@ func persistBudgetReservation(input budgetReservationInput) error {
 		reservation.Tokens = 0
 		reservation.Cost = 0
 	}
+	reservation.EstimatedTokens, reservation.EstimatedCost = reservation.Tokens, reservation.Cost
 	if reservation.RuntimeSeconds <= 0 || reservation.RuntimeSeconds > remaining {
 		reservation.RuntimeSeconds = remaining
 	}

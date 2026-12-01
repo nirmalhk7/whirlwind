@@ -144,7 +144,7 @@ func copyHookRegularFile(source, target *os.Root, name string, info os.FileInfo)
 }
 
 func hookGit(ctx context.Context, cwd string, args ...string) (string, error) {
-	git, err := commandTarget("git")
+	git, err := ResolveCommandTarget("git")
 	if err != nil {
 		return "", err
 	}

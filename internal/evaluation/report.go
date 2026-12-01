@@ -12,6 +12,7 @@ import (
 type Sample struct {
 	Operation     bool
 	Task          model.ExecutionPlan
+	Inputs        *CaseInputs
 	Usage         model.UsageReport
 	Attempts      []model.Attempt
 	Entries       []model.UsageEntry
@@ -39,6 +40,8 @@ type Group struct {
 type TaskResult struct {
 	ID            string            `json:"id"`
 	Stage         string            `json:"stage"`
+	Operation     bool              `json:"operation,omitempty"`
+	Inputs        *CaseInputs       `json:"case_inputs,omitempty"`
 	Verified      bool              `json:"verified"`
 	PRCreated     bool              `json:"pr_created"`
 	Decision      string            `json:"observed_decision,omitempty"`
@@ -143,7 +146,16 @@ func accumulateDecisions(report *Report, sample Sample) {
 func appendTaskResult(report *Report, sample Sample) {
 	usage := sample.Usage
 	usage.Entries = nil
-	report.Results = append(report.Results, TaskResult{sample.Task.ID, sample.Task.Stage, sample.Verified, sample.Task.PR != "", sample.Decision, usage, sample.Interventions})
+	result := TaskResult{
+		ID: sample.Task.ID, Stage: sample.Task.Stage, Operation: sample.Operation,
+		Verified: sample.Verified, PRCreated: sample.Task.PR != "", Decision: sample.Decision,
+		Usage: usage, Interventions: sample.Interventions,
+	}
+	if !sample.Operation && sample.Inputs != nil {
+		inputs := *sample.Inputs
+		result.Inputs = &inputs
+	}
+	report.Results = append(report.Results, result)
 }
 
 func accumulateAttemptGroups(groups map[string]*Group, seen map[string]bool, sample Sample) {
@@ -220,6 +232,8 @@ func Compare(baseline, candidate Report) Comparison {
 		result.Reason = "Declare the same versioned corpus identity before comparing runs."
 	case baseline.Tasks == 0 || baseline.Tasks != candidate.Tasks:
 		result.Reason = "Use the same nonempty evaluation corpus."
+	case !matchedCases(baseline, candidate):
+		result.Reason = "Use the same cases with complete, identical revision, acceptance, budget, model and environment identities."
 	case baseline.UnknownTokenAttempts != 0 || candidate.UnknownTokenAttempts != 0:
 		result.Reason = "Incomplete telemetry prevents a consumption claim."
 	case baseline.VerifiedTasks != baseline.Tasks || candidate.VerifiedTasks != candidate.Tasks:
@@ -230,7 +244,7 @@ func Compare(baseline, candidate Report) Comparison {
 		result.Reason = "Reported consumption did not improve."
 	default:
 		result.Eligible = true
-		result.Reason = "Reported consumption improved under these observations; inspect acceptance coverage and task comparability before enabling the optimization."
+		result.Reason = "Reported tokens decreased for the matched cases. Review complete outcome and cost evidence before enabling the optimization."
 	}
 	return result
 }

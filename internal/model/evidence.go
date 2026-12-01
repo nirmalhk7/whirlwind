@@ -131,6 +131,7 @@ type Attempt struct {
 	ProjectID             string          `json:"project_id"`
 	UnitID                string          `json:"unit_id,omitempty"`
 	OperationID           string          `json:"operation_id,omitempty"`
+	Stage                 string          `json:"stage,omitempty"`
 	Purpose               string          `json:"purpose,omitempty"`
 	ResumedFromAttemptID  string          `json:"resumed_from_attempt_id,omitempty"`
 	PreviousAttemptID     string          `json:"previous_attempt_id,omitempty"`

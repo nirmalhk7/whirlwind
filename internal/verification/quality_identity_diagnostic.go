@@ -13,7 +13,7 @@ func validateQualityIdentityInput(output, runtimeDir string, snapshot *model.Qua
 	case runtimeDir == "":
 		return errors.New("isolated Qlty runtime directory is missing")
 	case len(output) == 0:
-		return errors.New("Qlty command produced no SARIF on stdout; inspect its saved stderr")
+		return errors.New("Qlty command produced no SARIF on stdout. Inspect its saved stderr before starting a new run")
 	case len(output) > 1<<20:
 		return errors.New("Qlty SARIF exceeds the runtime identity evidence limit")
 	default:

@@ -1,9 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import {
@@ -14,16 +14,17 @@ import {
   stopLegacyLauncher,
 } from "./launcher-processes.mjs";
 import { withLock } from "./launcher-lock.mjs";
-import { launcherPaths } from "./launcher-paths.mjs";
+import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 
 const exec = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const supervisorToken = "WHIRLWIND_SUPERVISOR_TOKEN";
 
-export async function localConfiguration() {
-  const { root, data, settings } = await launcherPaths();
+export async function localConfiguration(env = process.env) {
+  const { root, data, settings } = await launcherPaths(env);
   const owner = typeof process.getuid === "function" ? process.getuid() : "unknown";
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const socketDirectory = await canonicalSocketDirectory(data);
+  const key = createHash("sha256").update(socketDirectory).digest("hex").slice(0, 16);
   return {
     root,
     data,
@@ -33,6 +34,17 @@ export async function localConfiguration() {
     state: join(data, "control", "supervisor.json"),
     commandDirectory: join(data, "launcher"),
   };
+}
+
+// Resolve existing ancestors so the endpoint stays stable when start creates state.
+async function canonicalSocketDirectory(data) {
+  try {
+    return await realpath(data);
+  } catch (error) {
+    const parent = dirname(data);
+    if (error.code !== "ENOENT" || parent === data) return data;
+    return join(await canonicalSocketDirectory(parent), basename(data));
+  }
 }
 
 function connect(path, timeout = 500) {
@@ -160,10 +172,24 @@ async function recordBuildFailure(config, error) {
 
 export async function startSupervisor() {
   const config = await localConfiguration();
+  await rejectInspectionOnlyState(config.data);
   return withLock({ directory: config.commandDirectory }, () => startLocked(config));
 }
 
+async function rejectInspectionOnlyState(data) {
+  try {
+    await lstat(join(data, "inspection-only.state"));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error(
+    "SQLite backup state is inspection only: external recovery files were not captured; supervisor startup is blocked.",
+  );
+}
+
 async function startLocked(config) {
+  await rejectInspectionOnlyState(config.data);
   if (await isHealthy(config)) {
     console.log("Whirlwind supervisor is already running.");
     return 0;
@@ -182,7 +208,13 @@ async function startLocked(config) {
       "A Whirlwind supervisor process still owns this state directory but its socket is unavailable. Run `./bin/whirlwind stop` before starting it again.",
     );
   }
-  const binary = await buildSupervisor(config);
+  const bundled = await releaseCommand(config.root, "whirlwind");
+  const binary = bundled || (await buildSupervisor(config));
+  const verifier =
+    process.env.WHIRLWIND_VERIFY_BIN ||
+    (bundled
+      ? await releaseCommand(config.root, "whirlwind-verify")
+      : join(config.data, "runtime", "whirlwind-verify"));
   await mkdir(dirname(config.log), { recursive: true, mode: 0o700 });
   const log = await open(config.log, "a", 0o600);
   const state = {
@@ -202,8 +234,7 @@ async function startLocked(config) {
           ...process.env,
           WHIRLWIND_DATA_DIR: config.data,
           WHIRLWIND_SETTINGS_FILE: config.settings,
-          WHIRLWIND_VERIFY_BIN:
-            process.env.WHIRLWIND_VERIFY_BIN || join(config.data, "runtime", "whirlwind-verify"),
+          WHIRLWIND_VERIFY_BIN: verifier,
           [supervisorToken]: state.token,
         },
         detached: true,
@@ -361,6 +392,7 @@ async function stopLocked(config) {
 
 export async function restartSupervisor() {
   const config = await localConfiguration();
+  await rejectInspectionOnlyState(config.data);
   return withLock({ directory: config.commandDirectory }, async () => {
     await stopLocked(config);
     return startLocked(config);

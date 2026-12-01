@@ -2,26 +2,28 @@ package model
 
 // UsageEntry keeps reported scope and independently computed attempt deltas.
 type UsageEntry struct {
-	Kind             string `json:"kind,omitempty"`
-	Transport        string `json:"transport,omitempty"`
-	ExecutionProfile string `json:"execution_profile,omitempty"`
-	PlanVersion      int    `json:"plan_version,omitempty"`
-	AttemptID        string `json:"attempt_id"`
-	TaskID           string `json:"plan_id"`
-	ProjectID        string `json:"project_id"`
-	OperationID      string `json:"operation_id,omitempty"`
-	Stage            string `json:"stage,omitempty"`
-	Purpose          string `json:"purpose,omitempty"`
-	UnitID           string `json:"unit_id,omitempty"`
-	Provider         string `json:"provider"`
-	Model            string `json:"model"`
-	Role             string `json:"role"`
-	SessionID        string `json:"session_id"`
-	Resumed          bool   `json:"resumed"`
-	Usage            *Usage `json:"reported_usage"`
-	Delta            *Usage `json:"attempt_usage"`
-	ElapsedMS        int64  `json:"elapsed_ms"`
-	RecordedAt       string `json:"recorded_at"`
+	Kind                 string `json:"kind,omitempty"`
+	Transport            string `json:"transport,omitempty"`
+	ExecutionProfile     string `json:"execution_profile,omitempty"`
+	PlanVersion          int    `json:"plan_version,omitempty"`
+	AttemptID            string `json:"attempt_id"`
+	TaskID               string `json:"plan_id"`
+	ProjectID            string `json:"project_id"`
+	OperationID          string `json:"operation_id,omitempty"`
+	Stage                string `json:"stage,omitempty"`
+	Purpose              string `json:"purpose,omitempty"`
+	UnitID               string `json:"unit_id,omitempty"`
+	Provider             string `json:"provider"`
+	Model                string `json:"model"`
+	Role                 string `json:"role"`
+	SessionID            string `json:"session_id"`
+	Resumed              bool   `json:"resumed"`
+	ResumedFromAttemptID string `json:"resumed_from_attempt_id,omitempty"`
+	Usage                *Usage `json:"reported_usage"`
+	OperatorUsage        *Usage `json:"operator_usage,omitempty"`
+	Delta                *Usage `json:"attempt_usage"`
+	ElapsedMS            int64  `json:"elapsed_ms"`
+	RecordedAt           string `json:"recorded_at"`
 }
 type UsageReport struct {
 	UnknownRuntimeAttempts int                 `json:"unknown_runtime_attempts"`

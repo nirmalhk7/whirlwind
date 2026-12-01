@@ -2,6 +2,7 @@ package verification
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,10 +10,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
-	runnerPrintfBinary = "/usr/bin/printf"
+	runnerPrintfBinary         = "/usr/bin/printf"
+	runnerFixtureCommandBudget = 30
+	runnerTimeoutMarker        = "timeout fixture reached payload"
 )
 
 func TestParityRunnerIndependentSubprocessPreservesCommandsAndReportsEveryOutcome(t *testing.T) {
@@ -22,11 +26,14 @@ func TestParityRunnerIndependentSubprocessPreservesCommandsAndReportsEveryOutcom
 	_, source, _, _ := runtime.Caller(0)
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(source), "..", ".."))
 	binary := filepath.Join(t.TempDir(), "whirlwind-verify")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/whirlwind-verify")
+	buildCtx, finishBuild := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer finishBuild()
+	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, "./cmd/whirlwind-verify")
 	build.Dir = repoRoot
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("independent verifier executable unavailable: %v\n%s", err, output)
+		t.Fatalf("build independent verifier (build context: %v): %v\n%s", buildCtx.Err(), err, output)
 	}
+	finishBuild()
 	project := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -45,24 +52,29 @@ func TestParityRunnerIndependentSubprocessPreservesCommandsAndReportsEveryOutcom
 	head, tree := git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
 	root := t.TempDir()
 	requireVerificationSuccess(t, os.Chmod(root, 0700))
+	// Approved deadlines cover sandbox launch in production. Give the fast
+	// outcomes room for fixture startup and require evidence that the timeout
+	// case reached its deliberately long-running payload.
 	manifest := map[string]any{"version": 1, "job_id": "verification-job", "plan_id": "plan", "plan_version": 2, "plan_hash": "approved-bytes", "configuration_hash": "approved-config", "candidate_commit": head, "candidate_tree": tree, "base_commit": head, "repository": project, "root": root, "launcher": filepath.Join(repoRoot, "bridges", "nono", "launch.mjs"), "commands": []map[string]any{
-		{"name": "failure", "command": []string{"/bin/sh", "-c", "printf failure >&2; exit 7"}, "timeout_seconds": 5},
-		{"name": "independent", "command": []string{runnerPrintfBinary, "%s\n", "literal;$(must-not-execute)"}, "timeout_seconds": 5},
-		{"name": "blocked", "command": []string{"/usr/bin/touch", "source.txt"}, "depends_on": []string{"failure"}, "timeout_seconds": 5},
-		{"name": "missing", "command": []string{"whirlwind-missing-tool"}, "timeout_seconds": 5},
-		{"name": "timeout", "command": []string{"/bin/sleep", "3"}, "timeout_seconds": 1},
-		{"name": "malformed-sarif", "command": []string{runnerPrintfBinary, "%s", "{}"}, "timeout_seconds": 5, "report_format": "sarif"},
-		{"name": "valid-sarif", "command": []string{runnerPrintfBinary, "%s", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"approved-scanner"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}`}, "timeout_seconds": 5, "report_format": "sarif"},
-		{"name": "incomplete-tests", "command": []string{runnerPrintfBinary, "%s", `{"Action":"run","Package":"example","Test":"TestResult"}`}, "timeout_seconds": 5, "report_format": "go-test-json"},
-		{"name": "malformed-diagnostic", "command": []string{runnerPrintfBinary, "%s", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"approved-scanner"}},"invocations":[{"executionSuccessful":true,"toolExecutionNotifications":[{"level":"note","message":null}]}],"results":[]}]}`}, "timeout_seconds": 5, "report_format": "sarif"},
+		{"name": "failure", "command": []string{"/bin/sh", "-c", "printf failure >&2; exit 7"}, "timeout_seconds": runnerFixtureCommandBudget},
+		{"name": "independent", "command": []string{runnerPrintfBinary, "%s\n", "literal;$(must-not-execute)"}, "timeout_seconds": runnerFixtureCommandBudget},
+		{"name": "blocked", "command": []string{"/usr/bin/touch", "source.txt"}, "depends_on": []string{"failure"}, "timeout_seconds": runnerFixtureCommandBudget},
+		{"name": "missing", "command": []string{"whirlwind-missing-tool"}, "timeout_seconds": runnerFixtureCommandBudget},
+		{"name": "timeout", "command": []string{"/bin/sh", "-c", "printf '%s\\n' \"$1\"; exec /bin/sleep 60", "timeout-fixture", runnerTimeoutMarker}, "timeout_seconds": 10},
+		{"name": "malformed-sarif", "command": []string{runnerPrintfBinary, "%s", "{}"}, "timeout_seconds": runnerFixtureCommandBudget, "report_format": "sarif"},
+		{"name": "valid-sarif", "command": []string{runnerPrintfBinary, "%s", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"approved-scanner"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}`}, "timeout_seconds": runnerFixtureCommandBudget, "report_format": "sarif"},
+		{"name": "incomplete-tests", "command": []string{runnerPrintfBinary, "%s", `{"Action":"run","Package":"example","Test":"TestResult"}`}, "timeout_seconds": runnerFixtureCommandBudget, "report_format": "go-test-json"},
+		{"name": "malformed-diagnostic", "command": []string{runnerPrintfBinary, "%s", `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"approved-scanner"}},"invocations":[{"executionSuccessful":true,"toolExecutionNotifications":[{"level":"note","message":null}]}],"results":[]}]}`}, "timeout_seconds": runnerFixtureCommandBudget, "report_format": "sarif"},
 	}}
 	raw, _ := json.Marshal(manifest)
-	command := exec.Command(binary)
+	runCtx, finishRun := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer finishRun()
+	command := exec.CommandContext(runCtx, binary)
 	command.Stdin = bytes.NewReader(raw)
 	command.Env = []string{"PATH=" + os.Getenv("PATH"), "DATABASE_URL=ambient-secret-must-not-arrive", "HOME=" + t.TempDir()}
 	output, err := command.CombinedOutput()
 	if err != nil {
-		t.Fatalf("runner did not complete command report: %v\n%s", err, output)
+		t.Fatalf("run independent verifier (run context: %v): %v\n%s", runCtx.Err(), err, output)
 	}
 	reportBytes, err := os.ReadFile(filepath.Join(root, "report.json"))
 	requireVerificationSuccess(t, err)
@@ -71,7 +83,7 @@ func TestParityRunnerIndependentSubprocessPreservesCommandsAndReportsEveryOutcom
 		t.Fatal("runner changed original repository")
 	}
 	// An identical retry reuses the command journal instead of rerunning effects.
-	retry := exec.Command(binary)
+	retry := exec.CommandContext(runCtx, binary)
 	retry.Stdin = bytes.NewReader(raw)
 	retry.Env = command.Env
 	if output, err := retry.CombinedOutput(); err != nil {
@@ -112,6 +124,15 @@ func assertIndependentRunnerOutcomes(t *testing.T, reportBytes []byte) {
 	}
 	if code := report.Results[0].ExitCode; code == nil || *code != 7 {
 		t.Fatalf("real failure exit code lost: %s", reportBytes)
+	}
+	missing := report.Results[3]
+	if missing.ExitCode != nil || !strings.Contains(missing.Error, "whirlwind-missing-tool") {
+		t.Fatalf("missing executable did not retain the launch error: %s", reportBytes)
+	}
+	timeout := report.Results[4]
+	started, err := os.ReadFile(timeout.StdoutPath)
+	if err != nil || string(started) != runnerTimeoutMarker+"\n" {
+		t.Fatalf("timeout fixture expired before its payload reached readiness: stdout=%q, read error=%v, report=%s", started, err, reportBytes)
 	}
 	diagnostic := report.Results[8]
 	assertMalformedDiagnosticOutcome(t, diagnostic.ExitCode, diagnostic.Error, diagnostic.StdoutPath)

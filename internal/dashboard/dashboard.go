@@ -31,6 +31,7 @@ type Dashboard struct {
 	runRows                      []runRow
 	runID                        string
 	taskView                     bool
+	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
 	status                       *tview.TextView
 	runnerStatus                 *tview.TextView

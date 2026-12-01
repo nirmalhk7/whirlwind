@@ -75,12 +75,7 @@ func (a *agentRun) validateMemoryLessonSource(lesson model.RoleLesson) (bool, er
 	if err != nil {
 		return false, err
 	}
-	attempt := source.attempt
-	return attempt.Task == lesson.PlanID &&
-		attempt.PlanVersion == lesson.PlanVersion &&
-		attempt.OperationID == lesson.OperationID &&
-		attempt.PolicyHash == lesson.SourcePolicy &&
-		attempt.ContextCommit == lesson.SourceCommit, nil
+	return lessonProvenanceMatches(source.attempt, lesson), nil
 }
 
 func (r *projectMemoryRecall) recordContextBudget(included bool) {

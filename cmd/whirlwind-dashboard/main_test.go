@@ -108,6 +108,11 @@ func TestDashboardRestoresHistoryAndCurrentDecisionsOnlineAndOffline(t *testing.
 
 	server := startDashboardFixtureServer(t, data, control.SupervisorDispatcher{DB: db.DB})
 	assertDashboardHistory(t, ctx, data, "online")
+	alias := filepath.Join(t.TempDir(), "state alias")
+	if err := os.Symlink(data, alias); err != nil {
+		t.Fatal(err)
+	}
+	assertDashboardHistory(t, ctx, alias, "online")
 	if err := server.Close(); err != nil {
 		t.Fatal(err)
 	}
