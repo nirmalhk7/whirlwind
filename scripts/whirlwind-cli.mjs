@@ -31,6 +31,7 @@ const help = `Usage: whirlwind <command>
   memory list PROJECT ROLE
   memory remember PROJECT ROLE ATTEMPT TEXT
   memory clear PROJECT ROLE
+  inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
 
 The dashboard is available with ./bin/whirlwind dashboard.
@@ -44,12 +45,14 @@ export async function runCLI(args) {
   const policyRequested = args[0] === "policy";
   const onboardRequested = args[0] === "onboard";
   const memoryRequested = args[0] === "memory";
+  const inspectRequested = args[0] === "inspect";
   const traceRequested = args[0] === "trace";
   const valid =
     policyRequested ||
     onboardRequested ||
     memoryRequested ||
     traceRequested ||
+    inspectRequested ||
     args[0] === "state" ||
     (args.length === 1 &&
       ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
@@ -61,6 +64,7 @@ export async function runCLI(args) {
   if (onboardRequested) return onboard(args.slice(1));
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
+  if (inspectRequested) return inspectTask(args.slice(1));
   if (traceRequested) return traceDelivery(args.slice(1));
   if (args[0] === "state") return localState(args.slice(1));
   const commands = {
@@ -231,6 +235,15 @@ async function doctor() {
     );
     return 1;
   }
+  return 0;
+}
+
+async function inspectTask(args) {
+  if (args.length !== 1 || !args[0].trim()) throw new Error("Use inspect PLAN");
+  const { result } = await request(await localConfiguration(), "inspect.recovery", {
+    plan_id: args[0],
+  });
+  console.log(JSON.stringify(result, null, 2));
   return 0;
 }
 

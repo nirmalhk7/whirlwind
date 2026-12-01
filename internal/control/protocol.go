@@ -32,7 +32,10 @@ type Dispatcher interface {
 	Handle(context.Context, Request) (Response, error)
 }
 
+const TaskRecoveryOperation = "inspect.recovery"
+
 var allowedOperations = map[string]bool{
+	TaskRecoveryOperation:   true,
 	DispatchHealthOperation: true,
 	"idea.reconsider":       true, "idea.update": true, "idea.approve": true, "idea.archive": true, "idea.retry_planning": true, "planner.cancel": true,
 	"plan.document.read": true, "plan.document.save": true, "plan.approve": true, "plan.request_changes": true, "plan.reject": true,

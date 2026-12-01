@@ -89,6 +89,14 @@ Use a nonempty `request_id` of at most 128 bytes and a named `operation`.
 an event ID cursor and a page limit of up to 500. Requests and responses
 are bounded to 1 MiB and command payloads to 512 KiB.
 
+Run `./bin/whirlwind inspect PLAN` to read a saved plan's recovery summary from
+the running supervisor. In the dashboard, open Task details from the task
+picker or an Inbox task to see the same summary, including in database-only
+inspection. Reopen Task details to refresh the saved budget figures.
+Remaining token and cost allowances use saved ceilings and subtract known usage
+and existing reserves. Uncertain consumption leaves the corresponding remainder
+unknown. These figures are for inspection and carry no dispatch authority.
+
 Mutations require an `idempotency_key`. Versioned operations also require
 the current `expected_version`. Plan review and document mutations require
 the `content_hash` of the plan content. See the

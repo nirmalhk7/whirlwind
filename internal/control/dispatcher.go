@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/store"
 )
 
 type CommandExecutor interface {
@@ -30,6 +31,14 @@ func (d SupervisorDispatcher) Handle(ctx context.Context, request Request) (Resp
 		result, err = d.records(ctx, request)
 	case "inspect.events":
 		result, err = d.events(ctx, request)
+	case TaskRecoveryOperation:
+		if d.DB == nil {
+			err = errors.New(stateDatabaseUnavailable)
+		} else if strings.TrimSpace(request.PlanID) == "" {
+			err = errors.New("plan_id is required for task recovery inspection")
+		} else {
+			result, err = store.ReadTaskRecovery(ctx, d.DB, request.PlanID)
+		}
 	case DispatchHealthOperation:
 		if d.DispatchHealth == nil {
 			err = ErrDispatchHealthUnavailable

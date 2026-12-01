@@ -18,8 +18,9 @@ const listBulletFormat = "- %s\n"
 
 func (d *Dashboard) openTaskDetails(index int) {
 	d.plans.SetCurrentItem(index)
-	d.selectPlan(index, "", "", 0)
 	d.taskView = true
+	d.inspectTaskRecovery(d.planRows[index].ID)
+	d.selectPlan(index, "", "", 0)
 	d.detail.SetTitle(d.taskDetailsTitle(d.planRows[index]))
 	d.modal = d.detail
 	d.SetRoot(d.detail, true).SetFocus(d.detail)
@@ -39,6 +40,7 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	if plan.Error != "" {
 		fmt.Fprintf(&text, "Error: %s\n\n", plan.Error)
 	}
+	d.writeTaskRecovery(&text, plan.ID)
 	d.writeQuestions(&text, plan.ID)
 	d.writeAttempts(&text, plan.ID)
 	if plan.Plan != nil {
