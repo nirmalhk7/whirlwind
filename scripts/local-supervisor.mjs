@@ -14,7 +14,7 @@ import {
   stopLegacyLauncher,
 } from "./launcher-processes.mjs";
 import { withLock } from "./launcher-lock.mjs";
-import { launcherPaths } from "./launcher-paths.mjs";
+import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 
 const exec = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -208,7 +208,13 @@ async function startLocked(config) {
       "A Whirlwind supervisor process still owns this state directory but its socket is unavailable. Run `./bin/whirlwind stop` before starting it again.",
     );
   }
-  const binary = await buildSupervisor(config);
+  const bundled = await releaseCommand(config.root, "whirlwind");
+  const binary = bundled || (await buildSupervisor(config));
+  const verifier =
+    process.env.WHIRLWIND_VERIFY_BIN ||
+    (bundled
+      ? await releaseCommand(config.root, "whirlwind-verify")
+      : join(config.data, "runtime", "whirlwind-verify"));
   await mkdir(dirname(config.log), { recursive: true, mode: 0o700 });
   const log = await open(config.log, "a", 0o600);
   const state = {
@@ -228,8 +234,7 @@ async function startLocked(config) {
           ...process.env,
           WHIRLWIND_DATA_DIR: config.data,
           WHIRLWIND_SETTINGS_FILE: config.settings,
-          WHIRLWIND_VERIFY_BIN:
-            process.env.WHIRLWIND_VERIFY_BIN || join(config.data, "runtime", "whirlwind-verify"),
+          WHIRLWIND_VERIFY_BIN: verifier,
           [supervisorToken]: state.token,
         },
         detached: true,

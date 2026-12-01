@@ -66,20 +66,11 @@ jobs:
         shell: bash
         env:
           RELEASE_TARGET: ${{ matrix.target }}
-        run: |
-          target_os="$(go env GOOS)"
-          target_arch="$(go env GOARCH)"
-          actual_target="$target_os-$target_arch"
-          test "$actual_target" = "$RELEASE_TARGET"
-          bundle="whirlwind-$RELEASE_TARGET"
-          mkdir -p "$RUNNER_TEMP/$bundle"
-          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/$bundle/" \
-            ./cmd/whirlwind ./cmd/whirlwind-dashboard ./cmd/whirlwind-verify
-          for command in whirlwind whirlwind-dashboard whirlwind-verify; do
-            test -x "$RUNNER_TEMP/$bundle/$command"
-          done
-          tar -czf "$RUNNER_TEMP/$bundle.tar.gz" -C "$RUNNER_TEMP" "$bundle"
-          tar -tzf "$RUNNER_TEMP/$bundle.tar.gz"
+        run: bash .github/scripts/package-release.sh "$RELEASE_TARGET" "$RUNNER_TEMP"
+      - name: Exercise the extracted launcher without Go
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: python3 .github/scripts/check-release-install.py "$RUNNER_TEMP/whirlwind-$RELEASE_TARGET.tar.gz"
       - name: Vet Go packages
         run: go vet -mod=readonly ./...
       - name: Run launcher and bridge suites

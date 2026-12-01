@@ -4,7 +4,7 @@ import {
   restartSupervisor,
   supervisorStatus,
 } from "./local-supervisor.mjs";
-import { launcherPaths } from "./launcher-paths.mjs";
+import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 import { serializePortableEvidence, verifyPortableEvidence } from "./launcher-evidence.mjs";
 import { dashboard } from "./launcher-dashboard.mjs";
 import { logs } from "./launcher-logs.mjs";
@@ -96,25 +96,25 @@ async function localState(args) {
       "Use state backup NEW_DIRECTORY, state restore BACKUP_DIRECTORY NEW_DIRECTORY, or state storage",
     );
   const { root, data } = await launcherPaths();
-  if (storage) return runLocalGo(root, "./cmd/whirlwind", ["state", action, data]);
+  if (storage) return runLocalCommand(root, "whirlwind", ["state", action, data]);
   const source = backup ? data : resolve(first);
   const destination = resolve(backup ? first : second);
-  return runLocalGo(root, "./cmd/whirlwind", ["state", action, source, destination]);
+  return runLocalCommand(root, "whirlwind", ["state", action, source, destination]);
 }
 
 async function onboard(args) {
   const { root } = await launcherPaths();
-  // Run trusted Whirlwind source from its checkout. The backend resolves the
-  // repository argument against the caller, not against the launcher checkout.
-  return runLocalGo(root, "./cmd/whirlwind-onboard", args, {
+  // Preserve the caller's working directory for relative repository arguments.
+  return runLocalCommand(root, "whirlwind-onboard", args, {
     ...process.env,
     WHIRLWIND_ONBOARD_CALLER: process.cwd(),
   });
 }
 
-function runLocalGo(root, command, args, env = process.env) {
+async function runLocalCommand(root, command, args, env = process.env) {
+  const bundled = await releaseCommand(root, command);
   return new Promise((resolveExit, reject) => {
-    const child = spawn("go", ["run", command, ...args], {
+    const child = spawn(bundled || "go", bundled ? args : ["run", `./cmd/${command}`, ...args], {
       cwd: root,
       env,
       stdio: "inherit",
@@ -210,30 +210,34 @@ async function projectPolicy(args) {
 
 async function doctor() {
   const config = await localConfiguration();
+  const bundled = await releaseCommand(config.root, "whirlwind");
   console.log(
-    `Checkout: ${config.root}\nData: ${config.data}\nSettings: ${config.settings}\nSupervisor socket: ${config.socket}`,
+    `${bundled ? "Release" : "Checkout"}: ${config.root}\nData: ${config.data}\nSettings: ${config.settings}\nSupervisor socket: ${config.socket}`,
   );
-  console.log("UNCHECKED Supervisor readiness (startup, verifier build and private socket)");
+  console.log(
+    bundled
+      ? "UNCHECKED Supervisor readiness (startup and private socket)"
+      : "UNCHECKED Supervisor readiness (startup, verifier build and private socket)",
+  );
   console.log("UNCHECKED Native execution readiness (sandbox and provider)");
-  try {
-    const { stdout } = await exec("go", ["version"], { cwd: config.root, timeout: 15000 });
-    console.log(`OK Go toolchain: ${stdout.trim()}`);
-  } catch {
-    console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod.");
-    return 1;
+  if (bundled) {
+    for (const command of ["whirlwind-dashboard", "whirlwind-verify", "whirlwind-onboard"])
+      await releaseCommand(config.root, command);
+    console.log("OK Bundled Whirlwind commands present and executable");
+  } else {
+    try {
+      const { stdout } = await exec("go", ["version"], { cwd: config.root, timeout: 15000 });
+      console.log(`OK Go toolchain: ${stdout.trim()}`);
+    } catch {
+      console.error("FAIL Go toolchain unavailable; install the Go version required by go.mod.");
+      return 1;
+    }
   }
   try {
+    const args = ["--check-prerequisites", "--data", config.data, "--settings", config.settings];
     const { stdout } = await exec(
-      "go",
-      [
-        "run",
-        "./cmd/whirlwind",
-        "--check-prerequisites",
-        "--data",
-        config.data,
-        "--settings",
-        config.settings,
-      ],
+      bundled || "go",
+      bundled ? args : ["run", "./cmd/whirlwind", ...args],
       { cwd: config.root, timeout: 300_000 },
     );
     console.log(stdout.trim());
