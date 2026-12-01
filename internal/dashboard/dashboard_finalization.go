@@ -54,7 +54,7 @@ func (d *Dashboard) loadFinalizationReport(plan model.ExecutionPlan, version int
 
 func (d *Dashboard) showFinalizationApproval(plan model.ExecutionPlan, version int, report control.FinalizationReport, visitedOffsets []int64) {
 	policyHash, ok := d.projectPolicyHash(plan.ProjectID)
-	request, err := finalizationApprovalRequest(plan, version, policyHash, report)
+	request, err := prepareFinalizationPage(plan, version, policyHash, report)
 	if !ok || err != nil || !d.approvalPlanStillCurrent(plan, version, policyHash) {
 		d.status.SetText("Whirlwind | critical candidate changed; reload the plan and report before local finalization")
 		return
@@ -85,7 +85,8 @@ func (d *Dashboard) showFinalizationApproval(plan model.ExecutionPlan, version i
 	d.showForm(form)
 }
 
-func finalizationApprovalRequest(plan model.ExecutionPlan, version int, policyHash string, report control.FinalizationReport) (control.Request, error) {
+// prepareFinalizationPage validates every page and creates an approval request only for the last page.
+func prepareFinalizationPage(plan model.ExecutionPlan, version int, policyHash string, report control.FinalizationReport) (control.Request, error) {
 	if !report.Accepted || !report.Adherence.Accepted || !reflect.DeepEqual(report.Review.Adherence, &report.Adherence) || !reviewAdherenceMatchesTask(report.Review, plan, policyHash) || !reviewAdherenceMatchesTask(report.Review, report.Task, report.PolicyHash) {
 		return control.Request{}, fmt.Errorf("current accepted review report does not match the selected candidate")
 	}
@@ -93,8 +94,11 @@ func finalizationApprovalRequest(plan model.ExecutionPlan, version int, policyHa
 		return control.Request{}, fmt.Errorf("critical approval report changed since it was selected")
 	}
 	approvedHash := report.Task.PlanDocument.ApprovedHash
-	if approvedHash == "" || report.ApprovedPlanHash != approvedHash || report.PolicyHash != policyHash || report.Diff.Content == "" || report.Diff.HasMore {
+	if approvedHash == "" || report.ApprovedPlanHash != approvedHash || report.PolicyHash != policyHash || report.Diff.Content == "" {
 		return control.Request{}, fmt.Errorf("critical approval report is missing the approved plan, policy, or exact diff")
+	}
+	if report.Diff.HasMore {
+		return control.Request{}, nil
 	}
 	payload := model.LocalFinalizationApproval{PlanVersion: report.Task.PlanVersion, ApprovedPlanHash: approvedHash, ReviewedCommit: report.Task.ReviewedCommit, ReviewID: report.Task.ReviewID, VerificationID: report.Task.VerificationID, PolicyHash: report.PolicyHash}
 	body, err := json.Marshal(payload)

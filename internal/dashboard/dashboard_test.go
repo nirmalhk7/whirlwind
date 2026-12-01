@@ -367,7 +367,7 @@ func TestFinalizationApprovalRequestBindsExactCandidateAndReview(t *testing.T) {
 	provenance := model.Provenance{Task: dashboardPlanOne, PlanVersion: 4, Head: "reviewed-candidate", PolicyHash: dashboardFixtureApprovedPolicy, VerificationID: "verification-current", ReviewID: "review-current"}
 	plan := model.ExecutionPlan{ID: dashboardPlanOne, ProjectID: dashboardProjectOne, Stage: "approval", Risk: "critical", PlanVersion: 4, ReviewedCommit: provenance.Head, ReviewID: provenance.ReviewID, VerificationID: provenance.VerificationID, PlanDocument: &model.PlanDocument{ApprovedHash: dashboardFixtureApprovedPlanID}}
 	view := control.FinalizationReport{Task: plan, Review: model.Review{Provenance: &provenance, Adherence: &model.Adherence{Score: 90, Total: 1, Accepted: true, Provenance: provenance, Results: []model.RequirementResult{{ID: dashboardFixturePrimaryRequirement, Status: "pass"}}}}, Adherence: model.Adherence{Score: 90, Total: 1, Accepted: true, Provenance: provenance, Results: []model.RequirementResult{{ID: dashboardFixturePrimaryRequirement, Status: "pass"}}}, ApprovedPlanHash: dashboardFixtureApprovedPlanID, PolicyHash: dashboardFixtureApprovedPolicy, Diff: control.FinalizationDiffPage{Content: "diff --git a/file b/file\n+approved candidate\n"}, Accepted: true}
-	request, err := finalizationApprovalRequest(plan, 17, dashboardFixtureApprovedPolicy, view)
+	request, err := prepareFinalizationPage(plan, 17, dashboardFixtureApprovedPolicy, view)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,15 +383,20 @@ func TestFinalizationApprovalRequestBindsExactCandidateAndReview(t *testing.T) {
 		t.Fatalf("approval request did not bind the exact reviewed candidate: %+v", approval)
 	}
 	view.Task.ReviewedCommit = "newer-candidate"
-	if _, err := finalizationApprovalRequest(plan, 17, dashboardFixtureApprovedPolicy, view); err == nil {
+	if _, err := prepareFinalizationPage(plan, 17, dashboardFixtureApprovedPolicy, view); err == nil {
 		t.Fatal("changed candidate report was approved")
 	}
 }
 
-func TestCriticalFinalizationFormShowsExactDiffReportAndLocalOnlyAction(t *testing.T) {
+func dashboardFinalizationFixture() (model.ExecutionPlan, control.FinalizationReport) {
 	provenance := model.Provenance{Task: dashboardPlanOne, PlanVersion: 4, Head: "reviewed-candidate", PolicyHash: dashboardFixtureApprovedPolicy, VerificationID: "verification-current", ReviewID: "review-current"}
 	plan := model.ExecutionPlan{ID: dashboardPlanOne, ProjectID: dashboardProjectOne, Stage: "approval", Risk: "critical", PlanVersion: 4, ReviewedCommit: provenance.Head, ReviewID: provenance.ReviewID, VerificationID: provenance.VerificationID, PlanDocument: &model.PlanDocument{ApprovedHash: dashboardFixtureApprovedPlanID}}
 	report := control.FinalizationReport{Task: plan, Review: model.Review{Summary: "Candidate review summary", Provenance: &provenance, Adherence: &model.Adherence{Score: 82, Total: 2, Accepted: true, Provenance: provenance, Results: []model.RequirementResult{{ID: dashboardFixtureSecondaryRequirement, Status: "fail"}}}}, Adherence: model.Adherence{Score: 82, Total: 2, Accepted: true, Provenance: provenance, Results: []model.RequirementResult{{ID: dashboardFixtureSecondaryRequirement, Status: "fail"}}}, ApprovedPlanHash: dashboardFixtureApprovedPlanID, PolicyHash: dashboardFixtureApprovedPolicy, Diff: control.FinalizationDiffPage{Content: "diff --git a/file b/file\n+exact reviewed code\n"}, Accepted: true}
+	return plan, report
+}
+
+func TestCriticalFinalizationFormShowsExactDiffReportAndLocalOnlyAction(t *testing.T) {
+	plan, report := dashboardFinalizationFixture()
 	d := New()
 	screen := tcell.NewSimulationScreen("UTF-8")
 	d.SetScreen(screen)
@@ -409,4 +414,122 @@ func TestCriticalFinalizationFormShowsExactDiffReportAndLocalOnlyAction(t *testi
 			t.Errorf("critical approval form omitted %q: %s", expected, text)
 		}
 	}
+}
+
+func TestCriticalFinalizationNavigatesEveryDiffPageBeforeApproval(t *testing.T) {
+	plan, report := dashboardFinalizationFixture()
+	const secondOffset = int64(82)
+	first := report
+	first.Diff = control.FinalizationDiffPage{Content: "+first page of accepted changes", NextOffset: secondOffset, HasMore: true}
+	last := report
+	last.Diff = control.FinalizationDiffPage{Content: "+last page of accepted changes", Offset: secondOffset}
+	d := New()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	d.SetScreen(screen)
+	screen.SetSize(140, 45)
+	approvals := make(chan control.Request, 1)
+	d.SetCommandHandler(func(_ context.Context, request control.Request) (json.RawMessage, error) {
+		switch request.Operation {
+		case "finalization.inspect":
+			if request.PlanID != plan.ID || request.ExpectedVersion != 1 {
+				t.Errorf("diff requested for different plan or version: %+v", request)
+			}
+			switch request.DiffOffset {
+			case 0:
+				return json.Marshal(first)
+			case secondOffset:
+				return json.Marshal(last)
+			}
+			t.Errorf("unexpected diff offset: %d", request.DiffOffset)
+		case "finalization.approve":
+			approvals <- request
+		default:
+			t.Errorf("unexpected dashboard command: %s", request.Operation)
+		}
+		return json.RawMessage(`{}`), nil
+	})
+	d.Present(control.Snapshot{
+		"projects":        {record(dashboardProjectOne, model.Project{ID: dashboardProjectOne, PolicyHash: dashboardFixtureApprovedPolicy})},
+		"execution_plans": {record(dashboardPlanOne, plan)},
+	})
+	d.selectPlan(0, "", "", 0)
+	d.SetFocus(d.inbox)
+	done := make(chan error, 1)
+	go func() { done <- d.Run() }()
+	t.Cleanup(func() {
+		d.Stop()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(time.Second):
+			t.Error("dashboard did not stop")
+		}
+	})
+
+	see := func(marker string) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			text := readDashboardScreenText(d, screen)
+			if strings.Contains(text, marker) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("dashboard did not show %q:\n%s", marker, text)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	press := func(label string) {
+		t.Helper()
+		var found bool
+		d.QueueUpdateDraw(func() {
+			form := d.modal.(*tview.Form)
+			index := form.GetButtonIndex(label)
+			if index < 0 {
+				return
+			}
+			found = true
+			form.GetButton(index).InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(p tview.Primitive) { d.SetFocus(p) })
+		})
+		if !found {
+			t.Fatalf("dashboard did not offer %q", label)
+		}
+	}
+
+	screen.InjectKey(tcell.KeyRune, 'f', tcell.ModNone)
+	see(first.Diff.Content)
+	d.QueueUpdateDraw(func() {
+		form := d.modal.(*tview.Form)
+		if form.GetButtonIndex("Approve local finalization") >= 0 {
+			t.Error("first diff page offered approval")
+		}
+	})
+	press("Next diff page")
+	see(last.Diff.Content)
+	press("Previous diff page")
+	see(first.Diff.Content)
+	press("Next diff page")
+	see(last.Diff.Content)
+	select {
+	case request := <-approvals:
+		t.Fatalf("navigation sent an approval: %+v", request)
+	default:
+	}
+	press("Approve local finalization")
+	select {
+	case request := <-approvals:
+		var approval model.LocalFinalizationApproval
+		if err := json.Unmarshal(request.Payload, &approval); err != nil {
+			t.Fatal(err)
+		}
+		if request.PlanID != plan.ID || request.ExpectedVersion != 1 || approval.ReviewedCommit != plan.ReviewedCommit || approval.ReviewID != plan.ReviewID || approval.VerificationID != plan.VerificationID {
+			t.Fatalf("approval did not bind the reviewed candidate: %+v %+v", request, approval)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("final page did not submit approval")
+	}
+	see("decision saved by supervisor")
 }
