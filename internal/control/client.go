@@ -43,6 +43,16 @@ func canonicalSocketDirectory(data string) string {
 }
 
 func (c *Client) Call(ctx context.Context, request Request) (Response, error) {
+	return c.call(ctx, request, Response{})
+}
+
+// CallInto decodes the response result directly into a caller-provided pointer.
+func (c *Client) CallInto(ctx context.Context, request Request, result any) error {
+	_, err := c.call(ctx, request, Response{Result: result})
+	return err
+}
+
+func (c *Client) call(ctx context.Context, request Request, response Response) (Response, error) {
 	if err := validateRequest(request); err != nil {
 		return Response{}, err
 	}
@@ -70,7 +80,6 @@ func (c *Client) Call(ctx context.Context, request Request) (Response, error) {
 			return Response{}, err
 		}
 	}
-	var response Response
 	if err = json.NewDecoder(io.LimitReader(conn, maxIPCMessage)).Decode(&response); err != nil {
 		return Response{}, err
 	}

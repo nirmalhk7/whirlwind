@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"whirlwind/internal/control"
@@ -13,7 +12,8 @@ func completeOnlineRecords(ctx context.Context, client *control.Client, snapshot
 	var cursor int64
 	for {
 		request := control.Request{RequestID: fmt.Sprintf("dashboard-records-%s-%d", kind, cursor), Operation: "inspect.records", ResourceID: kind, EventCursor: cursor, Limit: 100}
-		response, err := dashboardCall(ctx, client, request)
+		var page control.RecordPage
+		err := dashboardCall(ctx, client, request, &page)
 		if err != nil {
 			if legacySettingsUnavailable(kind, cursor, err) {
 				return started, nil
@@ -21,8 +21,7 @@ func completeOnlineRecords(ctx context.Context, client *control.Client, snapshot
 			return started, err
 		}
 		started = true
-		page, err := decodeOnlineRecordPage(response.Result, kind, cursor)
-		if err != nil {
+		if err := validateOnlineRecordPage(page, kind, cursor); err != nil {
 			return started, err
 		}
 		snapshot[kind] = append(snapshot[kind], page.Records...)
@@ -31,18 +30,6 @@ func completeOnlineRecords(ctx context.Context, client *control.Client, snapshot
 		}
 		cursor = page.NextCursor
 	}
-}
-
-func decodeOnlineRecordPage(result any, kind string, cursor int64) (control.RecordPage, error) {
-	var page control.RecordPage
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return page, err
-	}
-	if err := json.Unmarshal(encoded, &page); err != nil {
-		return page, fmt.Errorf("decode inspection page for %s: %w", kind, err)
-	}
-	return page, validateOnlineRecordPage(page, kind, cursor)
 }
 
 func validateOnlineRecordPage(page control.RecordPage, kind string, cursor int64) error {
