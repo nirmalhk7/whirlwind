@@ -112,7 +112,11 @@ func (s *Store) List(ctx context.Context, kind string) ([]model.Record, error) {
 			return nil, err
 		}
 	}
-	rows, e := s.DB.QueryContext(ctx, "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? ORDER BY updated_at,id", kind)
+	return s.listRecords(ctx, "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? ORDER BY updated_at,id", kind)
+}
+
+func (s *Store) listRecords(ctx context.Context, query string, args ...any) ([]model.Record, error) {
+	rows, e := s.DB.QueryContext(ctx, query, args...)
 	if e != nil {
 		return nil, e
 	}
