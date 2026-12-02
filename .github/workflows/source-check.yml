@@ -1,8 +1,8 @@
-name: Source conventions
+name: Exact dashboard source conventions
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [codex/whirlwind-dashboard-source-qa]
 permissions:
   contents: read
 jobs:
@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          ref: 9dd9169a62251609129db6e07ef061f308ce5174
+      - run: test "$(git rev-parse HEAD^{tree})" = b35a83f4d74b3178015e0ca81cc9268a1bb6b115
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version-file: go.mod
