@@ -18,7 +18,7 @@ func put(ctx context.Context, tx *sql.Tx, kind, id string, v any, expected int) 
 }
 
 func putResource(ctx context.Context, tx *sql.Tx, kind, id string, v any, expected int) error {
-	if (kind == "plan_versions" || kind == "finalization_intents" || kind == "finalizations") && expected != 0 {
+	if expected != 0 && immutableResource(kind) {
 		return ErrConflict
 	}
 	data, err := json.Marshal(v)
@@ -39,6 +39,14 @@ func putResource(ctx context.Context, tx *sql.Tx, kind, id string, v any, expect
 		return err
 	}
 	return notifyResourceChange(ctx, tx, kind, id, v, before, data)
+}
+
+func immutableResource(kind string) bool {
+	switch kind {
+	case "plan_versions", "finalization_intents", "finalizations", "candidate_pilot_checks":
+		return true
+	}
+	return false
 }
 
 func previousTaskData(ctx context.Context, tx *sql.Tx, kind, id string) ([]byte, error) {

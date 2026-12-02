@@ -260,7 +260,9 @@ func (step *taskStep) saveReview(review model.Review) error {
 }
 
 func (step *taskStep) applyReview(review model.Review) error {
-	if Accepted(review, step.task.ChecksPassed) {
+	accepted := Accepted(review, step.task.ChecksPassed)
+	step.observeCandidatePilot(review, accepted)
+	if accepted {
 		step.task.Handoff.CompletedCriteria = completedRequirementOutcomes(step.task.Plan.Requirements, review.Adherence.Results)
 		if step.task.Risk == "critical" && !step.task.Approved {
 			step.task.Stage = "approval"
