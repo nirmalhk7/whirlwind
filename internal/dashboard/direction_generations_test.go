@@ -1,9 +1,14 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/gdamore/tcell/v2"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
@@ -236,5 +241,62 @@ func TestLegacyProposalsRemainCurrentAndAreMarkedUnknown(t *testing.T) {
 	labels := strings.Join(inboxLabels(d), "\n")
 	if !strings.Contains(labels, "Legacy") || !strings.Contains(labels, "generation unknown") {
 		t.Fatalf("legacy current proposal lacks unknown-generation label: %s", labels)
+	}
+}
+
+func TestMalformedQuestionsKeepLegacyInboxRowsAligned(t *testing.T) {
+	capture := decisionVim(t, "approve", "")
+	d := New()
+	screen := dashboardScreen(t, d)
+	requests := make(chan control.Request, 1)
+	d.SetCommandHandler(func(_ context.Context, request control.Request) (json.RawMessage, error) {
+		requests <- request
+		return json.RawMessage(`{}`), nil
+	})
+	first := model.Direction{ID: "first", ProjectID: "p", Category: "expand", Title: "First ✓", Problem: "First rationale"}
+	second := model.Direction{ID: "second", ProjectID: "p", Category: "optimize", Title: "Second ✓", Problem: "Second rationale"}
+	snapshot := control.Snapshot{
+		"projects":   {record("p", model.Project{ID: "p", Name: "Repo"})},
+		"directions": {record(first.ID, first), record(second.ID, second)},
+	}
+	d.Present(snapshot)
+	healthy := inboxLabels(d)
+	if len(healthy) != 3 {
+		t.Fatalf("expected two legacy proposals and a marker, got %q", healthy)
+	}
+	d.inbox.SetCurrentItem(1)
+	snapshot["questions"] = []model.Record{{ID: "malformed", Data: json.RawMessage(`42`)}}
+	snapshot["directions"][1].Version = 7
+	d.Present(snapshot)
+	errorLabel := "Cannot read questions: json: cannot unmarshal number into Go value of type model.QuestionSet"
+	wantLabels := []string{healthy[0], healthy[1], errorLabel, healthy[2]}
+	if labels := inboxLabels(d); !slices.Equal(labels, wantLabels) {
+		t.Fatalf("Inbox rows = %q, want %q", labels, wantLabels)
+	}
+	d.ForceDraw()
+	for _, glyphs := range []string{"· Ideation (Expand) - First ✓", "· Ideation (Optimize) - Second ✓", "Cannot read questions", "Legacy directions · generation unknown"} {
+		if !strings.Contains(screenText(screen), glyphs) {
+			t.Errorf("terminal frame missing %q", glyphs)
+		}
+	}
+	if d.inbox.GetCurrentItem() != 1 || d.directionID != second.ID {
+		t.Fatal("refresh displaced the selected proposal")
+	}
+	wantDetails := []string{directionRationale(first), directionRationale(second), "", healthy[2]}
+	if !slices.Equal(d.inboxMessages, wantDetails) || !slices.Equal(d.inboxTaskIDs, []string{"", "", "", ""}) {
+		t.Fatalf("Inbox details or task targets shifted: %q / %q", d.inboxMessages, d.inboxTaskIDs)
+	}
+	d.viewMessage(2)
+	if _, err := os.Stat(capture); !os.IsNotExist(err) {
+		t.Fatalf("diagnostic opened a detail editor: %v", err)
+	}
+	d.viewMessage(3)
+	if body, err := os.ReadFile(capture); err != nil || string(body) != healthy[2] {
+		t.Fatalf("marker detail = %q, err = %v", body, err)
+	}
+	d.inbox.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), nil)
+	request := receiveProposalDecision(t, requests, "approve", d)
+	if request.Operation != "direction.approve" || request.ResourceID != second.ID || request.ProjectID != "p" || request.ExpectedVersion != 7 || string(request.Payload) != "{}" {
+		t.Fatalf("approval no longer targets the current selected record: %+v", request)
 	}
 }

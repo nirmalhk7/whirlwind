@@ -55,7 +55,7 @@ func (d *Dashboard) viewMessage(index int) {
 }
 
 func (d *Dashboard) viewSavedMessage(index int) {
-	if index < 0 || index >= len(d.inboxMessages) {
+	if index < 0 || index >= len(d.inboxMessages) || d.inboxMessages[index] == "" {
 		return
 	}
 	if err := d.viewVim(d.inboxMessages[index], "whirlwind-message-*.txt", "text"); err != nil {

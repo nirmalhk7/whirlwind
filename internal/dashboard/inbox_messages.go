@@ -17,7 +17,12 @@ func (d *Dashboard) refreshInbox(ideas map[string]*model.Record) {
 		selected = d.directions.GetCurrentItem()
 	}
 	d.updating = true
-	defer func() { d.updating = false }()
+	defer func() {
+		if selected < d.inbox.GetItemCount() {
+			d.inbox.SetCurrentItem(selected)
+		}
+		d.updating = false
+	}()
 	d.inbox.Clear()
 	d.inboxTaskIDs = nil
 	d.inboxMessages = nil
@@ -41,26 +46,29 @@ func (d *Dashboard) refreshInbox(ideas map[string]*model.Record) {
 	d.addProjectSetupNotice()
 	notices, err := decodeRecords[model.Notification](d.snapshot["inbox"])
 	if err != nil {
-		d.inbox.AddItem("Cannot read inbox: "+tview.Escape(err.Error()), "", 0, nil)
+		d.addInboxReadError("inbox", err)
 		return
 	}
 	questions, err := decodeRecords[model.QuestionSet](d.snapshot["questions"])
 	if err != nil {
-		d.inbox.AddItem("Cannot read questions: "+tview.Escape(err.Error()), "", 0, nil)
+		d.addInboxReadError("questions", err)
 		return
 	}
 	permissions, err := decodeRecords[inboxPermission](d.snapshot["permissions"])
 	if err != nil {
-		d.inbox.AddItem("Cannot read permissions: "+tview.Escape(err.Error()), "", 0, nil)
+		d.addInboxReadError("permissions", err)
 		return
 	}
 	d.addNotices(notices, questions, permissions)
-	if selected < d.inbox.GetItemCount() {
-		d.inbox.SetCurrentItem(selected)
-	}
 	if d.inbox.GetItemCount() == 0 {
 		d.inbox.AddItem("No inbox items", "", 0, nil)
 	}
+}
+
+func (d *Dashboard) addInboxReadError(kind string, err error) {
+	d.inbox.AddItem("Cannot read "+kind+": "+tview.Escape(err.Error()), "", 0, nil)
+	d.inboxTaskIDs = append(d.inboxTaskIDs, "")
+	d.inboxMessages = append(d.inboxMessages, "")
 }
 
 func agentRoleLabel(role string) string {
