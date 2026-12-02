@@ -36,7 +36,8 @@ func (e *Engine) TestProviderChoice(ctx context.Context, p model.Provider, choic
 		return provider.Output{}, err
 	}
 	defer func() { _ = os.RemoveAll(workspace) }()
-	input := provider.Input{Model: choice.Model, Thinking: choice.Thinking, Role: "plan", Purpose: "provider_test", CWD: workspace, ReadOnly: true, Prompt: "Reply with exactly Hello World. Do not use tools or inspect or modify files."}
+	marker := "WW_" + store.ID()
+	input := provider.Input{Model: choice.Model, Thinking: choice.Thinking, Role: "plan", Purpose: "provider_test", CWD: workspace, ReadOnly: true, Prompt: "Reply with exactly " + marker + ". Do not use tools or inspect or modify files."}
 	var out provider.Output
 	id := operationID(ctx)
 	if id == "" {
@@ -50,8 +51,15 @@ func (e *Engine) TestProviderChoice(ctx context.Context, p model.Provider, choic
 	}
 	out, err = attempt.execute()
 
-	if err == nil && strings.TrimSpace(out.Text) == "" {
-		err = errors.New("provider completed without a reply; check agent setup and retry")
+	if err != nil {
+		return out, err
 	}
-	return out, err
+	switch strings.TrimSpace(out.Text) {
+	case "":
+		return out, errors.New("provider completed without a reply; check agent setup and retry")
+	case marker:
+		return out, nil
+	default:
+		return out, errors.New("provider responded, but did not return the verification code; prompt test failed")
+	}
 }
