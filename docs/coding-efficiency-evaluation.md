@@ -47,3 +47,71 @@ For a small offline replay, preregister six ordinary functional cases across sev
 For each task, retain the exact snapshots from one baseline attempt, including when the attempt fails or is interrupted. Pin the task revision, harness revision, model and resolved revision, configuration, thinking, resource budget, environment and test policy. Replay the same trusted required and held-out checks on each exact snapshot. Compare the first independently passing candidate and the retained final candidate within each attempt. Record both endpoint outcomes, elapsed time, evidence coverage and known Coding usage. Keep task-level human acceptance separate when it cannot be traced to an exact candidate. Record verifier time and usage separately where available so the Coding measurement cannot hide the evaluation overhead. Publish counts and paired changes alongside any medians. Report missing endpoints, test conflicts and unresolved outcomes explicitly. [Whirlwind #102](https://github.com/nirmalhk7/whirlwind/issues/102)
 
 An eventual authorized live comparison should pair baseline and candidate arms on the same held-out tasks, model revision, budgets, test policy and environment. Randomize arm order, isolate each run's worktree and model context, and predeclare eligibility and the quality floor using verified and accepted rates. Count failures, unfinished attempts, retries and operator interventions in both arms. Compare time and Coding usage per attempt and per accepted task where measured. Record independent verifier and background overhead separately and disclose coverage for every cost metric. Retrospective selection can establish what was observed along an existing trajectory. Causal savings require the live paired comparison with the costs of observing and acting on gate evidence included.
+
+## Offline attempt usage sidecar
+
+From the source checkout, run `node scripts/coding-efficiency-usage.mjs evidence.json`
+(or use `-` for stdin). It reads the same v1 evidence and leaves the existing
+launcher report unchanged. It emits grouped rows and measured/total coverage
+for Coding, Review, Finalizer, and verification. Reported costs remain on their
+scoped rows. The Go usage schema has no currency field, so the sidecar does
+not add cost values across rows. A verification row can come from a settled
+ledger entry with kind `verification`, even without a provider session.
+
+Use the original nested `entries[].attempt_usage` from the normalized ledger.
+It keeps provider, model, transport, execution profile and retry context on
+the entry, and source, completeness, accounting scope and cached-input
+semantics on the usage value. Per-attempt Go counters are nullable pointers.
+An explicit source-backed zero in that nested object is a measurement. Missing
+or null counters, estimated usage, out-of-scope totals and scalar defaults in
+task reports provide no measurement. Codex's current session-event adapter
+populates cached input when reported but does not project cache-write usage
+into its normalized ledger. To measure cache writes it needs a source-reported
+counter, normalized and serialized as a nullable attempt delta, including
+explicit zero when observed. Resumed sessions also need a compatible prior
+counter baseline. No preflight cache counters are inferred from total zero.
+The sidecar uses existing settled deltas once and never subtracts raw
+cumulative counters or derives uncached input.
+
+To enable Coding tokens per accepted task, add this operator-owned extension:
+
+~~~json
+{
+  "usage_accounting": {
+    "inventory_complete": true,
+    "tasks": [
+      { "plan_id": "opaque-task-1", "decision_attempt_id": "opaque-attempt-3" },
+      { "plan_id": "opaque-task-2" }
+    ]
+  }
+}
+~~~
+
+List the entire enrolled cohort once, including terminal failures, and attest
+inventory completeness only after exporting every Coding attempt and retry.
+The producer must reconcile against the run roster. The sidecar can detect
+unrostered or unpaired records but cannot discover omitted source records.
+Use the one authoritative task decision attempt, even when earlier retries
+also have observations. Leave its ID absent when a decision is unavailable.
+Set `acceptance.independent: true` on the designated exact final occurrence
+only when the recorded decision is independent of the Coding attempt. Both
+required and held-out lists must have complete, independent, nonconflicting
+results on that occurrence. An acceptance also requires all those checks to
+pass. A known rejection still requires the explicit independent decision.
+Task-wide labels and passing checks alone cannot establish either decision.
+
+The numerator includes all attributable Coding attempts in the cohort,
+including failed retries and work on rejected tasks. Each metric independently
+requires complete usage coverage, a safely representable sum, and compatible
+provider, model, transport, source and cache semantics. Agreed cache semantics
+describe the input counter; the cache metrics are reported separately. The
+denominator counts unique explicitly accepted tasks and only permits a ratio
+once every enrolled task has a known decision. Missing data or an empty
+denominator yields null. Run separate bundles for separate experimental arms.
+
+For the next metered comparison, freeze exact source excerpts per task and arm
+before dispatch, including paths, byte ranges, ordering, prompt and excerpt
+digests. Record pack identity and omitted content boundaries. Within each
+repeat block, assign half the tasks control first and half candidate first
+using a recorded random seed. If a block has odd size, alternate the extra
+order across blocks. Keep hidden checks with the independent verifier.
