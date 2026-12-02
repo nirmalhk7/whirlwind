@@ -26,7 +26,8 @@ for command in whirlwind whirlwind-dashboard whirlwind-verify whirlwind-onboard;
 done
 printf '%s\n' "$target" > "$root/WHIRLWIND_RELEASE"
 install -m 755 bin/whirlwind "$root/bin/whirlwind"
-for script in scripts/whirlwind-cli.mjs scripts/local-supervisor.mjs scripts/launcher-*.mjs; do
+for script in scripts/whirlwind-cli.mjs scripts/coding-efficiency.mjs \
+  scripts/local-supervisor.mjs scripts/launcher-*.mjs; do
   [[ $script == *.test.mjs ]] || cp "$script" "$root/scripts/"
 done
 for bridge in claude nono openshell sandbox; do

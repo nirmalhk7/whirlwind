@@ -40,6 +40,7 @@ const help = `Usage: whirlwind <command>
   memory clear PROJECT ROLE
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
+  eval coding-efficiency FILE
   evidence scope PLAN VERSION COMMIT
   evidence export PLAN VERSION COMMIT
   evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT
@@ -55,6 +56,7 @@ export async function runCLI(args) {
   const policyRequested = args[0] === "policy";
   const onboardRequested = args[0] === "onboard";
   const memoryRequested = args[0] === "memory";
+  const codingEfficiencyRequested = args[0] === "eval" && args[1] === "coding-efficiency";
   const inspectRequested = args[0] === "inspect";
   const traceRequested = args[0] === "trace";
   const evidenceRequested = args[0] === "evidence";
@@ -63,6 +65,7 @@ export async function runCLI(args) {
     onboardRequested ||
     memoryRequested ||
     traceRequested ||
+    codingEfficiencyRequested ||
     inspectRequested ||
     args[0] === "state" ||
     evidenceRequested ||
@@ -76,6 +79,10 @@ export async function runCLI(args) {
   if (onboardRequested) return onboard(args.slice(1));
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
+  if (codingEfficiencyRequested) {
+    const { codingEfficiency } = await import("./coding-efficiency.mjs");
+    return codingEfficiency(args.slice(2));
+  }
   if (inspectRequested) return inspectTask(args.slice(1));
   if (traceRequested) return traceDelivery(args.slice(1));
   if (args[0] === "state") return localState(args.slice(1));
