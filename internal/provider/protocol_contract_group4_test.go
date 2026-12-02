@@ -12,6 +12,9 @@ func (p *protocolPeer) openFixtureSession(f protocolFixture) string {
 	if f.Resume && f.Scenario != contractNoLoad {
 		method = "session/load"
 	}
+	if f.Scenario == "resume-preferred" || f.Scenario == "resume-only" || f.Scenario == "resume-rejected" || f.Scenario == "resume-wrong-id" || f.Scenario == "thinking-resume" {
+		method = "session/resume"
+	}
 	if f.Kind == "codex" {
 		method = "thread/start"
 		if f.Resume {
@@ -48,6 +51,18 @@ func (p *protocolPeer) fixtureSessionReply(f protocolFixture, params map[string]
 
 func (p *protocolPeer) acpFixtureSessionReply(f protocolFixture, params map[string]any, id string) {
 	p.require(reflect.DeepEqual(params["mcpServers"], []any{}), "mcpServers must be an array")
+	if f.Scenario == "resume-rejected" {
+		p.emit(map[string]any{"jsonrpc": "2.0", "id": p.message.ID, "error": map[string]any{"code": -32002, "message": "session is unavailable"}})
+		for p.scanner.Scan() {
+		}
+		return
+	}
+	if f.Scenario == "resume-wrong-id" {
+		p.reply(map[string]any{"sessionId": "unexpected-session"})
+		for p.scanner.Scan() {
+		}
+		return
+	}
 	p.replyACPFixtureMetadata(f, id)
 	if strings.HasPrefix(f.Scenario, "catalog-") {
 		for p.scanner.Scan() {
@@ -66,7 +81,7 @@ func (p *protocolPeer) replyACPFixtureMetadata(f protocolFixture, id string) {
 	if f.Scenario == "replay" || f.Scenario == contractEmptyLoad {
 		p.chunk("acp", "old assistant reply ")
 	}
-	if f.Scenario == contractEmptyLoad {
+	if f.Scenario == contractEmptyLoad || f.Scenario == "resume-only" {
 		p.reply(map[string]any{})
 	} else {
 		result := map[string]any{"sessionId": id, "modes": map[string]any{"currentModeId": "code", "availableModes": []any{map[string]any{"id": "ask", "name": "Ask"}, map[string]any{"id": "code", "name": "Code"}}}}

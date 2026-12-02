@@ -58,33 +58,38 @@ func (s *providerSession) configureACP(session *acpSession) error {
 	return nil
 }
 
-func (s *providerSession) initializeACP() (bool, error) {
+type acpSessionCapabilities struct {
+	Load    bool `json:"loadSession"`
+	Session struct {
+		Resume *struct{} `json:"resume"`
+	} `json:"sessionCapabilities"`
+	MCP struct {
+		HTTP bool `json:"http"`
+		SSE  bool `json:"sse"`
+	} `json:"mcpCapabilities"`
+}
+
+func (s *providerSession) initializeACP() (acpSessionCapabilities, error) {
 	var init struct {
-		Version      int `json:"protocolVersion"`
-		Capabilities struct {
-			Load bool `json:"loadSession"`
-			MCP  struct {
-				HTTP bool `json:"http"`
-				SSE  bool `json:"sse"`
-			} `json:"mcpCapabilities"`
-		} `json:"agentCapabilities"`
+		Version      int                    `json:"protocolVersion"`
+		Capabilities acpSessionCapabilities `json:"agentCapabilities"`
 	}
 	e := s.rpc.Call(s.ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{"fs": map[string]bool{"readTextFile": true, "writeTextFile": !s.input.ReadOnly}, "terminal": !s.input.ReadOnly}, "clientInfo": map[string]any{"name": "whirlwind", "version": "0.1.0"}}, &init)
 	if e != nil {
-		return false, e
+		return acpSessionCapabilities{}, e
 	}
 	if init.Version != 1 {
-		return false, fmt.Errorf("unsupported ACP protocol version: %d", init.Version)
+		return acpSessionCapabilities{}, fmt.Errorf("unsupported ACP protocol version: %d", init.Version)
 	}
 	for _, raw := range s.nativeServers {
 		if server, ok := raw.(map[string]any); ok {
 			kind, _ := server["type"].(string)
 			if kind == "http" && !init.Capabilities.MCP.HTTP || kind == "sse" && !init.Capabilities.MCP.SSE {
-				return false, fmt.Errorf("cursor ACP does not expose required %s MCP transport; reconnect through supported local MCP configuration", kind)
+				return acpSessionCapabilities{}, fmt.Errorf("cursor ACP does not expose required %s MCP transport; reconnect through supported local MCP configuration", kind)
 			}
 		}
 	}
-	return init.Capabilities.Load, nil
+	return init.Capabilities, nil
 }
 
 func (s *providerSession) recordACPConfig(options []acpConfigOption, legacyModel string) {
@@ -110,29 +115,39 @@ func (s *providerSession) recordACPConfig(options []acpConfigOption, legacyModel
 
 func (s *providerSession) openACPSession() (acpSession, error) {
 	var session acpSession
-	load, err := s.initializeACP()
+	caps, err := s.initializeACP()
 	if err != nil {
 		return session, err
 	}
-	if s.input.SessionID != "" && !load {
-		return session, errors.New("unsupported ACP session resume: loadSession is false")
-	}
-	if s.input.SessionID != "" {
-		session.ID = s.input.SessionID
-		s.replaying.Store(true)
-		err = s.rpc.Call(s.ctx, "session/load", map[string]any{"sessionId": session.ID, "cwd": s.input.CWD, "mcpServers": s.mcpServers()}, &session)
-		s.replaying.Store(false)
-		s.mu.Lock()
-		s.output.Text = ""
-		s.mu.Unlock()
-	} else {
+	if s.input.SessionID == "" {
 		err = s.rpc.Call(s.ctx, "session/new", map[string]any{"cwd": s.input.CWD, "mcpServers": s.mcpServers()}, &session)
+	} else {
+		session.ID = s.input.SessionID
+		params := map[string]any{"sessionId": session.ID, "cwd": s.input.CWD, "mcpServers": s.mcpServers()}
+		switch {
+		case caps.Session.Resume != nil:
+			// ACP resume reconnects without streaming the full stored history.
+			err = s.rpc.Call(s.ctx, "session/resume", params, &session)
+		case caps.Load:
+			s.replaying.Store(true)
+			err = s.rpc.Call(s.ctx, "session/load", params, &session)
+			s.replaying.Store(false)
+			s.mu.Lock()
+			s.output.Text = ""
+			s.messageID = ""
+			s.mu.Unlock()
+		default:
+			return session, errors.New("unsupported ACP session resume: provider advertises neither session/resume nor session/load")
+		}
 	}
 	if err != nil {
 		return session, err
 	}
 	if session.ID == "" {
 		return session, errors.New("ACP returned empty session ID")
+	}
+	if s.input.SessionID != "" && session.ID != s.input.SessionID {
+		return session, errors.New("ACP returned a different session ID when reconnecting")
 	}
 	return session, nil
 }
