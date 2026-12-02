@@ -48,6 +48,17 @@ def check_install(archive, scratch):
         )
         return result.stdout, result.stderr
 
+    evidence = scratch / "coding-evidence.json"
+    evidence_input = '{"version":1,"attempts":[]}\n'
+    evidence.write_text(evidence_input, encoding="utf-8")
+    file_output, file_error = run(entry, "eval", "coding-efficiency", evidence.name)
+    stdin_output, stdin_error = run(entry, "eval", "coding-efficiency", "-", stdin=evidence_input)
+    report = json.loads(file_output)
+    assert report["attempts"] == [] and report["summary"]["attempts"] == 0
+    assert json.loads(stdin_output) == report and not (file_error or stdin_error)
+    assert evidence.read_text(encoding="utf-8") == evidence_input and not data.exists()
+    print("PASS bundled Coding efficiency evaluator read a file and stdin without Go", flush=True)
+
     project = scratch / "release-project"
     project.mkdir()
 
