@@ -50,7 +50,13 @@ func validRoleQueue(queue string) bool {
 }
 
 func (e *Engine) requestRoleHead(ctx context.Context, queue string) (RoleQueueAdmission, error) {
-	records, err := e.Store.List(ctx, "execution_plans")
+	var stages []string
+	for stage, role := range roleQueuesByStage {
+		if role == queue {
+			stages = append(stages, stage)
+		}
+	}
+	records, err := e.Store.ListExecutionPlanCandidates(ctx, stages)
 	if err != nil {
 		return RoleQueueAdmission{}, err
 	}

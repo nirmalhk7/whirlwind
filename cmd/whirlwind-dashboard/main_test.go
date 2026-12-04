@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,6 +109,11 @@ func TestDashboardRestoresHistoryAndCurrentDecisionsOnlineAndOffline(t *testing.
 
 	server := startDashboardFixtureServer(t, data, control.SupervisorDispatcher{DB: db.DB})
 	assertDashboardHistory(t, ctx, data, "online")
+	alias := filepath.Join(t.TempDir(), "state alias")
+	if err := os.Symlink(data, alias); err != nil {
+		t.Fatal(err)
+	}
+	assertDashboardHistory(t, ctx, alias, "online")
 	if err := server.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +260,46 @@ func TestDashboardEventPaginationRetainsLaterEvents(t *testing.T) {
 	}
 	if last.ID <= 100 {
 		t.Fatalf("online event cursor stopped before later history: %d", last.ID)
+	}
+}
+
+func TestDashboardOnlineSnapshotPreservesFullRangeCursorsAndRawJSON(t *testing.T) {
+	const count = 102
+	const firstID int64 = math.MaxInt64 - count + 1
+	const raw = `{"unsigned":18446744073709551615,"signed":-9223372036854775808,"decimal":1.2300,"escaped":"\u0041"}`
+	ctx := context.Background()
+	data, db := openDashboardFixture(t)
+	const history = "WITH RECURSIVE history(id) AS (VALUES(?) UNION ALL SELECT id+1 FROM history WHERE id<?) "
+	for _, statement := range []string{
+		`INSERT INTO resources(rowid,kind,id,version,data,updated_at)
+		  SELECT id,'verification','check-' || id,1,?,'' FROM history`,
+		`INSERT INTO events(id,kind,resource_id,data,created_at)
+		  SELECT id,'verification','check-' || id,?,'' FROM history`,
+	} {
+		if _, err := db.DB.ExecContext(ctx, history+statement, firstID, int64(math.MaxInt64), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startDashboardFixtureServer(t, data, control.SupervisorDispatcher{DB: db.DB})
+
+	snapshot, err := loadSnapshot(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, events := snapshot["verification"], snapshot["events"]
+	if !supervisorOnline(snapshot) || len(records) != count || len(events) != count {
+		t.Fatalf("online=%t records=%d events=%d, want online and %d of each", supervisorOnline(snapshot), len(records), len(events), count)
+	}
+	for i, record := range records {
+		id := firstID + int64(i)
+		checkID := fmt.Sprintf("check-%d", id)
+		if record.CreatedOrder != id || record.ID != checkID || string(record.Data) != raw {
+			t.Fatalf("record %d lost cursor or raw content: %+v", id, record)
+		}
+		want := fmt.Sprintf(`{"id":%d,"kind":"verification","resource_id":%q,"data":%s,"created_at":""}`, id, checkID, raw)
+		if event := events[i]; event.ID != fmt.Sprint(id) || string(event.Data) != want {
+			t.Fatalf("event %d lost cursor or raw content: %s", id, event.Data)
+		}
 	}
 }
 

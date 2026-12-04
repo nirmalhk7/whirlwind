@@ -49,8 +49,8 @@ type onboardingFixture struct {
 // Keeps Git, SQLite, HTTP handlers, routing, and ProcessAdapter real; substitutes remote services only.
 func newOnboardingFixture(t *testing.T, preferred string) onboardingFixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
+	ctx, finishSetup := context.WithTimeout(t.Context(), time.Minute)
+	defer finishSetup()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	mustSeedTerminal(t, os.Mkdir(repo, 0700))
@@ -61,7 +61,7 @@ func newOnboardingFixture(t *testing.T, preferred string) onboardingFixture {
 		cmd := exec.CommandContext(ctx, realGit, args...)
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
+			t.Fatalf("prepare onboarding Git fixture (%v): %v: %s", args, err, out)
 		}
 	}
 	git("init", "-b", "main")
@@ -143,8 +143,8 @@ esac
 	ideation := model.AgentConfig{Role: "ideate", Chain: []model.AgentChoice{{Provider: preferred, Model: onboardingModelID}}}
 	mustSeedTerminal(t, s.Put(ctx, "agents", "ideate", ideation, 0))
 	server := httpapi.New(s, workflow.New(s, github.CLI{}, filepath.Join(root, "work")), "fixture-secret")
-	server.Context = ctx
-	return onboardingFixture{server, repo, ctx}
+	server.Context = t.Context()
+	return onboardingFixture{server, repo, server.Context}
 }
 
 func writeFixtureFile(t *testing.T, path, text string, mode os.FileMode) {
@@ -160,16 +160,18 @@ func quoteFixtureShell(value string) string {
 
 func (f onboardingFixture) request(t *testing.T, method, path string, body any, status int) []byte {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(f.ctx, 30*time.Second)
+	defer cancel()
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(method, "http://localhost/api/v1"+path, bytes.NewReader(encoded)).WithContext(f.ctx)
+	request := httptest.NewRequest(method, "http://localhost/api/v1"+path, bytes.NewReader(encoded)).WithContext(ctx)
 	request.Header.Set("Idempotency-Key", store.ID())
 	response := httptest.NewRecorder()
 	f.server.Handler().ServeHTTP(response, request)
 	if response.Code != status {
-		t.Fatalf("%s %s: %d %s", method, path, response.Code, response.Body)
+		t.Fatalf("onboarding request %s %s: got %d, want %d (request context: %v): %s", method, path, response.Code, status, ctx.Err(), response.Body)
 	}
 	return response.Body.Bytes()
 }

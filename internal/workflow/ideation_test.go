@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -186,34 +187,52 @@ func TestGenerationUsesOnePinnedGitWorktreeWithoutNoveltyJudge(t *testing.T) {
 	}
 }
 
-func TestIdeationPublishesHistoricalFingerprintMatchWithoutComparison(t *testing.T) {
-	prepared := prepareNoveltyTest(t, nil)
+func TestIdeationLaterRunSkipsRepeatsAndKeepsDistinctDraft(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
 	ctx := context.Background()
-	candidate := prepared.fixture.batch[2]
-	fingerprint := model.ProposalFingerprint(prepared.project.ID, candidate.Problem, candidate.Mechanism, candidate.Components)
-	historical := model.Proposal{ID: "historical-fingerprint-match", ProjectID: prepared.project.ID, Category: candidate.Category, Problem: candidate.Problem, Mechanism: candidate.Mechanism, Components: candidate.Components, Fingerprint: fingerprint, Title: "Previously recorded idea", Description: candidate.Description, Status: "implemented"}
-	if err := prepared.engine.Store.RecordProposalRejection(ctx, historical, "historical record retained"); err != nil {
-		t.Fatal(err)
+	requireWorkflowSuccess(t, f.engine.Ideate(ctx, f.project, "2026-10-12"))
+	batch := ideaBatch(t)
+	batch[0].Title = "Renamed earlier idea"
+	batch[0].Problem = strings.ToUpper(batch[0].Problem) + "!"
+	batch[1].Problem = "Library catalog scans reread unchanged book records"
+	batch[1].Mechanism = "Cache book records by the last catalog update"
+	batch[1].Components = []string{"internal/catalog"}
+	f.fixture.batch = batch
+
+	// A new committed revision makes discovery run again. It does not change
+	// the exact idea fingerprints or bypass the project history.
+	if output, err := exec.Command("git", "-C", f.project.Path, "commit", "--allow-empty", "-m", "Refresh catalog fixture").CombinedOutput(); err != nil {
+		t.Fatalf("commit fixture: %s: %v", output, err)
 	}
-	if err := prepared.engine.Ideate(ctx, prepared.project, "2026-10-13"); err != nil {
-		t.Fatalf("historical fingerprint match blocked ideation: %v", err)
+	err := f.engine.Ideate(ctx, f.project, "2026-10-13")
+	if !errors.Is(err, errIncompleteIdeation) {
+		t.Fatalf("mixed batch should retain a partial result: %v", err)
 	}
-	ideas, err := prepared.engine.Store.List(ctx, "ideas")
-	if err != nil || len(ideas) != 4 {
-		t.Fatalf("generated ideas not published: count=%d err=%v", len(ideas), err)
+	ctx = context.WithValue(ctx, freshDiscoveryKey{}, true)
+	if err := f.engine.Ideate(ctx, f.project, "2026-10-14"); !errors.Is(err, errIncompleteIdeation) {
+		t.Fatalf("all-repeat batch should retain an empty result: %v", err)
 	}
-	var matching *model.Idea
+	ideas, err := f.engine.Store.List(ctx, "ideas")
+	requireWorkflowSuccess(t, err)
+	if len(ideas) != 5 {
+		t.Fatalf("want four original drafts and one distinct draft, got %d", len(ideas))
+	}
+	var retainedDistinct bool
 	for _, record := range ideas {
-		idea, decodeErr := store.Decode[model.Idea](record)
-		if decodeErr != nil {
-			t.Fatal(decodeErr)
-		}
-		if idea.Direction == candidate.Category {
-			matching = &idea
+		idea, err := store.Decode[model.Idea](record)
+		requireWorkflowSuccess(t, err)
+		retainedDistinct = retainedDistinct || idea.Why == batch[1].Problem
+		if idea.Title == batch[0].Title || idea.DecisionStatus != "draft" || idea.NoveltyMethod != model.IdeaExactFingerprintMethod || idea.NoveltyOutcome != "distinct" {
+			t.Fatalf("incorrect exact comparison or draft state: %+v", idea)
 		}
 	}
-	if matching == nil || matching.NoveltyMethod != "not_checked" || matching.NoveltyOutcome != "deferred" {
-		t.Fatalf("generated comparison state is inaccurate: %+v", matching)
+	if !retainedDistinct {
+		t.Fatal("later run lost the distinct catalog idea")
+	}
+	var rejected int
+	err = f.engine.Store.DB.QueryRow("SELECT count(*) FROM idea_candidates WHERE status='rejected' AND reason LIKE 'exact fingerprint%'").Scan(&rejected)
+	if err != nil || rejected == 0 {
+		t.Fatalf("missing durable duplicate rejection: %d, %v", rejected, err)
 	}
 }
 

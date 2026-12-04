@@ -82,7 +82,7 @@ func prepareSandboxCommand(command []string, profile Profile) (string, []string,
 		// in OpenShell's Linux image. Pass the configured launch name to that image.
 		target = command[0]
 	} else {
-		target, err = commandTarget(command[0])
+		target, err = ResolveCommandTarget(command[0])
 		if err != nil {
 			return "", nil, err
 		}
@@ -168,7 +168,8 @@ func sandboxRuntime(profile Profile) (string, string, error) {
 	return node, launcher, nil
 }
 
-func commandTarget(name string) (string, error) {
+// ResolveCommandTarget resolves the executable used by a host-native command.
+func ResolveCommandTarget(name string) (string, error) {
 	target, err := exec.LookPath(name)
 	if err != nil {
 		return "", err

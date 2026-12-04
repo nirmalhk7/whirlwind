@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
@@ -36,9 +38,10 @@ func TestConfiguredAgentUsesOrderedProviderModelsAndPreservesWork(t *testing.T) 
 		t.Fatal(err)
 	}
 	project.Policy.Providers = []string{"outside", "fallback", "primary"}
-	var calls []string
+	var calls, prompts []string
 	e.Adapter = func(p model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
+			prompts = append(prompts, in.Prompt)
 			return orderedFallbackOutput(t, p, in, cwd, &calls)
 		})
 	}
@@ -46,6 +49,10 @@ func TestConfiguredAgentUsesOrderedProviderModelsAndPreservesWork(t *testing.T) 
 	if err != nil || out.Text != "completed" || !reflect.DeepEqual(calls, []string{"primary:model-one", "fallback:model-two"}) {
 		t.Fatalf("ordered chain lost: %v %+v %v", calls, out, err)
 	}
+	if len(prompts) != 2 || prompts[0] != prompts[1] {
+		t.Fatal("fallback changed the bounded prompt")
+	}
+	assertAttemptContextPack(t, e.Store, out.AttemptID, prompts[1])
 	record, err := e.Store.Get(ctx, "providers", "primary")
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +60,35 @@ func TestConfiguredAgentUsesOrderedProviderModelsAndPreservesWork(t *testing.T) 
 	p, err := store.Decode[model.Provider](record)
 	if err != nil || p.Quota != "exhausted" {
 		t.Fatalf("quota not retained: %+v %v", p, err)
+	}
+}
+
+func assertAttemptContextPack(t *testing.T, database *store.Store, attemptID, prompt string) {
+	t.Helper()
+	ctx := t.Context()
+	record, err := database.Get(ctx, "sessions", attemptID)
+	requireWorkflowSuccess(t, err)
+	var attempt struct {
+		ContextPackKey string `json:"context_pack_key"`
+		PromptArtifact string `json:"prompt_artifact"`
+	}
+	requireWorkflowSuccess(t, json.Unmarshal(record.Data, &attempt))
+	if attempt.ContextPackKey == "" {
+		t.Fatal("fallback attempt has no persisted context pack key")
+	}
+	packRecord, err := database.Get(ctx, "context_packs", attempt.ContextPackKey)
+	requireWorkflowSuccess(t, err)
+	var saved struct {
+		Pack ctxengine.ContextPack `json:"pack"`
+	}
+	requireWorkflowSuccess(t, json.Unmarshal(packRecord.Data, &saved))
+	if saved.Pack.ID != model.Fingerprint([]byte(prompt)) || saved.Pack.EstimatedTokens != len(prompt) {
+		t.Fatal("persisted context pack does not identify the fallback prompt")
+	}
+	_, payload, err := database.Artifact(ctx, attempt.PromptArtifact)
+	requireWorkflowSuccess(t, err)
+	if string(payload) != prompt {
+		t.Fatal("captured prompt differs from what the fallback adapter received")
 	}
 }
 

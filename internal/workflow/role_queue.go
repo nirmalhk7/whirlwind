@@ -16,18 +16,18 @@ const (
 	FinalizerQueue = "finalizer_tasks"
 )
 
+var roleQueuesByStage = map[string]string{
+	"planning":   PlannerQueue,
+	"plan_ready": PlannerQueue,
+	"coding":     CodingQueue,
+	"repair":     CodingQueue,
+	"review":     ReviewerQueue,
+	"publishing": FinalizerQueue,
+	"submitting": FinalizerQueue,
+}
+
 func roleQueue(stage string) string {
-	switch stage {
-	case "planning", "plan_ready":
-		return PlannerQueue
-	case "coding", "repair":
-		return CodingQueue
-	case "review":
-		return ReviewerQueue
-	case "publishing", "submitting":
-		return FinalizerQueue
-	}
-	return ""
+	return roleQueuesByStage[stage]
 }
 
 type RoleWork struct {

@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -57,38 +55,16 @@ func (d *Dashboard) viewMessage(index int) {
 }
 
 func (d *Dashboard) viewSavedMessage(index int) {
-	if index < 0 || index >= len(d.inboxMessages) {
+	if index < 0 || index >= len(d.inboxMessages) || d.inboxMessages[index] == "" {
 		return
 	}
-	file, err := os.CreateTemp("", "whirlwind-message-*.txt")
-	if err != nil {
-		d.status.SetText("Whirlwind | cannot open message: " + err.Error())
-		return
-	}
-	defer d.removeEditorFile(file.Name())
-	_, err = file.WriteString(d.inboxMessages[index])
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		if !d.Suspend(func() {
-			command := exec.Command("vim", "-R", "--", file.Name())
-			command.Stdin = os.Stdin
-			command.Stdout = os.Stdout
-			command.Stderr = os.Stderr
-			err = command.Run()
-		}) {
-			err = fmt.Errorf("terminal cannot be suspended")
-		}
-	}
-	if err != nil {
+	if err := d.viewVim(d.inboxMessages[index], "whirlwind-message-*.txt", "text"); err != nil {
 		d.status.SetText("Whirlwind | Vim failed: " + err.Error())
 	}
 }
 
 func (d *Dashboard) showKeyboardHelp() {
-	view := tview.NewTextView().SetScrollable(true).SetText(strings.ReplaceAll(keyboardShortcuts, " | ", "\n") + "\n\nVim: :wq submits; unchanged cancels.\nRun logs: Esc or Ctrl-C returns to dashboard.")
+	view := tview.NewTextView().SetScrollable(true).SetText(strings.ReplaceAll(keyboardShortcuts, " | ", "\n") + "\n\nVim: :wq keeps edits; :cq cancels. Review decisions use separate controls.\nRun logs: Esc or Ctrl-C returns to dashboard.")
 	view.SetBorder(true).SetTitle(" Keyboard instructions · Esc to close ")
 	d.modal = view
 	d.SetRoot(view, true).SetFocus(view)

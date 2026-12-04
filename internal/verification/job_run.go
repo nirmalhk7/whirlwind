@@ -336,22 +336,24 @@ func (r *jobRunner) acceptQltyIdentity(result *JobResult, output []byte, runtime
 		hash, err := hashQualityTree(expected.ToolRuntimePath)
 		if err != nil || hash != expected.ToolRuntimeHash {
 			result.Passed, result.Status = false, "error"
-			result.Error = "approved Qlty scanner runtime changed during candidate execution"
+			result.Error = "approved Qlty scanner runtime changed during candidate execution. Rerun project setup and approval"
+			return
 		}
 	}
 	identity, err := captureQualityIdentityWithCatalog(string(output), runtimeDir, evidence.executable, quality, evidence.binaryHash, evidence.catalogHash)
-	switch {
-	case result.Status == "error":
-		// Preserve the integrity error recorded above.
-	case err != nil:
+	if err != nil {
 		result.Passed, result.Status = false, "error"
-		result.Error = "quality runtime identity unavailable: " + err.Error()
-	case expected != nil && !model.SameQualityIdentity(expected, identity):
-		result.Passed, result.Status = false, "error"
-		result.Error = "quality runtime identity changed; rerun project setup and approval"
-	default:
-		result.QualityIdentity = identity
+		result.Error = qualityIdentityFailure(err, result.Error)
+		return
 	}
+	if expected != nil {
+		if err := model.CompareQualityIdentity(expected, identity); err != nil {
+			result.Passed, result.Status = false, "error"
+			result.Error = fmt.Sprintf("quality runtime identity changed (%s). Rerun project setup and approval", err)
+			return
+		}
+	}
+	result.QualityIdentity = identity
 }
 
 func (r *jobRunner) blockedCommandReason(index int, command JobCommand, byName map[string]JobResult) string {

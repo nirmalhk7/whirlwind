@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,9 +16,16 @@ import (
 	"whirlwind/internal/model"
 )
 
-const metadataExitArgument = "whirlwind-metadata-exit"
+const (
+	metadataExitArgument = "whirlwind-metadata-exit"
+	metadataReadyMarker  = "whirlwind-initialize-received"
+	metadataExitMarker   = "whirlwind-exit-requested"
+)
 
 func TestACPMetadataEarlyExitHasSelectedProfileGuidance(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native ACP metadata execution requires macOS")
+	}
 	for _, tc := range []struct{ profile, guidance, credential string }{
 		{"codex", "codex-acp", "CODEX_API_KEY"},
 		{"claude", "claude-agent-acp", "CLAUDE_CODE_OAUTH_TOKEN"},
@@ -40,16 +49,67 @@ func TestACPMetadataEarlyExitHasSelectedProfileGuidance(t *testing.T) {
 
 func assertMetadataFailureGuidance(t *testing.T, p model.Provider, operation string, hints []string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err := metadataProbeFailure(ctx, p, t.TempDir(), t.TempDir(), operation)
+	err := observeMetadataFixtureExit(t, p, operation)
 	var transport *TransportError
-	if err == nil || !errors.As(err, &transport) || ClassifyFailure(err) != FailureTransient {
+	if !errors.As(err, &transport) || ClassifyFailure(err) != FailureTransient {
 		t.Fatalf("early exit lost transport failure semantics: %v", err)
 	}
 	for _, hint := range append([]string{p.ID}, hints...) {
 		if !strings.Contains(err.Error(), hint) {
 			t.Errorf("early exit lacks selected profile guidance %q: %v", hint, err)
+		}
+	}
+}
+
+func observeMetadataFixtureExit(t *testing.T, p model.Provider, operation string) error {
+	t.Helper()
+	// Native nono gives each child a writable tmp directory in its own scratch
+	// root. Observe that marker from the host without granting workspace writes.
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("WHIRLWIND_EXECUTION_LAUNCHER", "")
+	cwd, registry := t.TempDir(), t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result <- metadataProbeFailure(ctx, p, cwd, registry, operation)
+	}()
+	defer func() { cancel(); <-done }()
+	marker := filepath.Join(tmp, "whirlwind-nono-state-*", "tmp", metadataReadyMarker)
+	phase := "wait for fixture to receive initialize"
+	deadline := time.NewTimer(time.Minute)
+	defer deadline.Stop()
+	ticks := time.NewTicker(10 * time.Millisecond)
+	defer ticks.Stop()
+	initialized := false
+	for {
+		select {
+		case err := <-result:
+			if !initialized {
+				t.Fatalf("ACP fixture exited before initialization readiness: %v", err)
+			}
+			return err
+		case <-deadline.C:
+			t.Fatalf("ACP metadata %s: %s timed out", operation, phase)
+		case <-ticks.C:
+			if initialized {
+				continue
+			}
+			matches, err := filepath.Glob(marker)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(matches) != 1 {
+				continue
+			}
+			initialized = true
+			phase = "classify controlled fixture exit after initialize"
+			deadline.Reset(10 * time.Second)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(matches[0]), metadataExitMarker), nil, 0600); err != nil {
+				t.Fatalf("release ACP fixture after initialization readiness: %v", err)
+			}
 		}
 	}
 }
@@ -64,6 +124,9 @@ func metadataProbeFailure(ctx context.Context, p model.Provider, cwd, registry, 
 }
 
 func TestACPMetadataGuidanceCannotChangeFailureClassification(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native ACP metadata execution requires macOS")
+	}
 	installProtocolOpenShell(t)
 	executable, err := os.Executable()
 	if err != nil {
@@ -71,10 +134,8 @@ func TestACPMetadataGuidanceCannotChangeFailureClassification(t *testing.T) {
 	}
 	for _, alias := range []string{"unauthorized", "unsupported"} {
 		t.Run(alias, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
 			p := model.Provider{ID: alias, Kind: "acp", ACPProfile: "codex", Command: []string{executable, "-test.run=^TestACPMetadataEarlyExitHelper$", "--", metadataExitArgument}}
-			failure := metadataProbeFailure(ctx, p, t.TempDir(), t.TempDir(), "catalog")
+			failure := observeMetadataFixtureExit(t, p, "catalog")
 			if failure == nil || ClassifyFailure(failure) != FailureTransient {
 				t.Fatalf("provider alias changed a transient early exit classification: %v", failure)
 			}
@@ -93,6 +154,23 @@ func TestACPMetadataEarlyExitHelper(t *testing.T) {
 	var request Message
 	if err := json.NewDecoder(os.Stdin).Decode(&request); err != nil || request.Method != "initialize" {
 		os.Exit(2)
+	}
+	if err := os.WriteFile(filepath.Join(os.TempDir(), metadataReadyMarker), nil, 0600); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	// Keep the scratch directory alive until the parent observes readiness.
+	deadline := time.Now().Add(time.Minute)
+	for {
+		_, err := os.Stat(filepath.Join(os.TempDir(), metadataExitMarker))
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) || time.Now().After(deadline) {
+			_, _ = fmt.Fprintln(os.Stderr, "fixture did not receive exit request:", err)
+			os.Exit(2)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	_, _ = fmt.Fprintln(os.Stderr, "fixture stopped before ACP initialization")
 	os.Exit(1)

@@ -55,3 +55,59 @@ func flightLabel(value string) string {
 	}
 	return store.RedactText(value)
 }
+
+func (s *Server) inspectDeliveryEvidence(ctx context.Context, command LocalCommand) (json.RawMessage, error) {
+	var query struct {
+		Commit string `json:"commit"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(command.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&query); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return nil, errors.New("expected a single evidence export request")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	bundle, err := s.Engine.ExportDeliveryEvidence(ctx, command.PlanID, command.ExpectedVersion, query.Commit)
+	if err != nil {
+		return nil, errors.New("could not read saved delivery evidence")
+	}
+	return json.Marshal(bundle)
+}
+
+func (s *Server) inspectPatchScope(ctx context.Context, command LocalCommand) (json.RawMessage, error) {
+	var query struct {
+		Commit string `json:"commit"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(command.Payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&query); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
+		return nil, errors.New("expected a single patch scope request with a full commit")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	report, err := s.Engine.InspectPatchScope(ctx, command.PlanID, command.ExpectedVersion, query.Commit)
+	if err != nil {
+		return nil, errors.New("could not inspect the saved patch scope evidence")
+	}
+	redactPatchScope(&report)
+	body, err := json.Marshal(report)
+	if len(body) > 512<<10 {
+		report.Status, report.Reason = "unavailable", "scope_output_limit"
+		report.Paths = []model.PatchScopePath{}
+		return json.Marshal(report)
+	}
+	return body, err
+}
+
+func redactPatchScope(report *model.PatchScopeReport) {
+	report.ApprovedHash = flightLabel(report.ApprovedHash)
+	report.ReviewID = flightLabel(report.ReviewID)
+	report.VerificationID = flightLabel(report.VerificationID)
+	for i := range report.Paths {
+		row := &report.Paths[i]
+		row.Path = store.RedactText(row.Path)
+		for j := range row.Criteria {
+			row.Criteria[j].ID = flightLabel(row.Criteria[j].ID)
+		}
+	}
+}

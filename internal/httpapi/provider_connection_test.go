@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,8 +18,8 @@ import (
 )
 
 type connectivityAdapter struct {
-	release <-chan struct{}
-	fail    bool
+	release  <-chan struct{}
+	scenario string
 }
 
 func (a connectivityAdapter) Run(ctx context.Context, in provider.Input, hooks provider.Hooks) (provider.Output, error) {
@@ -27,16 +28,20 @@ func (a connectivityAdapter) Run(ctx context.Context, in provider.Input, hooks p
 		return provider.Output{}, ctx.Err()
 	case <-a.release:
 	}
-	if a.fail {
+	if a.scenario == "auth" {
 		return provider.Output{}, errors.New("authentication required")
 	}
-	return provider.Output{Text: "Hello World", SessionID: "connection-one"}, nil
+	if a.scenario == "wrong" {
+		return provider.Output{Text: "I cannot answer.", SessionID: "connection-one"}, nil
+	}
+	marker, _, _ := strings.Cut(strings.TrimPrefix(in.Prompt, "Reply with exactly "), ".")
+	return provider.Output{Text: marker, SessionID: "connection-one"}, nil
 }
 
 func TestProviderConnectionQueuesAndPersistsResult(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(map[bool]string{false: "reply", true: "failure"}[fail], func(t *testing.T) {
-			runProviderConnectionScenario(t, fail)
+	for _, scenario := range []string{"reply", "auth", "wrong"} {
+		t.Run(scenario, func(t *testing.T) {
+			runProviderConnectionScenario(t, scenario)
 		})
 	}
 }
@@ -67,7 +72,7 @@ type connectionTestResult struct {
 	SessionID                    string `json:"session_id"`
 }
 
-func runProviderConnectionScenario(t *testing.T, fail bool) {
+func runProviderConnectionScenario(t *testing.T, scenario string) {
 	t.Helper()
 	fixture := openshell.Install(t)
 	t.Setenv("WHIRLWIND_OPENSHELL_CLI", fixture.Binary)
@@ -81,7 +86,7 @@ func runProviderConnectionScenario(t *testing.T, fail bool) {
 	}
 	s.Context = ctx
 	release := make(chan struct{})
-	s.Engine.Adapter = func(model.Provider) provider.Adapter { return connectivityAdapter{release, fail} }
+	s.Engine.Adapter = func(model.Provider) provider.Adapter { return connectivityAdapter{release, scenario} }
 	p := model.Provider{ID: "chosen", Name: "Chosen", Kind: "acp", Command: []string{"fixture"}}
 	if err := s.Store.Put(ctx, "providers", p.ID, p, 0); err != nil {
 		t.Fatal(err)
@@ -90,7 +95,7 @@ func runProviderConnectionScenario(t *testing.T, fail bool) {
 	_, result := pendingConnectionTest(t, s, ctx, operationID, p.ID)
 	close(release)
 	result = awaitConnectionTest(t, s, ctx, operationID, result)
-	assertConnectionTestOutcome(t, result, fail)
+	assertConnectionTestOutcome(t, result, scenario)
 }
 
 func queueConnectionTest(t *testing.T, s *Server) string {
@@ -157,13 +162,17 @@ func awaitConnectionTest(t *testing.T, s *Server, ctx context.Context, operation
 	return result
 }
 
-func assertConnectionTestOutcome(t *testing.T, result connectionTestResult, fail bool) {
+func assertConnectionTestOutcome(t *testing.T, result connectionTestResult, scenario string) {
 	t.Helper()
-	if fail {
+	if scenario == "auth" {
 		if result.Stage != "failed" || result.Error != "authentication required" {
 			t.Fatalf("failure missing: %+v", result)
 		}
-	} else if result.Stage != "complete" || result.Text != "Hello World" || result.SessionID != "connection-one" {
+	} else if scenario == "wrong" {
+		if result.Stage != "failed" || !strings.Contains(result.Error, "did not return the verification code") || result.Text != "I cannot answer." || result.SessionID != "connection-one" {
+			t.Fatalf("wrong reply reported as successful: %+v", result)
+		}
+	} else if result.Stage != "complete" || !strings.HasPrefix(result.Text, "WW_") || len(result.Text) != 27 || result.SessionID != "connection-one" {
 		t.Fatalf("reply missing: %+v", result)
 	}
 }

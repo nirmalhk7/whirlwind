@@ -6,9 +6,10 @@ import (
 	"github.com/rivo/tview"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/store"
 )
 
-func (d *Dashboard) refreshInbox() {
+func (d *Dashboard) refreshInbox(ideas map[string]*model.Record) {
 	selected := d.inbox.GetCurrentItem()
 	ideaSelected := selected < d.inboxIdeaCount
 	d.inboxIdeaCount = len(d.directionRows)
@@ -16,44 +17,58 @@ func (d *Dashboard) refreshInbox() {
 		selected = d.directions.GetCurrentItem()
 	}
 	d.updating = true
-	defer func() { d.updating = false }()
+	defer func() {
+		if selected < d.inbox.GetItemCount() {
+			d.inbox.SetCurrentItem(selected)
+		}
+		d.updating = false
+	}()
 	d.inbox.Clear()
 	d.inboxTaskIDs = nil
 	d.inboxMessages = nil
 	d.setupNotice = nil
-	for i := range d.directionRows {
+	for i, direction := range d.directionRows {
 		label, _ := d.directions.GetItemText(i)
-		kind := "directions"
-		if _, _, ok := d.ideaRecord(d.directionRows[i].ID); ok {
-			kind = "ideas"
+		var timestamp, message string
+		if record := ideas[direction.ID]; record != nil {
+			idea, err := store.Decode[model.Idea](*record)
+			if err == nil && idea.ProjectID == d.projectID {
+				timestamp, message = savedInboxTimestamp(record.UpdatedAt), ideaDetails(idea)
+			}
 		}
-		d.inbox.AddItem(d.recordTimestamp(kind, d.directionRows[i].ID)+" · "+label, "", 0, nil)
+		if timestamp == "" {
+			timestamp, message = d.recordTimestamp("directions", direction.ID), directionRationale(direction)
+		}
+		d.inbox.AddItem(timestamp+" · "+label, "", 0, nil)
 		d.inboxTaskIDs = append(d.inboxTaskIDs, "")
-		d.inboxMessages = append(d.inboxMessages, messageText(d.directionRows[i]))
+		d.inboxMessages = append(d.inboxMessages, message)
 	}
 	d.addProjectSetupNotice()
 	notices, err := decodeRecords[model.Notification](d.snapshot["inbox"])
 	if err != nil {
-		d.inbox.AddItem("Cannot read inbox: "+tview.Escape(err.Error()), "", 0, nil)
+		d.addInboxReadError("inbox", err)
 		return
 	}
 	questions, err := decodeRecords[model.QuestionSet](d.snapshot["questions"])
 	if err != nil {
-		d.inbox.AddItem("Cannot read questions: "+tview.Escape(err.Error()), "", 0, nil)
+		d.addInboxReadError("questions", err)
 		return
 	}
 	permissions, err := decodeRecords[inboxPermission](d.snapshot["permissions"])
 	if err != nil {
-		d.inbox.AddItem("Cannot read permissions: "+tview.Escape(err.Error()), "", 0, nil)
+		d.addInboxReadError("permissions", err)
 		return
 	}
 	d.addNotices(notices, questions, permissions)
-	if selected < d.inbox.GetItemCount() {
-		d.inbox.SetCurrentItem(selected)
-	}
 	if d.inbox.GetItemCount() == 0 {
 		d.inbox.AddItem("No inbox items", "", 0, nil)
 	}
+}
+
+func (d *Dashboard) addInboxReadError(kind string, err error) {
+	d.inbox.AddItem("Cannot read "+kind+": "+tview.Escape(err.Error()), "", 0, nil)
+	d.inboxTaskIDs = append(d.inboxTaskIDs, "")
+	d.inboxMessages = append(d.inboxMessages, "")
 }
 
 func agentRoleLabel(role string) string {
@@ -100,12 +115,7 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 func (d *Dashboard) openInboxTask(taskID string) {
 	for index, task := range d.planRows {
 		if task.ID == taskID {
-			d.plans.SetCurrentItem(index)
-			d.selectPlan(index, "", "", 0)
-			d.taskView = true
-			d.detail.SetTitle(" Task details · Esc to close ")
-			d.modal = d.detail
-			d.SetRoot(d.detail, true).SetFocus(d.detail)
+			d.openTaskDetails(index)
 			return
 		}
 	}

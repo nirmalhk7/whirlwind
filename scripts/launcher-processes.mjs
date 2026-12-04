@@ -59,22 +59,27 @@ export async function readLegacyState(stateFile) {
 
 export async function stopLegacyLauncher(stateFile, log) {
   const state = await readLegacyState(stateFile);
-  let processes = await ownedProcesses(state);
+  const processes = await ownedProcesses(state);
   if (processes.some(({ pid }) => pid === state.pid)) signal(state.pid, "SIGTERM");
   else for (const group of new Set(processes.map(({ group }) => group))) signal(-group, "SIGTERM");
+  if (!(await drainOwnedProcesses(state, processes)))
+    throw new Error(`Managed processes still running. Inspect ${log}`);
+  await rm(stateFile, { force: true });
+  console.log("Legacy Whirlwind processes stopped.");
+  return 0;
+}
+
+export async function drainOwnedProcesses(state, processes, tokenName) {
   const deadline = Date.now() + 12_000;
   while (processes.length && Date.now() < deadline) {
     await delay(100);
-    processes = await ownedProcesses(state);
+    processes = await ownedProcesses(state, tokenName);
   }
   // Recover descendants even when their supervisor was killed before graceful cleanup.
   for (const group of new Set(processes.map(({ group }) => group))) signal(-group, "SIGKILL");
   for (let attempt = 0; processes.length && attempt < 30; attempt++) {
     await delay(100);
-    processes = await ownedProcesses(state);
+    processes = await ownedProcesses(state, tokenName);
   }
-  if (processes.length) throw new Error(`Managed processes still running. Inspect ${log}`);
-  await rm(stateFile, { force: true });
-  console.log("Legacy Whirlwind processes stopped.");
-  return 0;
+  return processes.length === 0;
 }

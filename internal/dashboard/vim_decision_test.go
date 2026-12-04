@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
-	"github.com/rivo/tview"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
@@ -246,7 +245,6 @@ func TestPlanReviewVimShortcutUsesCapturedPlanAndVersion(t *testing.T) {
 	planRecord.Version = 9
 	d.Present(control.Snapshot{"projects": {record("p", model.Project{ID: "p"})}, "execution_plans": {planRecord}})
 	d.showPlanReview(plan, content, dashboardReviewedHash, 9)
-	d.modalInput(tcell.NewEventKey(tcell.KeyF6, 0, tcell.ModNone))
 	d.modalInput(tcell.NewEventKey(tcell.KeyRune, 'v', tcell.ModNone))
 	body, err := os.ReadFile(capture)
 	if err != nil || !strings.Contains(string(body), content) {
@@ -261,26 +259,5 @@ func TestPlanReviewVimShortcutUsesCapturedPlanAndVersion(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Vim revision decision was not submitted")
-	}
-}
-
-func TestPlanReviewFeedbackCanContainVWithoutOpeningVim(t *testing.T) {
-	capture := decisionVim(t, "cancel", "")
-	d := New()
-	dashboardScreen(t, d)
-	plan := model.ExecutionPlan{ID: "task", ProjectID: "p", PlanDocument: &model.PlanDocument{Path: dashboardReviewPlanPath, Hash: "hash"}}
-	d.Present(control.Snapshot{"projects": {record("p", model.Project{ID: "p"})}, "execution_plans": {record("task", plan)}})
-	d.showPlanReview(plan, exactPlanContent, "hash", 1)
-	input, ok := d.planReviewForm.GetFormItem(0).(*tview.InputField)
-	if !ok {
-		t.Fatalf("feedback field missing: %T", d.planReviewForm.GetFormItem(0))
-	}
-	d.modalInput(tcell.NewEventKey(tcell.KeyRune, 'v', tcell.ModNone))
-	input.InputHandler()(tcell.NewEventKey(tcell.KeyRune, 'v', tcell.ModNone), nil)
-	if input.GetText() != "v" {
-		t.Fatalf("typed v was not retained in feedback: %q", input.GetText())
-	}
-	if _, err := os.Stat(capture); !os.IsNotExist(err) {
-		t.Fatalf("typed feedback launched Vim unexpectedly: %v", err)
 	}
 }

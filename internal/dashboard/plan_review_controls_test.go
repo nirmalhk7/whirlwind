@@ -38,7 +38,7 @@ func TestPlanReviewShowsExactContentAndDecisionControlsAtSmallSizes(t *testing.T
 			d.showPlanReview(plan, content, dashboardHashOne, 1)
 			d.ForceDraw()
 			text := screenText(screen)
-			for _, want := range []string{dashboardReviewPlanPath, dashboardHashOne, "Version: 1", "# Exact heading [red] literal", "Second line", "Approve", "Request changes", "Reject", "Cancel"} {
+			for _, want := range []string{dashboardReviewPlanPath, dashboardHashOne, "Version: 1", "# Exact heading [red] literal", "Second line", "Feedback (Vim)", "Approve", "Request changes", "Reject", "Cancel"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("%dx%d plan review omitted %q:\n%s", size[0], size[1], want, text)
 				}
@@ -63,7 +63,7 @@ func TestPlanReviewDecisionControlsRetainHashVersionAndFeedback(t *testing.T) {
 
 func assertPlanReviewDecision(t *testing.T, action, label string, tabs int) {
 	t.Helper()
-	decisionVim(t, "cancel", "")
+	markdownVim(t)
 	d := New()
 	dashboardScreen(t, d)
 	plan := model.ExecutionPlan{ID: dashboardPlanOne, ProjectID: dashboardProjectOne, PlanDocument: &model.PlanDocument{Path: dashboardReviewPlanPath, Hash: dashboardHashOne}}
@@ -81,11 +81,12 @@ func assertPlanReviewDecision(t *testing.T, action, label string, tabs int) {
 	if !ok {
 		t.Fatalf("plan review did not expose its decision controls: %T", d.modal)
 	}
-	feedback, ok := focused.GetFormItem(0).(*tview.InputField)
-	if !ok {
-		t.Fatal("plan review feedback input is missing")
+	focused.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(p tview.Primitive) { d.SetFocus(p) })
+	select {
+	case request := <-requests:
+		t.Fatalf("saving feedback in Vim submitted a decision: %+v", request)
+	default:
 	}
-	enterPlanReviewFeedback(feedback, "please adjust the rollout")
 	focusPlanReviewAction(d, focused, tabs)
 	focused.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(p tview.Primitive) { d.SetFocus(p) })
 	request := receivePlanReviewRequest(t, requests)
@@ -93,14 +94,8 @@ func assertPlanReviewDecision(t *testing.T, action, label string, tabs int) {
 	if err := json.Unmarshal(request.Payload, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if request.Operation != dashboardPlanReviewOp || request.ProjectID != dashboardProjectOne || request.ExpectedVersion != 1 || request.ContentHash != dashboardHashOne || payload["hash"] != dashboardHashOne || payload["action"] != action || payload["feedback"] != "please adjust the rollout" {
+	if request.Operation != dashboardPlanReviewOp || request.ProjectID != dashboardProjectOne || request.ExpectedVersion != 1 || request.ContentHash != dashboardHashOne || payload["hash"] != dashboardHashOne || payload["action"] != action || payload["feedback"] != "\n\nEdited implementation detail.\n" {
 		t.Fatalf("%s lost exact reviewed plan identity or feedback: request=%+v payload=%v", label, request, payload)
-	}
-}
-
-func enterPlanReviewFeedback(feedback *tview.InputField, value string) {
-	for _, char := range value {
-		feedback.InputHandler()(tcell.NewEventKey(tcell.KeyRune, char, tcell.ModNone), nil)
 	}
 }
 

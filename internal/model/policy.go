@@ -1,17 +1,18 @@
 package model
 
 type Check struct {
-	Mode             string            `json:"mode,omitempty" yaml:"mode"`
-	DependsOn        []string          `json:"depends_on,omitempty" yaml:"depends_on"`
-	Required         *bool             `json:"required,omitempty" yaml:"required"`
-	ReportFormat     string            `json:"report_format,omitempty" yaml:"report_format"`
-	Environment      map[string]string `json:"environment,omitempty" yaml:"environment"`
-	OutputPaths      []string          `json:"output_paths,omitempty" yaml:"output_paths"`
-	Reusable         bool              `json:"reusable,omitempty" yaml:"reusable"`
-	FreshnessSeconds int               `json:"freshness_seconds,omitempty" yaml:"freshness_seconds"`
-	Name             string            `json:"name" yaml:"name"`
-	Command          []string          `json:"command" yaml:"command"`
-	TimeoutSeconds   int               `json:"timeout_seconds" yaml:"timeout_seconds"`
+	Mode                 string            `json:"mode,omitempty" yaml:"mode"`
+	DependsOn            []string          `json:"depends_on,omitempty" yaml:"depends_on"`
+	Required             *bool             `json:"required,omitempty" yaml:"required"`
+	ReportFormat         string            `json:"report_format,omitempty" yaml:"report_format"`
+	Environment          map[string]string `json:"environment,omitempty" yaml:"environment"`
+	OutputPaths          []string          `json:"output_paths,omitempty" yaml:"output_paths"`
+	Reusable             bool              `json:"reusable,omitempty" yaml:"reusable"`
+	FreshnessSeconds     int               `json:"freshness_seconds,omitempty" yaml:"freshness_seconds"`
+	ReuseDependencyFiles []string          `json:"reuse_dependency_files,omitempty" yaml:"reuse_dependency_files"`
+	Name                 string            `json:"name" yaml:"name"`
+	Command              []string          `json:"command" yaml:"command"`
+	TimeoutSeconds       int               `json:"timeout_seconds" yaml:"timeout_seconds"`
 }
 
 type RiskRule struct {

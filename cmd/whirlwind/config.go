@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,19 +12,23 @@ import (
 
 type config struct {
 	data, bridge, settings string
-	supervisor             bool
+	supervisor, preflight  bool
 }
 
-const settingsFileName = "settings.yaml"
+const (
+	settingsFileName        = "settings.yaml"
+	legacyListenHelp        = "legacy compatibility flag (loopback host:port required); starts no TCP REST listener"
+	legacyWebhookListenHelp = "legacy compatibility flag (value ignored); starts no GitHub webhook listener"
+)
 
 func readConfig() (config, error) {
 	data := flag.String("data", defaultData(), "private data directory")
-	listen := flag.String("listen", "127.0.0.1:9877", "loopback control address")
-	// Accept the legacy flag for compatibility with existing launcher invocations.
-	flag.String("webhook-listen", "", "optional webhook-only listener")
+	listen := flag.String("listen", "127.0.0.1:9877", legacyListenHelp)
+	flag.String("webhook-listen", "", legacyWebhookListenHelp)
 	bridge := flag.String("claude-bridge", "bridges/claude/bridge.mjs", "Claude SDK bridge path")
 	settings := flag.String("settings", defaultSettingsFile(), "authoritative settings.yaml path")
 	supervisor := flag.Bool("supervisor", true, "compatibility flag; Whirlwind always runs the durable local supervisor")
+	preflight := flag.Bool("check-prerequisites", false, "check local state paths and settings without starting the supervisor")
 	flag.Parse()
 	absolute, err := filepath.Abs(*data)
 	if err != nil {
@@ -32,13 +37,19 @@ func readConfig() (config, error) {
 	*data = absolute
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
-		return config{}, errors.New("control listener must bind loopback")
+		return config{}, errors.New("--listen is a legacy flag and requires a loopback host:port; no TCP REST listener is started")
 	}
 	settingsPath, err := filepath.Abs(*settings)
 	if err != nil {
 		return config{}, err
 	}
-	return config{data: *data, bridge: *bridge, settings: settingsPath, supervisor: *supervisor}, nil
+	flag.Visit(func(option *flag.Flag) {
+		switch option.Name {
+		case "listen", "webhook-listen":
+			_, _ = fmt.Fprintf(flag.CommandLine.Output(), "warning: --%s: %s\n", option.Name, option.Usage)
+		}
+	})
+	return config{data: *data, bridge: *bridge, settings: settingsPath, supervisor: *supervisor, preflight: *preflight}, nil
 }
 func defaultData() string {
 	if value := os.Getenv("WHIRLWIND_DATA_DIR"); value != "" {

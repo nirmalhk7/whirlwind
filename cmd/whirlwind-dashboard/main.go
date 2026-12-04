@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
+
 	"whirlwind/internal/control"
 	"whirlwind/internal/dashboard"
 	"whirlwind/internal/model"
@@ -35,8 +37,9 @@ func run() error {
 		}
 		data = filepath.Join(home, ".local", "share", "whirlwind", "parity-v1")
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+	signals, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(signals)
 	app := dashboard.New(data)
 	client := control.NewClient(control.SocketPath(data))
 	app.SetCommandHandler(func(ctx context.Context, request control.Request) (json.RawMessage, error) {
@@ -47,6 +50,12 @@ func run() error {
 		encoded, err := json.Marshal(response.Result)
 		return encoded, err
 	})
+	// Let the event loop handle shutdown after the screen has initialized.
+	// A startup error can leave tview holding a partially initialized screen.
+	stopOnSignal := context.AfterFunc(signals, func() {
+		app.QueueEvent(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone))
+	})
+	defer stopOnSignal()
 	done := app.Watch(ctx, func(ctx context.Context) (control.Snapshot, error) { return loadSnapshot(ctx, data) })
 	err := app.Run()
 	cancel()
@@ -145,17 +154,9 @@ func completeOnlineEvents(ctx context.Context, client *control.Client, snapshot 
 
 func inspectOnlineEvents(ctx context.Context, client *control.Client, cursor int64) ([]model.Event, error) {
 	request := control.Request{RequestID: fmt.Sprintf("dashboard-events-%d", cursor), Operation: "inspect.events", EventCursor: cursor, Limit: 100}
-	response, err := dashboardCall(ctx, client, request)
-	if err != nil {
-		return nil, fmt.Errorf("inspect events: %w", err)
-	}
-	encoded, err := json.Marshal(response.Result)
-	if err != nil {
-		return nil, err
-	}
 	var page []model.Event
-	if err := json.Unmarshal(encoded, &page); err != nil {
-		return nil, fmt.Errorf("decode event inspection page: %w", err)
+	if err := dashboardCall(ctx, client, request, &page); err != nil {
+		return nil, fmt.Errorf("inspect events: %w", err)
 	}
 	return page, nil
 }
@@ -179,10 +180,10 @@ func appendOnlineEvents(snapshot control.Snapshot, cursor int64, page []model.Ev
 	return cursor, nil
 }
 
-func dashboardCall(ctx context.Context, client *control.Client, request control.Request) (control.Response, error) {
+func dashboardCall(ctx context.Context, client *control.Client, request control.Request, result any) error {
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return client.Call(callCtx, request)
+	return client.CallInto(callCtx, request, result)
 }
 
 func markSupervisor(snapshot control.Snapshot, online bool) control.Snapshot {

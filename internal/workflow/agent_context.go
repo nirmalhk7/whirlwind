@@ -27,7 +27,7 @@ func (a *agentRun) prepareHandoff() {
 	if branch, err := github.Run(a.ctx, a.input.CWD, "git", "branch", "--show-current"); err == nil {
 		a.task.Handoff.Branch = branch
 	}
-	a.input.Prompt += "\nVersioned handoff:\n" + jsonText(a.task.Handoff)
+	a.input.Prompt += "\nUse this handoff to preserve completed work.\nVersioned handoff:\n" + jsonText(a.task.Handoff)
 }
 
 func (a *agentRun) prepareContextPack() error {
@@ -81,6 +81,7 @@ func (a *agentRun) saveContextPack(key string, pack ctxengine.ContextPack, recal
 		// The prompt can stay the same when only omitted lessons change.
 		key += ":" + model.Fingerprint([]byte(jsonText(recall)))
 	}
+	a.contextPackKey = key
 	_, err := a.Store.Get(a.ctx, "context_packs", key)
 	if errors.Is(err, store.ErrNotFound) {
 		err = a.Store.Put(a.ctx, "context_packs", key, data, 0)

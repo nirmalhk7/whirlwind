@@ -123,9 +123,9 @@ apply before local finalization. An agent cannot publish a remote branch or PR.
 ## Evidence and integrations
 
 See [durable execution evidence](persistence.md) for the exact state schema,
-artifact limits and retention. The [HTTP API contract](../API.md) describes
-retained integration and webhook interfaces; these are not a browser UI or
-an alternative to local approval. Find current [regression commands](../README.md#verify)
+artifact limits and retention. The [local integration transports](../API.md)
+describe private commands and role-queue admission and mark the former REST
+and webhook interfaces as historical. Find current [regression commands](../README.md#verify)
 and [configured ACP qualification](acp-configured-acceptance.md) separately.
 The [native app-server record](acp-codex-verification.md) is historical, not a
 setup or verification guide for bundled Codex ACP.

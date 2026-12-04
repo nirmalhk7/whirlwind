@@ -72,3 +72,57 @@ func TestContextPackRecordsOmissionsEvenWhenReferencesDoNotFitPrompt(t *testing.
 		t.Fatal("omission metadata exceeded prompt bound")
 	}
 }
+
+func TestContextPackRejectsMalformedPromptUTF8(t *testing.T) {
+	for _, field := range []string{"required", "advisory"} {
+		t.Run(field, func(t *testing.T) {
+			request := PackRequest{Required: "Policy and human decision: keep the approved scope."}
+			malformed := string([]byte{0xe7, 0x95})
+			if field == "required" {
+				request.Required += malformed
+			} else {
+				request.Advisory = malformed
+			}
+			pack, err := (Index{}).Pack(request)
+			if err == nil || pack.Prompt != "" || pack.ID != "" {
+				t.Fatalf("malformed prompt was returned: %q, %v", pack.Prompt, err)
+			}
+		})
+	}
+}
+
+func TestContextPackCountsWholeUTF8AdvisoryAtAllowance(t *testing.T) {
+	idx := Index{Commit: "fixture"}
+	request := PackRequest{Required: "Policy and human decision: preserve 界."}
+	required, err := idx.Pack(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request.Advisory = "\nValidated fixture lesson: 界."
+	request.MaxInputTokens = len(required.Prompt) + len(request.Advisory)
+	fits, err := idx.Pack(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fits.AdvisoryIncluded || !utf8.ValidString(fits.Prompt) ||
+		!strings.HasPrefix(fits.Prompt, request.Required+request.Advisory) ||
+		fits.EstimatedTokens != request.MaxInputTokens {
+		t.Fatalf("complete advisory did not fit the exact allowance: %+v", fits)
+	}
+
+	request.MaxInputTokens--
+	omitted, err := idx.Pack(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omitted.AdvisoryIncluded || omitted.Prompt != required.Prompt || omitted.ID != required.ID {
+		t.Fatalf("advisory was not omitted as a whole: %+v", omitted)
+	}
+
+	request.MaxInputTokens = len(required.Prompt) - 1
+	overflow, err := idx.Pack(request)
+	if err == nil || overflow.Prompt != "" || overflow.ID != "" {
+		t.Fatalf("required overflow emitted a pack: %+v, %v", overflow, err)
+	}
+}

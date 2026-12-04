@@ -91,8 +91,15 @@ func (i Index) Pack(request PackRequest) (ContextPack, error) {
 			pack.Included = append(pack.Included, entry.Path)
 		}
 	}
-	pack.Prompt = render()
-	pack.EstimatedTokens = len(pack.Prompt)
+	prompt := render()
+	if len(prompt) > limit {
+		return ContextPack{}, errors.New("serialized context exceeds context input allowance")
+	}
+	if !utf8.ValidString(prompt) {
+		return ContextPack{}, errors.New("serialized context is not valid UTF-8")
+	}
+	pack.Prompt = prompt
+	pack.EstimatedTokens = len(prompt)
 	// Stored provenance is complete even when its full path list cannot fit the prompt.
 	retained := map[string]string{}
 	for _, entry := range selected.Files {

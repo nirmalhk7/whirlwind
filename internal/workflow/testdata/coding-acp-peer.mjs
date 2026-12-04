@@ -27,7 +27,13 @@ function call(method, params) {
 function check(phase) {
   const result = mcpTool("run_check", { check_id: "regression" });
   assert.equal(result.isError, false, result.content[0].text);
-  assert.equal(JSON.parse(result.content[0].text).phase, phase);
+  const check = JSON.parse(result.content[0].text);
+  const reason = check.validation_error ? ` ${check.validation_error}` : "";
+  assert.equal(
+    check.phase,
+    phase,
+    `Expected ${phase} regression evidence, got ${check.phase} with process exit ${check.exit_code}.${reason}`,
+  );
 }
 
 function mcpTool(name, args) {

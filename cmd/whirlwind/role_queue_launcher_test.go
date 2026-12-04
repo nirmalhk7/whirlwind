@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"net"
@@ -13,25 +14,50 @@ import (
 	"time"
 
 	"whirlwind/internal/control"
+	"whirlwind/internal/model"
 )
 
 func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
 		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for the shipped-launcher socket test")
 	}
+	state, _ := startStoppedTestLauncher(t, "version: 1\nworkers: {stopped: true}\nproviders: []\nagents: {}\n")
+	commandPath := control.SocketPath(state)
+	assertPrivateLauncherSocket(t, commandPath)
+	queuePath := strings.TrimSuffix(commandPath, ".sock") + "-queues.sock"
+	assertPrivateLauncherSocket(t, queuePath)
+	assertLauncherQueueHTTP(t, queuePath)
+	assertLauncherCommands(t, state, commandPath)
+}
+
+func startStoppedTestLauncher(t *testing.T, configuration string) (state, home string) {
+	t.Helper()
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := t.TempDir()
+	goEnv, err := exec.CommandContext(t.Context(), "go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOTOOLCHAIN").Output()
+	if err != nil {
+		t.Fatalf("read Go environment: %v", err)
+	}
+	var caches struct{ GOCACHE, GOMODCACHE, GOTOOLCHAIN string }
+	if err := json.Unmarshal(goEnv, &caches); err != nil {
+		t.Fatal(err)
+	}
+	state, home = t.TempDir(), t.TempDir()
+	settings := filepath.Join(state, "settings.yaml")
+	if err := os.WriteFile(settings, []byte(configuration), 0600); err != nil {
+		t.Fatal(err)
+	}
 	run := func(action string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, filepath.Join(root, "bin", "whirlwind"), action)
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "WHIRLWIND_ROOT="+root, "WHIRLWIND_DATA_DIR="+state,
-			"WHIRLWIND_SETTINGS_FILE="+filepath.Join(state, "settings.yaml"))
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home,
+			"WHIRLWIND_ROOT=" + root, "WHIRLWIND_DATA_DIR=" + state, "WHIRLWIND_SETTINGS_FILE=" + settings,
+			"GOCACHE=" + caches.GOCACHE, "GOMODCACHE=" + caches.GOMODCACHE, "GOTOOLCHAIN=" + caches.GOTOOLCHAIN, "GOPROXY=off"}
 		if detail, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("launcher %s: %v: %s", action, err, detail)
 		}
@@ -39,26 +65,40 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	run("start")
 	t.Cleanup(func() { run("stop") })
 	run("status")
-	path := strings.TrimSuffix(control.SocketPath(state), ".sock") + "-queues.sock"
+	return state, home
+}
+
+func assertPrivateLauncherSocket(t *testing.T, path string) {
+	t.Helper()
+	dir, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0700 {
+		t.Fatalf("listener directory %s is missing or not private: %v, %v", path, dir, err)
+	}
 	info, err := os.Lstat(path)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0600 {
-		t.Fatalf("queue listener is missing or not private: %v, %v", info, err)
+		t.Fatalf("listener %s is missing or not private: %v, %v", path, info, err)
 	}
+}
+
+func assertLauncherQueueHTTP(t *testing.T, path string) {
+	t.Helper()
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", path)
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Timeout: 6 * time.Second, Transport: transport}
 	for _, tc := range []struct {
-		action, body, status string
-		code                 int
+		path, body, status string
+		code               int
 	}{
-		{"push", "{}", "queued", http.StatusOK},
-		{"pop", "{}", "waiting", http.StatusOK},
-		{"push", `{"plan_id":"missing","version":1}`, "", http.StatusConflict},
-		{"ack", "{}", "", http.StatusNotFound},
+		{"/api/v1/queues/planner_tasks/push", "{}", "queued", http.StatusOK},
+		{"/api/v1/queues/planner_tasks/pop", "{}", "waiting", http.StatusOK},
+		{"/api/v1/queues/planner_tasks/push", `{"plan_id":"missing","version":1}`, "", http.StatusConflict},
+		{"/api/v1/queues/planner_tasks/ack", "{}", "", http.StatusNotFound},
+		{"/api/v1/projects", "{}", "", http.StatusNotFound},
+		{"/webhooks/github", "{}", "", http.StatusNotFound},
 	} {
-		resp, err := client.Post("http://localhost/api/v1/queues/planner_tasks/"+tc.action, "application/json", strings.NewReader(tc.body))
+		resp, err := client.Post("http://localhost"+tc.path, "application/json", strings.NewReader(tc.body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +108,78 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 		if err != nil || resp.StatusCode != tc.code || body.Status != tc.status {
-			t.Fatalf("%s got status %d and body %+v: %v", tc.action, resp.StatusCode, body, err)
+			t.Fatalf("%s got status %d and body %+v: %v", tc.path, resp.StatusCode, body, err)
 		}
 	}
+}
+
+func assertLauncherCommands(t *testing.T, state, path string) {
+	t.Helper()
+	ctx := t.Context()
+	response := callLauncherCommand(t, path, control.Request{RequestID: "events-1", Operation: "inspect.events", Limit: 20})
+	if response.Error != "" || response.RequestID != "events-1" {
+		t.Fatalf("inspect.events did not return a correlated success: %+v", response)
+	}
+	if response.Result != nil {
+		if events, ok := response.Result.([]any); !ok || len(events) > 20 {
+			t.Fatalf("expected up to 20 events, got %+v", response.Result)
+		}
+	}
+
+	// Seed a selected Planner revision. Workers stay stopped and the fixture has
+	// no configured project checkout or provider.
+	s := openSeededTerminalStore(t, state)
+	plan := model.ExecutionPlan{
+		ID: "fixture-plan", ProjectID: "fixture-project", Stage: "planning",
+		Selection: &model.SelectionAuthorization{CandidateID: "fixture-idea", SelectedAt: "2026-01-01T00:00:00Z"},
+	}
+	if err := s.Put(ctx, "execution_plans", plan.ID, plan, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id, operation, want string
+		version             int
+	}{
+		{"push-current", control.RoleQueuePushOperation, "queued", 1},
+		{"pop-stopped", control.RoleQueuePopOperation, "waiting", 1},
+		{"push-stale", control.RoleQueuePushOperation, "", 2},
+		{"legacy-route", "/api/v1/projects", "", 1},
+	} {
+		response := callLauncherCommand(t, path, control.Request{
+			RequestID: tc.id, Operation: tc.operation, IdempotencyKey: tc.id,
+			ProjectID: plan.ProjectID, PlanID: plan.ID, ExpectedVersion: tc.version,
+			Payload: json.RawMessage(`{"queue":"planner_tasks"}`),
+		})
+		result, _ := response.Result.(map[string]any)
+		if response.RequestID != tc.id || (response.Error == "") != (tc.want != "") || (tc.want != "" && result["status"] != tc.want) {
+			t.Errorf("%s: response %+v, want %q", tc.id, response, tc.want)
+		}
+	}
+}
+
+func callLauncherCommand(t *testing.T, path string, request control.Request) control.Response {
+	t.Helper()
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(conn).Encode(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response control.Response
+	if err := json.Unmarshal(line, &response); err != nil {
+		t.Fatal(err)
+	}
+	return response
 }

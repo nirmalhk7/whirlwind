@@ -3,85 +3,67 @@ package store
 import (
 	"database/sql"
 	_ "embed"
-	"strings"
+	"errors"
+	"fmt"
 )
 
 //go:embed schema.sql
 var currentSchema string
 
-// initializeSchema creates the current layout atomically. Obsolete layouts are
-// discarded, not migrated; reopening the current layout preserves its state.
-func (s *Store) initializeSchema() (err error) {
-	var obsolete bool
-	if err = s.DB.QueryRow(`SELECT
-	 EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_plans') OR
-	 (EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('resources','projects','ideas','plans')) AND (
-	  COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('ideas') ORDER BY cid)),'')<>'idea_id,project_id,run_id,idea_title,idea_type,what,why,where,how,status,timestamp' OR
-	  COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('projects') ORDER BY cid)),'')<>'project_id,project_name,project_path,status,timestamp' OR
-	  COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('plans') ORDER BY cid)),'')<>'plan_id,idea_id,plan_path,status,timestamp'
-	 ))`).Scan(&obsolete); err != nil {
-		return err
-	}
-	if obsolete {
-		// SQLite requires disabling FK enforcement outside the reset transaction.
-		// Open owns the sole connection; enforcement is restored before it returns.
-		if _, err = s.DB.Exec("PRAGMA foreign_keys=OFF"); err != nil {
-			return err
-		}
-		defer func() {
-			_, restoreErr := s.DB.Exec("PRAGMA foreign_keys=ON")
-			if err == nil {
-				err = restoreErr
-			}
-		}()
-	}
+const currentSchemaVersion = 1
+
+var errUnsupportedSchema = errors.New("unsupported Whirlwind database schema")
+
+// initializeSchema creates or adopts the supported layout atomically. A
+// database from before version stamping is adopted only if its core matches.
+func (s *Store) initializeSchema() error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if obsolete {
-		if err = discardObsoleteSchema(tx); err != nil {
-			return err
-		}
+	version, err := checkStateSchema(tx, true)
+	if err != nil {
+		return err
 	}
 	if _, err := tx.Exec(currentSchema); err != nil {
 		return err
 	}
+	if version == 0 {
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", currentSchemaVersion)); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
-func discardObsoleteSchema(tx *sql.Tx) error {
-	rows, err := tx.Query(`SELECT name,type FROM pragma_table_list WHERE schema='main'
-	 AND name NOT LIKE 'sqlite_%' AND type IN ('table','virtual','view')`)
+type schemaQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func checkStateSchema(q schemaQuerier, allowEmpty bool) (int, error) {
+	var version int
+	if err := q.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return 0, err
+	}
+	if version != 0 && version != currentSchemaVersion {
+		return 0, fmt.Errorf("%w: version %d (this build supports %d)", errUnsupportedSchema, version, currentSchemaVersion)
+	}
+	var empty, compatible bool
+	err := q.QueryRow(`SELECT
+	 NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'),
+	 NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='execution_plans') AND
+	 (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('resources','ideas','projects','plans'))=4 AND
+	 COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('resources') ORDER BY cid)),'')='kind,id,version,data,updated_at' AND
+	 COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('ideas') ORDER BY cid)),'')='idea_id,project_id,run_id,idea_title,idea_type,what,why,where,how,status,timestamp' AND
+	 COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('projects') ORDER BY cid)),'')='project_id,project_name,project_path,status,timestamp' AND
+	 COALESCE((SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_info('plans') ORDER BY cid)),'')='plan_id,idea_id,plan_path,status,timestamp'
+	`).Scan(&empty, &compatible)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	type object struct{ name, kind string }
-	var objects []object
-	for rows.Next() {
-		var item object
-		if err := rows.Scan(&item.name, &item.kind); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		objects = append(objects, item)
+	if compatible || (allowEmpty && empty && version == 0) {
+		return version, nil
 	}
-	err = rows.Err()
-	if closeErr := rows.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	for _, item := range objects {
-		kind := "TABLE"
-		if item.kind == "view" {
-			kind = "VIEW"
-		}
-		if _, err := tx.Exec(`DROP ` + kind + ` "` + strings.ReplaceAll(item.name, `"`, `""`) + `"`); err != nil {
-			return err
-		}
-	}
-	return nil
+	return 0, fmt.Errorf("%w: version %d has an unrecognized layout; use a compatible build with a separate data directory", errUnsupportedSchema, version)
 }

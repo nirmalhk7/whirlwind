@@ -263,38 +263,6 @@ func TestWhirlwindPlanForeignKeysSurviveConnectionReplacement(t *testing.T) {
 	}
 }
 
-func TestWhirlwindPlanReopenReplacesLayoutWithExtraCoreColumns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "state.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Put(context.Background(), "kept_only_for_test", "old", map[string]bool{"obsolete": true}, 0); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DB.Exec("ALTER TABLE ideas ADD COLUMN obsolete_metadata TEXT"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	var columns, count int
-	if err := s.DB.QueryRow("SELECT count(*) FROM pragma_table_info('ideas')").Scan(&columns); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DB.QueryRow("SELECT count(*) FROM resources").Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if columns != 11 || count != 0 {
-		t.Fatalf("obsolete layout retained: columns=%d old resources=%d", columns, count)
-	}
-}
-
 func coreColumnNames(t *testing.T, s *Store, table string) []string {
 	t.Helper()
 	rows, err := s.DB.Query("SELECT name FROM pragma_table_info(?) ORDER BY cid", table)

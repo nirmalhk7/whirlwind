@@ -32,7 +32,10 @@ type Dispatcher interface {
 	Handle(context.Context, Request) (Response, error)
 }
 
+const TaskRecoveryOperation = "inspect.recovery"
+
 var allowedOperations = map[string]bool{
+	TaskRecoveryOperation:   true,
 	DispatchHealthOperation: true,
 	"idea.reconsider":       true, "idea.update": true, "idea.approve": true, "idea.archive": true, "idea.retry_planning": true, "planner.cancel": true,
 	"plan.document.read": true, "plan.document.save": true, "plan.approve": true, "plan.request_changes": true, "plan.reject": true,
@@ -45,7 +48,8 @@ var allowedOperations = map[string]bool{
 	"direction.reject": true, "plan.review": true,
 	"direction.reconsider": true, "direction.delete": true,
 	"question.answer": true, "permission.decide": true,
-	"inspect.flight": true, "inspect.memory": true, "memory.remember": true, "memory.clear": true,
+	"inspect.flight": true, "inspect.evidence": true, "inspect.scope": true, "inspect.memory": true, "memory.remember": true, "memory.propose": true, "memory.clear": true,
+	"memory.disable": true, "memory.rollback": true, "memory.validate": true,
 	"plan.pause": true, "plan.resume": true,
 	finalizationInspectOperation: true, "finalization.approve": true,
 	RoleQueuePushOperation: true, RoleQueuePopOperation: true,

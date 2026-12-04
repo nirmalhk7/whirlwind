@@ -86,7 +86,7 @@ func (budget *ideationHistoryBudget) consume(bytes int) error {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
 	if bytes < 0 || bytes > budget.remaining {
-		return errors.New("ideation history budget exhausted during bounded retrieval")
+		return fmt.Errorf("%w during bounded retrieval", errIdeationHistoryBudget)
 	}
 	if budget.persist != nil {
 		remaining, err := budget.persist(bytes)

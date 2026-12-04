@@ -132,40 +132,56 @@ type flightVerification struct {
 }
 
 func (e *Engine) flightEvidence(ctx context.Context, receipt model.LocalFinalization) (model.Adherence, flightVerification, string, error) {
+	plan, reason, err := e.flightApprovedPlan(ctx, receipt)
+	if err != nil || reason != "" {
+		return model.Adherence{}, flightVerification{}, reason, err
+	}
+	return e.flightReview(ctx, receipt, plan.Requirements)
+}
+
+func (e *Engine) flightApprovedPlan(ctx context.Context, receipt model.LocalFinalization) (model.PlanSpecification, string, error) {
 	planRecord, err := e.Store.Get(ctx, "plan_versions", fmt.Sprintf("%s:%d", receipt.PlanID, receipt.PlanVersion))
 	if errors.Is(err, store.ErrNotFound) {
-		return model.Adherence{}, flightVerification{}, "approved_plan_unavailable", nil
+		return model.PlanSpecification{}, "approved_plan_unavailable", nil
 	}
 	if err != nil {
-		return model.Adherence{}, flightVerification{}, "", err
+		return model.PlanSpecification{}, "", err
 	}
 	plan, err := store.Decode[model.PlanSpecification](planRecord)
 	if err != nil {
-		return model.Adherence{}, flightVerification{}, "", err
+		return model.PlanSpecification{}, "", err
 	}
 	approval := plan.Approval
 	if approval == nil || receipt.DocumentHash == "" || receipt.ConfigurationHash == "" || approval.DocumentHash != receipt.DocumentHash ||
 		approval.PlanVersion != receipt.PlanVersion || approval.ConfigurationHash != receipt.ConfigurationHash ||
 		localPlanHash(plan.Specification) != receipt.DocumentHash {
-		return model.Adherence{}, flightVerification{}, "approved_plan_mismatch", nil
+		return model.PlanSpecification{}, "approved_plan_mismatch", nil
 	}
-	return e.flightReview(ctx, receipt, plan.Requirements)
+	return plan, "", nil
 }
 
-func (e *Engine) flightReview(ctx context.Context, receipt model.LocalFinalization, requirements []model.Requirement) (model.Adherence, flightVerification, string, error) {
+func (e *Engine) flightReviewRecord(ctx context.Context, receipt model.LocalFinalization) (model.Review, string, error) {
 	reviewRecord, err := e.Store.Get(ctx, "reviews", receipt.ReviewID)
 	if errors.Is(err, store.ErrNotFound) {
-		return model.Adherence{}, flightVerification{}, "review_unavailable", nil
+		return model.Review{}, "review_unavailable", nil
 	}
 	if err != nil {
-		return model.Adherence{}, flightVerification{}, "", err
+		return model.Review{}, "", err
 	}
 	review, err := store.Decode[model.Review](reviewRecord)
 	if err != nil {
-		return model.Adherence{}, flightVerification{}, "", err
+		return model.Review{}, "", err
 	}
 	if review.Provenance == nil || !flightProvenance(*review.Provenance, receipt) || review.Provenance.ReviewID != receipt.ReviewID {
-		return model.Adherence{}, flightVerification{}, "review_provenance_mismatch", nil
+		return model.Review{}, "review_provenance_mismatch", nil
+	}
+	return review, "", nil
+}
+
+func (e *Engine) flightReview(ctx context.Context, receipt model.LocalFinalization, requirements []model.Requirement) (model.Adherence, flightVerification, string, error) {
+	review, reason, err := e.flightReviewRecord(ctx, receipt)
+	if err != nil || reason != "" {
+		return model.Adherence{}, flightVerification{}, reason, err
 	}
 	v, reason, err := e.flightVerification(ctx, receipt)
 	if err != nil || reason != "" {
@@ -179,16 +195,9 @@ func (e *Engine) flightReview(ctx context.Context, receipt model.LocalFinalizati
 }
 
 func (e *Engine) flightVerification(ctx context.Context, receipt model.LocalFinalization) (flightVerification, string, error) {
-	record, err := e.Store.Get(ctx, "verification", receipt.VerificationID)
-	if errors.Is(err, store.ErrNotFound) {
-		return flightVerification{}, "verification_unavailable", nil
-	}
-	if err != nil {
-		return flightVerification{}, "", err
-	}
-	v, err := store.Decode[flightVerification](record)
-	if err != nil {
-		return v, "", err
+	v, reason, err := e.flightVerificationRecord(ctx, receipt.VerificationID)
+	if err != nil || reason != "" {
+		return v, reason, err
 	}
 	if !flightProvenance(v.Provenance, receipt) || !flightOptionalIdentity(v.Provenance.ReviewID, receipt.ReviewID, false) || !v.matchesRunner(receipt) {
 		return v, "verification_provenance_mismatch", nil
@@ -197,6 +206,21 @@ func (e *Engine) flightVerification(ctx context.Context, receipt model.LocalFina
 		return v, "verification_incomplete", nil
 	}
 	return v, "", nil
+}
+
+func (e *Engine) flightVerificationRecord(ctx context.Context, id string) (flightVerification, string, error) {
+	if id == "" {
+		return flightVerification{}, "verification_unavailable", nil
+	}
+	record, err := e.Store.Get(ctx, "verification", id)
+	if errors.Is(err, store.ErrNotFound) {
+		return flightVerification{}, "verification_unavailable", nil
+	}
+	if err != nil {
+		return flightVerification{}, "", err
+	}
+	v, err := store.Decode[flightVerification](record)
+	return v, "", err
 }
 
 func flightProvenance(p model.Provenance, receipt model.LocalFinalization) bool {
@@ -346,24 +370,38 @@ func (v flightVerification) runnerPassed(index int) bool {
 }
 
 func (e *Engine) attachFlightArtifacts(ctx context.Context, trace *model.FlightTrace, v flightVerification) {
-	owner, id := "verification", trace.VerificationID
-	if v.AttemptID != "" {
-		owner, id = "sessions", v.AttemptID
-	}
 	for i := range trace.Associations {
 		for j := range trace.Associations[i].Checks {
 			check := &trace.Associations[i].Checks[j]
 			if check.Status != "passed" || check.ResultIndex == nil {
 				continue
 			}
-			result := v.Report.Results[*check.ResultIndex]
-			if result.OutputArtifact == "" {
-				continue
-			}
-			artifact, err := e.Store.ArtifactMetadata(ctx, result.OutputArtifact)
-			if err == nil && artifact.OwnerKind == owner && artifact.AttemptID == id && artifact.Kind == "check:"+check.Name {
+			artifact, err := e.flightArtifact(ctx, trace.VerificationID, v, *check)
+			if err == nil {
 				check.ArtifactID, check.ArtifactHash, check.Truncated = artifact.ID, artifact.SHA256, artifact.Truncated
 			}
 		}
 	}
+}
+
+func (e *Engine) flightArtifact(ctx context.Context, verificationID string, v flightVerification, check model.FlightCheck) (model.Artifact, error) {
+	if check.ResultIndex == nil {
+		return model.Artifact{}, store.ErrNotFound
+	}
+	result := v.Report.Results[*check.ResultIndex]
+	if result.OutputArtifact == "" {
+		return model.Artifact{}, store.ErrNotFound
+	}
+	artifact, err := e.Store.ArtifactMetadata(ctx, result.OutputArtifact)
+	if err != nil {
+		return model.Artifact{}, err
+	}
+	owner, id := "verification", verificationID
+	if v.AttemptID != "" {
+		owner, id = "sessions", v.AttemptID
+	}
+	if artifact.OwnerKind != owner || artifact.AttemptID != id || artifact.Kind != "check:"+check.Name {
+		return model.Artifact{}, errors.New("artifact provenance mismatch")
+	}
+	return artifact, nil
 }

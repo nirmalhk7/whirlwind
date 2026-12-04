@@ -30,11 +30,14 @@ func (c config) openState() (s *store.Store, lock *os.File, err error) {
 			_ = lock.Close()
 		}
 	}()
-	if err = c.prepareRegistry(); err != nil {
+	s, err = store.Open(filepath.Join(c.data, "whirlwind.db"))
+	if err != nil {
 		return nil, lock, err
 	}
-	s, err = store.Open(filepath.Join(c.data, "whirlwind.db"))
-	return s, lock, err
+	if err = c.prepareRegistry(); err != nil {
+		return nil, lock, errors.Join(err, s.Close())
+	}
+	return s, lock, nil
 }
 func (c config) prepareRegistry() error {
 	registry := filepath.Join(c.data, "processes")

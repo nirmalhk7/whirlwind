@@ -31,18 +31,33 @@ func (d *Dashboard) hasCanonicalIdeas() bool {
 	return false
 }
 
-func (d *Dashboard) refreshIdeas() bool {
-	if !d.hasCanonicalIdeas() {
-		return false
+func (d *Dashboard) refreshIdeas() map[string]*model.Record {
+	records := d.snapshot["ideas"]
+	if len(records) == 0 {
+		return nil
 	}
-	d.updating = true
-	defer func() { d.updating = false }()
-	d.directions.Clear()
-	d.directionRows = nil
+	byID := make(map[string]*model.Record, len(records))
+	canonical := false
 	selected := 0
-	for _, record := range d.snapshot["ideas"] {
-		idea, _, ok := d.ideaRecord(record.ID)
-		if !ok || idea.ArchivedAt != "" {
+	for i := range records {
+		// Retain the first record for an ID, as ideaRecord does.
+		record := byID[records[i].ID]
+		if record == nil {
+			record = &records[i]
+			byID[record.ID] = record
+		}
+		idea, err := store.Decode[model.Idea](*record)
+		if err != nil || idea.ProjectID != d.projectID {
+			continue
+		}
+		if !canonical {
+			canonical = true
+			d.updating = true
+			defer func() { d.updating = false }()
+			d.directions.Clear()
+			d.directionRows = nil
+		}
+		if idea.ArchivedAt != "" {
 			continue
 		}
 		if idea.ID == d.directionID {
@@ -51,14 +66,11 @@ func (d *Dashboard) refreshIdeas() bool {
 		d.directionRows = append(d.directionRows, model.Direction{ID: idea.ID, ProjectID: idea.ProjectID, Category: idea.Direction, Title: idea.Title, Description: idea.HowItHelps, Problem: idea.Why, Mechanism: idea.Mechanism, Components: idea.Components, Evidence: idea.Evidence, Status: idea.DecisionStatus})
 		d.directions.AddItem(tview.Escape(fmt.Sprintf("Idea (%s) · %s · %s", idea.Direction, idea.DecisionStatus, idea.Title)), "", 0, nil)
 	}
-	if len(d.directionRows) == 0 {
-		d.directionID = ""
-		d.directions.AddItem("No active ideas", "", 0, nil)
-	} else {
-		d.directionID = d.directionRows[selected].ID
-		d.directions.SetCurrentItem(selected)
+	if !canonical {
+		return nil
 	}
-	return true
+	d.selectRefreshedDirection(selected, "No active ideas")
+	return byID
 }
 
 func ideaDetails(idea model.Idea) string {
@@ -74,6 +86,16 @@ func ideaDetails(idea model.Idea) string {
 }
 
 func ideaUniquenessStatus(idea model.Idea) string {
+	if idea.NoveltyMethod == model.IdeaExactFingerprintMethod {
+		switch idea.NoveltyOutcome {
+		case "distinct":
+			return "Uniqueness: No exact match in project history"
+		case "reconsidered":
+			return "Uniqueness: Exact match with human reconsideration"
+		case "unavailable":
+			return "Uniqueness: Exact fingerprint unavailable"
+		}
+	}
 	if idea.NoveltyMethod == "legacy_llm" {
 		return "Uniqueness: Recorded legacy assessment (" + idea.NoveltyOutcome + ")"
 	}

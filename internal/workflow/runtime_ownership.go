@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"whirlwind/internal/model"
@@ -31,8 +32,21 @@ func sameRuntimeOwner(current, expected model.Attempt) bool {
 }
 
 func runtimeLeaseActive(current model.Attempt, at time.Time) bool {
+	return checkRuntimeLease(current, at) == nil
+}
+
+func checkRuntimeLease(current model.Attempt, at time.Time) error {
 	expires, err := time.Parse(time.RFC3339Nano, current.LeaseExpiresAt)
-	return err == nil && at.Before(expires)
+	if err != nil || !at.Before(expires) {
+		return fmt.Errorf("%w: runtime lease expired or invalid (expiry=%s observed=%s)", store.ErrConflict, current.LeaseExpiresAt, at.Format(time.RFC3339Nano))
+	}
+	if current.WorkerHeartbeatAt != "" {
+		heartbeat, err := time.Parse(time.RFC3339Nano, current.WorkerHeartbeatAt)
+		if err != nil || at.Before(heartbeat) {
+			return fmt.Errorf("%w: runtime clock precedes last heartbeat or heartbeat is invalid (heartbeat=%s observed=%s)", store.ErrConflict, current.WorkerHeartbeatAt, at.Format(time.RFC3339Nano))
+		}
+	}
+	return nil
 }
 
 func sameAttemptOwner(current, expected model.Attempt) bool {

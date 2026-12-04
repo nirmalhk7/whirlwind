@@ -74,8 +74,11 @@ func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model
 		}
 	}
 	key := fmt.Sprintf("%s:%d", t.ID, t.PlanVersion)
-	record, _ := e.Store.Get(ctx, "workspaces", key)
+	record, lookupErr := e.Store.Get(ctx, "workspaces", key)
 	if record.Version == 0 {
+		if errors.Is(lookupErr, store.ErrNotFound) {
+			e.freezeCandidatePilot(ctx, p, *t)
+		}
 		return e.Store.Put(ctx, "workspaces", key, map[string]string{"Base": t.Base, "Branch": t.Branch, "Path": t.Worktree}, 0)
 	}
 	return nil

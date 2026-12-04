@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"sort"
+	"strings"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/model"
@@ -48,7 +49,7 @@ type ideationRepositorySource struct {
 	Complete bool   `json:"complete"`
 }
 
-func ideationRepositoryContextJSON(snapshot *discoverySnapshot, index ctxengine.Index, budget int) string {
+func buildIdeationRepositoryContext(snapshot *discoverySnapshot, index ctxengine.Index, budget int) ideationRepositoryContext {
 	context := ideationRepositoryContext{IndexedPathsComplete: true, SourceCoverageComplete: true}
 	if budget > ideationRepositoryContextLimit {
 		budget = ideationRepositoryContextLimit
@@ -83,7 +84,23 @@ func ideationRepositoryContextJSON(snapshot *discoverySnapshot, index ctxengine.
 			break
 		}
 	}
-	return jsonText(context)
+	return context
+}
+
+// Use the same bounded paths and source text that the generation prompt receives.
+func (context ideationRepositoryContext) memoryQuery() string {
+	var query strings.Builder
+	for _, path := range context.IndexedPaths {
+		query.WriteString(path)
+		query.WriteByte(' ')
+	}
+	for _, source := range context.Sources {
+		query.WriteString(source.Path)
+		query.WriteByte(' ')
+		query.WriteString(source.Content)
+		query.WriteByte(' ')
+	}
+	return query.String()
 }
 
 func discoveryCodeEvidenceRevision(evidence []model.EvidenceRef, path string) (string, bool) {

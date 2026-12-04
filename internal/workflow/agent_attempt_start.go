@@ -77,7 +77,7 @@ func (execution *agentAttempt) launch() error {
 	if a.input.Execution != nil {
 		configHash = a.input.Execution.Digest()
 	}
-	execution.state = model.Attempt{IdeaID: plannerIdeaID(a), ExecutionID: execution.id, ExecutionGeneration: generation, RuntimeKind: runtimeKind, RuntimeLauncher: runtimeLauncher, WorkerHeartbeatAt: started.Format(time.RFC3339Nano), LeaseExpiresAt: started.Add(runtimeLeaseLifetime).Format(time.RFC3339Nano), ProviderProgressAt: started.Format(time.RFC3339Nano), ProcessState: "starting", SandboxHealth: "unknown", SandboxPhase: "unknown", ConfigSnapshotVersion: 1, ConfigSnapshotHash: configHash, ExecutionProfile: a.input.ExecutionProfile, AttemptID: execution.id, Task: a.task.ID, UnitID: a.input.UnitID, OperationID: a.input.OperationID, Purpose: a.input.Purpose, PreviousAttemptID: a.previousAttempt, ResumedFromAttemptID: a.resumeSource, RecoveryEpisodeID: episodeID, RestartCount: a.recoveryRestartCount, QueuePosition: a.queuePosition, QueueLength: a.queueLength, Role: a.input.Role, Provider: chosen.ID, SessionID: a.input.SessionID, RequestedSessionID: a.input.SessionID, CWD: a.input.CWD, PlanVersion: a.task.PlanVersion, Finished: false, Status: "running", Owner: a.owner, ContextCommit: a.index.Commit, ContextIndexVersion: a.index.Version, PolicyHash: a.project.PolicyHash, Model: a.input.Model, ProjectID: a.project.ID, ProviderName: chosen.Name, Transport: provider.ExecutionProvider(chosen, a.input.Thinking).Kind, Thinking: a.input.Thinking, DeadlineAt: deadline.Format(time.RFC3339Nano), StartedAt: started.Format(time.RFC3339Nano)}
+	execution.state = model.Attempt{IdeaID: plannerIdeaID(a), ExecutionID: execution.id, ExecutionGeneration: generation, RuntimeKind: runtimeKind, RuntimeLauncher: runtimeLauncher, WorkerHeartbeatAt: started.Format(time.RFC3339Nano), LeaseExpiresAt: started.Add(runtimeLeaseLifetime).Format(time.RFC3339Nano), ProviderProgressAt: started.Format(time.RFC3339Nano), ProcessState: "starting", SandboxHealth: "unknown", SandboxPhase: "unknown", ConfigSnapshotVersion: 1, ConfigSnapshotHash: configHash, ExecutionProfile: a.input.ExecutionProfile, AttemptID: execution.id, Task: a.task.ID, UnitID: a.input.UnitID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, PreviousAttemptID: a.previousAttempt, ResumedFromAttemptID: a.resumeSource, RecoveryEpisodeID: episodeID, RestartCount: a.recoveryRestartCount, QueuePosition: a.queuePosition, QueueLength: a.queueLength, Role: a.input.Role, Provider: chosen.ID, SessionID: a.input.SessionID, RequestedSessionID: a.input.SessionID, CWD: a.input.CWD, PlanVersion: a.task.PlanVersion, Finished: false, Status: "running", Owner: a.owner, ContextCommit: a.index.Commit, ContextIndexVersion: a.index.Version, PolicyHash: a.project.PolicyHash, Model: a.input.Model, ProjectID: a.project.ID, ProviderName: chosen.Name, Transport: provider.ExecutionProvider(chosen, a.input.Thinking).Kind, Thinking: a.input.Thinking, DeadlineAt: deadline.Format(time.RFC3339Nano), StartedAt: started.Format(time.RFC3339Nano)}
 	if a.input.Execution != nil {
 		execution.state.SandboxName = a.input.Execution.SandboxName
 		execution.state.ExecutionLabelValue = a.input.Execution.ExecutionLabelValue
@@ -98,6 +98,9 @@ func (execution *agentAttempt) launch() error {
 		if err := a.Store.PlannerRunLocation(a.ctx, execution.id, a.input.PlannerPublicationPath); err != nil {
 			return err
 		}
+	}
+	if err := execution.saveCapabilityManifest(); err != nil {
+		return err
 	}
 	if err := execution.captureInput(); err != nil {
 		return err
@@ -147,7 +150,7 @@ func (a *agentRun) recordPrelaunchFailure(attempt *agentAttempt, chosen model.Pr
 func preflightUsageEntry(a *agentRun, attempt *agentAttempt, chosen model.Provider) model.UsageEntry {
 	zero := int64(0)
 	zeroCost := float64(0)
-	return model.UsageEntry{Kind: "preflight", AttemptID: attempt.id, TaskID: a.task.ID, ProjectID: a.project.ID, Provider: chosen.ID, Model: a.input.Model, Role: a.input.Role, Usage: &model.Usage{Scope: "attempt", TotalTokens: &zero, Cost: &zeroCost, Source: "harness_preflight", Completeness: "no_inference_started"}}
+	return model.UsageEntry{Kind: "preflight", AttemptID: attempt.id, TaskID: a.task.ID, ProjectID: a.project.ID, OperationID: a.input.OperationID, Stage: a.task.Stage, Purpose: a.input.Purpose, UnitID: a.input.UnitID, PlanVersion: a.task.PlanVersion, Provider: chosen.ID, Model: a.input.Model, Role: a.input.Role, Usage: &model.Usage{Scope: "attempt", TotalTokens: &zero, Cost: &zeroCost, Source: "harness_preflight", Completeness: "no_inference_started"}}
 }
 
 func (a *agentRun) failedAttemptChanges(ctx context.Context, attemptID string, failure error) []store.Change {
@@ -192,6 +195,7 @@ func (a *agentAttempt) captureInput() error {
 	if err != nil {
 		return err
 	}
+	a.state.ContextPackKey = a.contextPackKey
 	a.state.PromptArtifact = prompt.ID
 	a.state.InputArtifact = config.ID
 	return nil

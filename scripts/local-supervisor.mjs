@@ -1,27 +1,30 @@
 import { execFile, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import {
+  drainOwnedProcesses,
   ownedProcesses,
   readLegacyState,
   signal,
   stopLegacyLauncher,
 } from "./launcher-processes.mjs";
 import { withLock } from "./launcher-lock.mjs";
-import { launcherPaths } from "./launcher-paths.mjs";
+import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 
 const exec = promisify(execFile);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const supervisorToken = "WHIRLWIND_SUPERVISOR_TOKEN";
 
-export async function localConfiguration() {
-  const { root, data, settings } = await launcherPaths();
+export async function localConfiguration(env = process.env) {
+  const { root, data, settings } = await launcherPaths(env);
   const owner = typeof process.getuid === "function" ? process.getuid() : "unknown";
-  const key = createHash("sha256").update(data).digest("hex").slice(0, 16);
+  const socketDirectory = await canonicalSocketDirectory(data);
+  const key = createHash("sha256").update(socketDirectory).digest("hex").slice(0, 16);
   return {
     root,
     data,
@@ -31,6 +34,17 @@ export async function localConfiguration() {
     state: join(data, "control", "supervisor.json"),
     commandDirectory: join(data, "launcher"),
   };
+}
+
+// Resolve existing ancestors so the endpoint stays stable when start creates state.
+async function canonicalSocketDirectory(data) {
+  try {
+    return await realpath(data);
+  } catch (error) {
+    const parent = dirname(data);
+    if (error.code !== "ENOENT" || parent === data) return data;
+    return join(await canonicalSocketDirectory(parent), basename(data));
+  }
 }
 
 function connect(path, timeout = 500) {
@@ -76,17 +90,22 @@ export async function request(config, operation, fields = {}) {
       request.idempotency_key = randomBytes(24).toString("hex");
     const message = JSON.stringify(request);
     return await new Promise((resolve, reject) => {
+      const decoder = new StringDecoder("utf8");
+      let receivedBytes = 0;
       let output = "";
       socket.setTimeout(3000, () => reject(new Error("Supervisor response timed out")));
       socket.on("data", (chunk) => {
-        output += chunk;
-        if (output.length > 1_048_576) {
+        receivedBytes += chunk.length;
+        if (receivedBytes > 1_048_576) {
           reject(new Error("Supervisor response exceeded 1 MiB"));
           return;
         }
-        if (!output.includes("\n")) return;
+        const decoded = decoder.write(chunk);
+        output += decoded;
+        if (!decoded.includes("\n")) return;
         try {
-          const response = JSON.parse(output);
+          // Include any incomplete trailing bytes from the chunk that ended the frame.
+          const response = JSON.parse(output + decoder.end());
           if (response.request_id !== request.request_id)
             throw new Error("Supervisor response request_id mismatch");
           if (response.error) reject(new Error(response.error));
@@ -153,10 +172,24 @@ async function recordBuildFailure(config, error) {
 
 export async function startSupervisor() {
   const config = await localConfiguration();
+  await rejectInspectionOnlyState(config.data);
   return withLock({ directory: config.commandDirectory }, () => startLocked(config));
 }
 
+async function rejectInspectionOnlyState(data) {
+  try {
+    await lstat(join(data, "inspection-only.state"));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error(
+    "SQLite backup state is inspection only: external recovery files were not captured; supervisor startup is blocked.",
+  );
+}
+
 async function startLocked(config) {
+  await rejectInspectionOnlyState(config.data);
   if (await isHealthy(config)) {
     console.log("Whirlwind supervisor is already running.");
     return 0;
@@ -175,7 +208,13 @@ async function startLocked(config) {
       "A Whirlwind supervisor process still owns this state directory but its socket is unavailable. Run `./bin/whirlwind stop` before starting it again.",
     );
   }
-  const binary = await buildSupervisor(config);
+  const bundled = await releaseCommand(config.root, "whirlwind");
+  const binary = bundled || (await buildSupervisor(config));
+  const verifier =
+    process.env.WHIRLWIND_VERIFY_BIN ||
+    (bundled
+      ? await releaseCommand(config.root, "whirlwind-verify")
+      : join(config.data, "runtime", "whirlwind-verify"));
   await mkdir(dirname(config.log), { recursive: true, mode: 0o700 });
   const log = await open(config.log, "a", 0o600);
   const state = {
@@ -195,8 +234,7 @@ async function startLocked(config) {
           ...process.env,
           WHIRLWIND_DATA_DIR: config.data,
           WHIRLWIND_SETTINGS_FILE: config.settings,
-          WHIRLWIND_VERIFY_BIN:
-            process.env.WHIRLWIND_VERIFY_BIN || join(config.data, "runtime", "whirlwind-verify"),
+          WHIRLWIND_VERIFY_BIN: verifier,
           [supervisorToken]: state.token,
         },
         detached: true,
@@ -269,6 +307,27 @@ export async function isHealthy(config) {
   }
 }
 
+async function stateEntry(path) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function reportPreParityState(data) {
+  const directory = await stateEntry(data);
+  if (directory && !directory.isDirectory()) return;
+  if (await stateEntry(join(data, "whirlwind.db"))) return;
+
+  const previous = join(dirname(data), "whirlwind.db");
+  if (!(await stateEntry(previous))?.isFile()) return;
+  console.error(
+    `Pre-parity database found at ${previous}.\nKeep the old state and use an older Whirlwind build compatible with it to access pending work.\nTo start fresh in ${data}, run ./bin/whirlwind start.`,
+  );
+}
+
 export async function supervisorStatus() {
   const config = await localConfiguration();
   if (await isHealthy(config)) {
@@ -280,6 +339,7 @@ export async function supervisorStatus() {
   console.log(
     `Whirlwind supervisor: ${processes.length ? "orphaned; socket unavailable" : "stopped"}\nState: ${config.data}`,
   );
+  if (!processes.length && !process.env.WHIRLWIND_DATA_DIR) await reportPreParityState(config.data);
   return 1;
 }
 
@@ -319,20 +379,10 @@ async function stopLocked(config) {
     return stopLegacyLauncher(legacyStateFile, join(config.commandDirectory, "whirlwind.log"));
   }
   const state = await readSupervisorState(config);
-  let processes = await ownedProcesses(state, supervisorToken);
+  const processes = await ownedProcesses(state, supervisorToken);
   if (processes.length) {
     signal(state.pid, "SIGTERM");
-    const deadline = Date.now() + 12_000;
-    while (processes.length && Date.now() < deadline) {
-      await wait(100);
-      processes = await ownedProcesses(state, supervisorToken);
-    }
-    for (const group of new Set(processes.map(({ group }) => group))) signal(-group, "SIGKILL");
-    for (let attempt = 0; processes.length && attempt < 30; attempt++) {
-      await wait(100);
-      processes = await ownedProcesses(state, supervisorToken);
-    }
-    if (processes.length)
+    if (!(await drainOwnedProcesses(state, processes, supervisorToken)))
       throw new Error(`Managed supervisor remains active. Inspect ${config.log}`);
   }
   await rm(config.state, { force: true });
@@ -342,6 +392,7 @@ async function stopLocked(config) {
 
 export async function restartSupervisor() {
   const config = await localConfiguration();
+  await rejectInspectionOnlyState(config.data);
   return withLock({ directory: config.commandDirectory }, async () => {
     await stopLocked(config);
     return startLocked(config);

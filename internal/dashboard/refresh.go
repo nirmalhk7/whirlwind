@@ -16,7 +16,8 @@ type inspection struct {
 }
 
 // Watch reads state outside the event loop. Redraws consume only the latest
-// completed read, so database delays cannot freeze keyboard handling.
+// completed read, so database delays cannot freeze keyboard handling. The
+// context controls the reader lifetime.
 func (d *Dashboard) Watch(ctx context.Context, load func(context.Context) (control.Snapshot, error)) <-chan struct{} {
 	var latest atomic.Pointer[inspection]
 	d.SetBeforeDrawFunc(func(tcell.Screen) bool {
@@ -39,14 +40,12 @@ func (d *Dashboard) Watch(ctx context.Context, load func(context.Context) (contr
 		for {
 			snapshot, err := load(ctx)
 			if ctx.Err() != nil {
-				d.Stop()
 				return
 			}
 			latest.Store(&inspection{snapshot, err})
 			d.QueueEvent(tcell.NewEventResize(0, 0))
 			select {
 			case <-ctx.Done():
-				d.Stop()
 				return
 			case <-ticker.C:
 			}

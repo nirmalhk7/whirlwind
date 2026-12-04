@@ -18,7 +18,7 @@ Every agent executes in nono in its own Git worktree. Read-only roles remain rea
 
 ## Directions, plans, and approval
 
-Each ideation run handles one project and looks for ideas across Expand, Optimize, Harden, and Simplify. It saves up to one qualifying proposal per direction using current repository or authorized integration evidence and bounded proposal history. The dashboard shows how many ideas were saved, including partial and empty results, and reports provider or runtime failures separately. Each saved idea can be approved independently. Uniqueness comparison remains deferred, so a proposal or draft edit can repeat an earlier idea.
+Each ideation run handles one project and looks for ideas across Expand, Optimize, Harden, and Simplify. It saves up to one qualifying proposal per direction using current repository or authorized integration evidence and bounded proposal history. The dashboard shows how many ideas were saved, including partial and empty results, and reports provider or runtime failures separately. Each saved idea can be approved independently. Before saving a generated draft, the supervisor checks its normalized fingerprint against project history. An exact repeat consumes a candidate attempt, while distinct candidates continue independently. A fingerprint that cannot be computed is recorded as unavailable. Manual draft edits retain deferred comparison.
 
 Selecting and approving a direction starts planning. The planner writes a collision-safe Markdown file under `~/.whirlwind/plans/` with scope, exclusions, implementation steps, stable requirement IDs, evidence methods, plan checks, and repository test/build commands. The completed document requires separate human approval in the dashboard before coding starts.
 
@@ -49,6 +49,8 @@ Coding and review repeat without a fixed correction limit. Evidence binds the ex
 Questions and permission requests pause only the affected plan and remain saved outside the terminal session. Answer the current request in the dashboard. Ordinary answers resume its originating role and retain history and retry counters. A specification-changing answer returns through planning and human approval before execution. Permission replies remain scoped to the current exact request and policy.
 
 Task and run details separate the worker heartbeat/lease from the last recorded ACP update. A quiet adapter can have a valid worker lease, and a recent update does not prove the lease is valid. Check the saved error and run logs before treating an exit, deadline, or transport warning as the same failure.
+
+A worker cannot renew its lease or record a result while the observed clock is earlier than its last durable heartbeat or at or past expiry. An interrupted launch can leave an action recorded as started with no recorded result. A clean process registry establishes that the process stopped. Inspect the preserved worktree and the action named in the recovery error to determine what it applied before retrying.
 
 Each active agent attempt has a fixed 300-second deadline. Progress, tools, and heartbeats do not extend it. Human waiting ends the active attempt; a normal supervisor restart preserves the original deadline of work still active.
 
