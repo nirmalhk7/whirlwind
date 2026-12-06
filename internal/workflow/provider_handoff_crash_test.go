@@ -36,6 +36,7 @@ func TestApprovedPlanHandoffAfterSupervisorCrash(t *testing.T) {
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	restarted := New(database, prior.GitHub, prior.Root)
+	restarted.codingCheckRunner = prior.codingCheckRunner
 	restarted.PlansRoot = prior.PlansRoot
 	interrupted := recoverCrashedHandoff(t, restarted, task)
 	checkpoint := readHandoffFixtureRecord[model.Unit](t, database, "units", unitKey(task.ID, task.PlanVersion, "completed"))
@@ -124,6 +125,7 @@ func TestProviderHandoffCrashPeer(t *testing.T) {
 	database, err := store.Open(filepath.Join(root, "state.db"))
 	requireWorkflowSuccess(t, err)
 	engine := New(database, fakeGitHub{}, root)
+	engine.codingCheckRunner = cleanCodingQltyScan
 	engine.PlansRoot = filepath.Join(root, "plan_versions")
 	engine.Adapter = func(source model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(_ context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {

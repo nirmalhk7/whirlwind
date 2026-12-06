@@ -55,6 +55,7 @@ func TestApprovedPlanHandoffAfterProviderChange(t *testing.T) {
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	restarted := New(database, engine.GitHub, engine.Root)
+	restarted.codingCheckRunner = engine.codingCheckRunner
 	restarted.PlansRoot = engine.PlansRoot
 	primary := readHandoffFixtureRecord[model.Provider](t, database, "providers", "fake")
 	record, err := database.Get(ctx, "providers", primary.ID)

@@ -97,6 +97,10 @@ func TestLegacyRegistrationOptOutDoesNotBlockManualIdeation(t *testing.T) {
 		t.Fatalf("disabled legacy onboarding reached an external model: op=%+v generations=%d", op, f.fixture.generations)
 	}
 	setOnboardingProjectStatus(t, e, f.project, "error")
+	if err := e.Ideate(t.Context(), f.project, onboardingFixtureDay); !errors.Is(err, ErrProjectSetup) {
+		t.Fatalf("manual ideation accepted failed setup: %v", err)
+	}
+	setOnboardingProjectStatus(t, e, f.project, "approved")
 	queuedOnboardingIdeation(t, e, f.project, "manual", map[string]any{
 		"project_id": f.project.ID, "day": onboardingFixtureDay, "fresh": false,
 	})
