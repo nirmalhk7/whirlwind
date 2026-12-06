@@ -21,8 +21,8 @@ func (e *Engine) dispatchQueuedIdeation(ctx context.Context) {
 		if err != nil || op.Kind != "ideation" || op.Stage != "queued" {
 			continue
 		}
-		project, err := e.Project(ctx, op.Subject)
-		if err != nil || project.Paused {
+		project, err := e.dispatchProject(ctx, op.Subject)
+		if err != nil {
 			continue
 		}
 		key := "operation:" + record.ID

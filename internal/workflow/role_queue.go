@@ -53,6 +53,9 @@ func (e *Engine) validateRolePush(ctx context.Context, work RoleWork) error {
 		return errors.New("role work requires a project and current record version")
 	}
 	if work.IdeaID != "" {
+		if _, err := e.dispatchProject(ctx, work.ProjectID); err != nil {
+			return err
+		}
 		return e.validateQueuedIdea(ctx, work)
 	}
 	_, _, err := e.queuedRolePlan(ctx, work)
@@ -185,6 +188,9 @@ func (e *Engine) queuedRolePlan(ctx context.Context, work RoleWork) (model.Execu
 	}
 	if record.Version != work.Version || !matchesRoleQueue(task, work) {
 		return task, record, store.ErrConflict
+	}
+	if _, err := e.dispatchProject(ctx, task.ProjectID); err != nil {
+		return task, record, err
 	}
 	if work.Queue == PlannerQueue {
 		return task, record, nil

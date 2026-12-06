@@ -11,6 +11,10 @@ func (d *Dashboard) startProjectIdeation() {
 		d.status.SetText("Whirlwind | select a project before starting ideation")
 		return
 	}
+	if status, ok := d.projectHealth[d.projectID]; ok && status.Status != "OK" {
+		d.status.SetText("Whirlwind | select a project with a valid Git checkout before starting ideation")
+		return
+	}
 	for _, record := range d.snapshot["settings"] {
 		if record.ID != "global" {
 			continue

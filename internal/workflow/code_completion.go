@@ -27,6 +27,9 @@ func (e *Engine) finishCode(ctx context.Context, p model.Project, t *model.Execu
 		t.ChecksPassed = false
 		return e.progress(ctx, t)
 	}
+	if err := e.requireIntegratedQlty(ctx, p, *t); err != nil {
+		return err
+	}
 	t.Handoff.CompletedWork = append(t.Handoff.CompletedWork, t.Plan.Objective)
 	records, _ := e.Store.List(ctx, "checkpoints")
 	for _, r := range records {

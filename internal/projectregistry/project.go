@@ -15,15 +15,7 @@ import (
 )
 
 func Root(ctx context.Context, path string) (string, error) {
-	canonical, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", err
-	}
-	topLevel, err := github.Run(ctx, canonical, "git", "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(topLevel)
+	return github.CheckoutRoot(ctx, path)
 }
 
 func Load(ctx context.Context, name, inputPath string) (model.Project, error) {

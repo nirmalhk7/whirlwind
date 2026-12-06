@@ -107,6 +107,8 @@ func testEngine(t *testing.T) (*Engine, model.ExecutionPlan, string) {
 	run("config", "user.name", "Test")
 	run("config", "user.email", "test@example.com")
 	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(repo, ".whirlwind.yaml"), []byte("budget:\n  max_attempts: 100\n  max_runtime_seconds: 3600\n  verification_attempts: 4\n  verification_runtime_seconds: 60\nchecks:\n  - name: test\n    command: [sh, -c, 'test -f result.txt']\nallowed_paths: ['**']\nrisk_rules:\n  - level: high\n    paths: ['auth/**']\ncommands: []\n"), 0600))
+	requireWorkflowSuccess(t, os.Mkdir(filepath.Join(repo, ".qlty"), 0700))
+	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(repo, ".qlty", "qlty.toml"), []byte("config_version = \"0\"\n"), 0600))
 	run("add", ".")
 	run("commit", "-m", "initial")
 	p, hash, e := policy.Load(repo)
@@ -135,6 +137,7 @@ func testEngine(t *testing.T) (*Engine, model.ExecutionPlan, string) {
 		requireWorkflowSuccess(t, s.RemoveDirection(ctx, candidate.ID, candidate.Version))
 	}
 	engine.Adapter = func(model.Provider) provider.Adapter { return fakeAgent{9} }
+	engine.codingCheckRunner = cleanCodingQltyScan
 	return engine, task, repo
 }
 

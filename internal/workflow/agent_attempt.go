@@ -17,14 +17,15 @@ var errAttemptDeadline = errors.New("provider attempt reached its wall-clock dea
 
 type agentAttempt struct {
 	*agentRun
-	chosen      model.Provider
-	id          string
-	state       model.Attempt
-	mu          sync.Mutex
-	checkMu     sync.Mutex
-	eventErr    error
-	cancel      context.CancelFunc
-	budgetClock *runtimeBudget
+	chosen         model.Provider
+	id             string
+	state          model.Attempt
+	mu             sync.Mutex
+	checkMu        sync.Mutex
+	eventErr       error
+	cancel         context.CancelFunc
+	budgetClock    *runtimeBudget
+	adapterInvoked bool
 }
 
 func (a *agentAttempt) execute() (provider.Output, error) {
@@ -46,6 +47,9 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	a.cancel = cancel
 	a.mu.Unlock()
 	defer cancel()
+	if err := a.recheckProjectBeforeAdapter(ctx); err != nil {
+		return a.finishExecution(provider.Output{}, err, persistedAttemptStart(a.state))
+	}
 	if err := a.updateProcessState(ctx, "adapter_running"); err != nil {
 		return provider.Output{}, a.persistenceError(err)
 	}
@@ -58,6 +62,7 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	}
 	input.Policy = a.project.Policy
 	started := time.Now()
+	a.adapterInvoked = true
 	output, err := a.Adapter(provider.ExecutionProvider(a.chosen, input.Thinking)).Run(ctx, input, hooks)
 	stopHeartbeat()
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -9,6 +9,7 @@ import (
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
+	"whirlwind/internal/verification"
 )
 
 func (a *agentRun) executeChoice(source model.Provider, choice model.AgentChoice) (provider.Output, bool, error) {
@@ -62,6 +63,9 @@ func (a *agentRun) runRemainingChoiceAttempts(source model.Provider, choice mode
 	for restarts <= 3 {
 		a.recoveryRestartCount = restarts
 		output, kind, execution, err := a.runChoiceAttempt(source)
+		if errors.Is(err, errCodingQlty) {
+			return output, false, err
+		}
 		if errors.Is(err, errAttemptDeadline) {
 			return output, a.canAdvanceAfterAttemptDeadline(err), fmt.Errorf("%s/%s: %w", source.ID, choice.Model, err)
 		}
@@ -267,6 +271,9 @@ func (a *agentRun) runChoiceAttempt(source model.Provider) (provider.Output, pro
 		return provider.Output{}, provider.FailureUnknown, nil, err
 	}
 	defer a.release(a.project.ID)
+	if err := a.beforeCodingQlty(); err != nil {
+		return provider.Output{}, provider.FailureUnknown, nil, err
+	}
 	a.input.SessionID = ""
 	execution, err := a.newAttempt(source)
 	if err != nil {
@@ -274,6 +281,14 @@ func (a *agentRun) runChoiceAttempt(source model.Provider) (provider.Output, pro
 		return provider.Output{}, provider.FailureUnknown, nil, err
 	}
 	output, err := execution.execute()
+	if execution.adapterInvoked && a.codingQlty != nil {
+		if scanErr := a.codingQlty.gate(a.ctx, "after Coding", true); scanErr != nil {
+			if err == nil && errors.Is(scanErr, verification.ErrQltyRegression) {
+				scanErr = errors.Join(errCodingQltyRepair, scanErr)
+			}
+			return output, provider.FailureUnknown, execution, errors.Join(err, scanErr)
+		}
+	}
 	err = a.wrapSetupFailure(source, err)
 	kind, failure := execution.failureKind(err)
 	if failure != nil {
