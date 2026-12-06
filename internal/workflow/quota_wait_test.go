@@ -45,3 +45,21 @@ func TestQuotaWaitSurvivesRestartAndHonorsManualPause(t *testing.T) {
 		t.Fatal("manual pause auto-resumed")
 	}
 }
+
+func TestLegacyReviewerQuotaWaitDoesNotHoldCoding(t *testing.T) {
+	e, plan := approvedCodingPairFixture(t)
+	ctx := context.Background()
+	_, version := localStoredTask(t, e, plan.ID)
+	plan.Stage, plan.ResumeStage, plan.Error = "waiting_quota", "coding", "Reviewer quota unavailable"
+	plan.Wait = &model.ExecutionPlanWait{
+		Kind: "quota", Provider: "retired-reviewer", Pool: "retired-reviewer", Role: "review",
+		ResumeStage: "coding", PlanVersion: plan.PlanVersion, NextCheckAt: time.Now().Add(time.Hour).Format(time.RFC3339Nano),
+	}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "execution_plans", plan.ID, plan, version))
+	e.refreshQuotaWaits(ctx)
+
+	saved, _ := localStoredTask(t, e, plan.ID)
+	if saved.Stage != "coding" || saved.ResumeStage != "" || saved.Wait != nil || saved.Error != "" {
+		t.Fatalf("old Reviewer quota wait still holds Coding: stage=%s wait=%+v error=%q", saved.Stage, saved.Wait, saved.Error)
+	}
+}

@@ -38,7 +38,7 @@ func (m JobManifest) validateOfflineAuthority() error {
 		}
 		return nil
 	}
-	if !jobIdentifier.MatchString(m.ProjectID) || len(m.PolicyHash) != 64 || !gitObject.MatchString(m.PolicyHash) {
+	if !model.ValidProjectID(m.ProjectID) || len(m.PolicyHash) != 64 || !gitObject.MatchString(m.PolicyHash) {
 		return errors.New("managed offline checks require the approved project and policy identity")
 	}
 	if m.Purpose == ProjectSetupPurpose {

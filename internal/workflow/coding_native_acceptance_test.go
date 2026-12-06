@@ -35,6 +35,7 @@ const (
 	nativeCodingSource = "src/result.sh"
 	nativeCodingTest   = "src/test_result.sh"
 	nativeCodingDelete = "src/obsolete.txt"
+	nativeCodingNotes  = "src/result-notes.md"
 	nativeCodingCheck  = "regression"
 )
 
@@ -58,6 +59,62 @@ func TestCodingNativeACPDeliversExactVerifiedTree(t *testing.T) {
 	}
 	task, _ := localStoredTask(t, e, plan.ID)
 	t.Fatalf("candidate did not reach local delivery: stage=%s error=%q", task.Stage, task.Error)
+}
+
+func TestApprovedPlanAlternatesCodingAndReviewUntilAccepted(t *testing.T) {
+	e, plan, _ := nativeCodingPlan(t, nil, nil, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e.Adapter = func(selected model.Provider) provider.Adapter {
+		selected.Command = append(slices.Clone(selected.Command), "correction-cycle")
+		return provider.ProcessAdapter{Provider: selected}
+	}
+	for _, want := range []string{"review", "repair", "review", "submitting"} {
+		requireWorkflowSuccess(t, e.Step(ctx, plan.ID))
+		saved, _ := localStoredTask(t, e, plan.ID)
+		if saved.Stage != want {
+			t.Fatalf("stage after dispatch = %s, want %s (error: %q)", saved.Stage, want, saved.Error)
+		}
+	}
+	rows, err := e.Store.List(ctx, "sessions")
+	requireWorkflowSuccess(t, err)
+	var attempts []model.Attempt
+	for _, row := range rows {
+		attempt, err := store.Decode[model.Attempt](row)
+		requireWorkflowSuccess(t, err)
+		if attempt.Task == plan.ID && (attempt.Role == "code" || attempt.Role == "review") {
+			attempts = append(attempts, attempt)
+		}
+	}
+	slices.SortFunc(attempts, func(a, b model.Attempt) int { return strings.Compare(a.StartedAt, b.StartedAt) })
+	var stages []string
+	for i, attempt := range attempts {
+		stages = append(stages, attempt.Role+"/"+attempt.Stage)
+		if !attempt.Finished || attempt.Success == nil || !*attempt.Success || (i > 0 && attempts[i-1].FinishedAt > attempt.StartedAt) {
+			t.Fatalf("agent attempt failed or overlapped its predecessor: %+v", attempt)
+		}
+	}
+	want := []string{"code/coding", "review/review", "code/repair", "review/review"}
+	if !slices.Equal(stages, want) {
+		t.Fatalf("attempt sequence = %v, want %v", stages, want)
+	}
+}
+
+func TestSingleUnitRepairFinishesInterruptedTestFirstWork(t *testing.T) {
+	e, plan, _ := nativeCodingPlan(t, nil, nil, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e.Adapter = func(selected model.Provider) provider.Adapter {
+		selected.Command = append(slices.Clone(selected.Command), "interrupted-test-first")
+		return provider.ProcessAdapter{Provider: selected}
+	}
+	for _, want := range []string{"repair", "review", "submitting"} {
+		requireWorkflowSuccess(t, e.Step(ctx, plan.ID))
+		saved, _ := localStoredTask(t, e, plan.ID)
+		if saved.Stage != want {
+			t.Fatalf("stage after dispatch = %s, want %s (error: %q)", saved.Stage, want, saved.Error)
+		}
+	}
 }
 
 func TestCodingNativeACPFallbackRetainsScopeAndStopsPriorWriter(t *testing.T) {
@@ -132,8 +189,8 @@ func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *mod
 	spec := *draft.Plan
 	spec.Specification = ""
 	spec.What = "Print verified from src/result.sh. Add regression coverage and remove src/obsolete.txt."
-	spec.Where = []string{nativeCodingSource, nativeCodingTest, nativeCodingDelete}
-	spec.Scope = []string{"Edit the result script, add src/test_result.sh, and delete src/obsolete.txt."}
+	spec.Where = []string{nativeCodingSource, nativeCodingTest, nativeCodingDelete, nativeCodingNotes}
+	spec.Scope = []string{"Edit the result script, add src/test_result.sh, delete src/obsolete.txt, and document the stable output if needed."}
 	spec.Exclusions = []string{"Keep every other file unchanged."}
 	spec.Steps = []string{"Create src/test_result.sh with `test \"$(sh src/result.sh)\" = verified` and record red via the regression check ID.", "Replace src/result.sh with one line, `printf verified`. Delete src/obsolete.txt and record green via the regression check ID."}
 	spec.AcceptanceCriteria = []string{"The result script prints verified, the regression test passes, and obsolete.txt is absent."}

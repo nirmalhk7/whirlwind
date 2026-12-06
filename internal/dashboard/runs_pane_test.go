@@ -27,13 +27,20 @@ func TestRunsReplacePlansAndShowNewestAgentHistory(t *testing.T) {
 	t.Cleanup(screen.Fini)
 	screen.SetSize(180, 60)
 	d.Present(control.Snapshot{
-		"projects":        {record("p", model.Project{ID: "p", Name: "Repo"})},
+		"projects":        {record("p", model.Project{ID: "p", Name: "Repo"}), record("other", model.Project{ID: "other", Name: "Other Repo"})},
 		"execution_plans": {record("t", model.ExecutionPlan{ID: "t", ProjectID: "p"})},
+		"operations": {
+			record("successful-ideation", model.Operation{Kind: "ideation", Subject: "p", Stage: "complete", StartedAt: "2026-11-10T10:00:00Z"}),
+			record("no-ideas", model.Operation{Kind: "ideation", Subject: "other", Stage: "failed", FailureKind: model.IdeationNoQualifyingDirection, StartedAt: "2026-11-08T09:00:00Z"}),
+		},
 		"sessions": {
 			record("old", model.Attempt{AttemptID: "old", ProjectID: "p", Role: "code", Provider: "codex", Model: "old-model", Status: "complete", Finished: true, StartedAt: "2026-11-08T09:00:00Z"}),
 			record("latest", model.Attempt{AttemptID: "latest", ProjectID: "p", Role: "ideate", Provider: "cursor", ResolvedModel: "live-model", EffectiveThinking: &model.ThinkingChoice{Value: "high"}, Status: "running", StartedAt: "2026-11-08T12:00:00+02:00"}),
 			record("failed", model.Attempt{AttemptID: "failed", Task: "t", Role: "review", Provider: "claude", Model: runsFixtureReviewModel, Thinking: &model.ThinkingChoice{Value: "low"}, Status: "failed", StartedAt: "2026-11-08T09:30:00Z", Error: "provider disconnected"}),
 			record("other", model.Attempt{AttemptID: "other", ProjectID: "other", Role: "plan", Provider: "hidden", Status: "running", StartedAt: "2026-11-09T10:00:00Z"}),
+			record("queued", model.Attempt{Status: "queued"}),
+			record("cancelled", model.Attempt{Status: "cancelled"}),
+			record("interrupted", model.Attempt{Role: "code", Status: "interrupted", StartedAt: "2026-11-08T09:00:00Z"}),
 		},
 	})
 	d.ForceDraw()
@@ -42,34 +49,41 @@ func TestRunsReplacePlansAndShowNewestAgentHistory(t *testing.T) {
 		t.Fatalf("Runs did not replace Plans: %s", view)
 	}
 	list := runList(d)
+	if list.GetItemCount() != 4 {
+		t.Fatalf("want four runs across both projects after hiding successes, got %d", list.GetItemCount())
+	}
+	if first, _ := list.GetItemText(0); !strings.Contains(first, "Other Repo") || !strings.Contains(first, "plan") {
+		t.Errorf("newest run from the other project missing: %s", first)
+	}
 	assertNewestRunRows(t, list)
-	first, second := list.GetItemText(0)
+	d.projects.SetCurrentItem(1)
+	if list.GetItemCount() != 4 || list.GetCurrentItem() != 0 {
+		t.Fatal("selecting a project changed the global Runs list")
+	}
+	first, second := list.GetItemText(1)
 	if !strings.Contains(first, "running") || !strings.Contains(second, "high") {
 		t.Fatalf("missing effective run state: %s %s", first, second)
 	}
-	list.SetCurrentItem(1)
+	list.SetCurrentItem(2)
 	for _, want := range []string{runsFixtureReviewModel, "low", "failed", "provider disconnected", "2026-11-08T09:30:00Z"} {
 		if !strings.Contains(d.detail.GetText(false), want) {
 			t.Errorf("selected run detail missing %q", want)
 		}
 	}
-	last, _ := list.GetItemText(2)
-	if !strings.Contains(last, "completed") {
-		t.Fatalf("completed run mislabeled: %s", last)
+	last, _ := list.GetItemText(3)
+	if !strings.Contains(last, "interrupted") || strings.Contains(view, "No qualifying ideas") || strings.Contains(view, "old-model") || strings.Contains(view, "successful-ideation") {
+		t.Fatalf("want interrupted runs visible and non-error outcomes hidden: %s\n%s", last, view)
 	}
 }
 
 func assertNewestRunRows(t *testing.T, list *tview.List) {
 	t.Helper()
-	if list.GetItemCount() != 3 {
-		t.Fatalf("want 3 project runs, got %d", list.GetItemCount())
-	}
-	for i, want := range []string{"ideate", "review", "code"} {
-		primary, secondary := list.GetItemText(i)
+	for i, want := range []string{"ideate", "review"} {
+		primary, secondary := list.GetItemText(i + 1)
 		if !strings.Contains(primary, want) {
 			t.Errorf("row %d: %q", i, primary)
 		}
-		for _, field := range []string{[]string{"live-model", runsFixtureReviewModel, "old-model"}[i], "2026-11-08"} {
+		for _, field := range []string{[]string{"live-model", runsFixtureReviewModel}[i], "2026-11-08"} {
 			if !strings.Contains(secondary, field) {
 				t.Errorf("run row missing %q: %s", field, secondary)
 			}
@@ -81,12 +95,12 @@ func TestRunSelectionSurvivesRefreshAndNewerRuns(t *testing.T) {
 	d := New()
 	snapshot := control.Snapshot{
 		"projects": {record("p", model.Project{ID: "p", Name: "Repo"})},
-		"sessions": {record("old", model.Attempt{AttemptID: "old", ProjectID: "p", Role: "code", StartedAt: "2026-11-08T09:00:00Z"}), record("new", model.Attempt{AttemptID: "new", ProjectID: "p", Role: "review", StartedAt: "2026-11-08T10:00:00Z"})},
+		"sessions": {record("old", model.Attempt{AttemptID: "old", ProjectID: "p", Role: "code", Status: "in_process", StartedAt: "2026-11-08T09:00:00Z"}), record("new", model.Attempt{AttemptID: "new", ProjectID: "p", Role: "review", Status: "running", StartedAt: "2026-11-08T10:00:00Z"})},
 	}
 	d.Present(snapshot)
 	list := runList(d)
 	list.SetCurrentItem(1)
-	snapshot["sessions"] = append(snapshot["sessions"], record("newest", model.Attempt{AttemptID: "newest", ProjectID: "p", Role: "plan", StartedAt: "2026-11-08T11:00:00Z"}))
+	snapshot["sessions"] = append(snapshot["sessions"], record("newest", model.Attempt{AttemptID: "newest", ProjectID: "p", Role: "plan", Status: "running", StartedAt: "2026-11-08T11:00:00Z"}))
 	d.Present(snapshot)
 	primary, _ := list.GetItemText(list.GetCurrentItem())
 	if !strings.Contains(primary, "code") {
@@ -124,7 +138,7 @@ func TestProjectRunWithoutTaskCannotActOnUnrelatedTask(t *testing.T) {
 	d.Present(control.Snapshot{
 		"projects":        {record("p", model.Project{ID: "p", Name: "Repo"})},
 		"execution_plans": {record("t", model.ExecutionPlan{ID: "t", ProjectID: "p"})},
-		"sessions":        {record("ideate", model.Attempt{AttemptID: "ideate", ProjectID: "p", Role: "ideate"})},
+		"sessions":        {record("ideate", model.Attempt{AttemptID: "ideate", ProjectID: "p", Role: "ideate", Status: "running"})},
 	})
 	if _, _, ok := d.selectedPlanRecord(); ok {
 		t.Fatal("project-level run selected unrelated task for decisions")
@@ -191,7 +205,7 @@ func TestPlannerRunStatusReportsPublicationRatherThanProviderExit(t *testing.T) 
 	}
 	attempt.Status, attempt.Error = "complete", ""
 	row, _ = present()
-	if !strings.Contains(row, "completed") {
-		t.Fatalf("verified publication not shown as complete: %q", row)
+	if row != "No runs" {
+		t.Fatalf("successful publication should disappear from Runs: %q", row)
 	}
 }

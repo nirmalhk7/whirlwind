@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"whirlwind/internal/settingsfile"
+	"whirlwind/internal/store"
 )
 
 func (c config) checkPrerequisites() error {
@@ -33,8 +34,7 @@ func checkStatePaths(data string) error {
 	if _, err := inspectParityState(data); err != nil {
 		return err
 	}
-	for _, name := range []string{"whirlwind-supervisor.log", "server.lock", "whirlwind.db"} {
-		path := filepath.Join(data, name)
+	for _, path := range []string{filepath.Join(data, "whirlwind-supervisor.log"), filepath.Join(data, "server.lock"), store.StateDatabasePath(data)} {
 		exists, err := regularFile(path)
 		if err != nil {
 			return err

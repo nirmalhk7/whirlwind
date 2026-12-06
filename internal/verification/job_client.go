@@ -109,7 +109,7 @@ func (report JobReport) validateCommandResults(m JobManifest) (bool, *model.Qual
 		if err := validateJobResult(m, index, result); err != nil {
 			return false, nil, err
 		}
-		if baselineQlty(result.Result) {
+		if !m.Commands[index].ProjectDirectory && baselineQlty(result.Result) {
 			if err := validateJobQltyIdentity(m.Quality, result); err != nil {
 				return false, nil, fmt.Errorf("Qlty check %q: %w", result.Name, err)
 			}
@@ -150,7 +150,11 @@ func mergeJobQualityIdentity(first **model.QualityIdentity, current *model.Quali
 		*first = current
 		return true
 	}
-	return model.SameQualityIdentity(*first, current)
+	// Setup commands run in separate sandboxes. Compare their scanner bytes and
+	// configuration, and retain the first verified installation for approval.
+	comparable := *current
+	comparable.ToolRuntimePath = (*first).ToolRuntimePath
+	return model.SameQualityIdentity(*first, &comparable)
 }
 
 // ReadJobStreams restores bounded complete evidence for parsers/artifact capture;

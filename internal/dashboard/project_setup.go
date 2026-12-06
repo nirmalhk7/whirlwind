@@ -44,11 +44,8 @@ func projectSetupRunDetails(id string, run ideationRunView) string {
 	if run.Error != "" {
 		fmt.Fprintf(&text, "\nSetup error: %s\n", run.Error)
 	}
-	switch run.Stage {
-	case "failed":
+	if run.Stage == "failed" {
 		text.WriteString("\nPress r in Runs to explicitly retry setup.\n")
-	case "complete":
-		text.WriteString("\nPress r in Runs to explicitly recheck project setup.\n")
 	}
 	return text.String()
 }
@@ -86,21 +83,30 @@ func (d *Dashboard) retrySelectedProjectSetup() bool {
 		return false
 	}
 	run := d.runRows[index].operation
-	if run == nil || run.Kind != "project_setup" || run.Stage != "failed" && run.Stage != "complete" {
+	if run == nil || run.Kind != "project_setup" || run.Stage != "failed" {
 		return false
 	}
-	recheck := run.Stage == "complete"
+	return d.requestProjectSetup(run.Subject, "error")
+}
+
+func (d *Dashboard) recheckSelectedProjectSetup() bool {
+	for _, record := range d.snapshot["operations"] {
+		run, err := store.Decode[model.Operation](record)
+		if err == nil && run.Subject == d.projectID && run.Kind == "project_setup" && run.Stage == "complete" {
+			return d.requestProjectSetup(run.Subject, "approved")
+		}
+	}
+	return false
+}
+
+func (d *Dashboard) requestProjectSetup(projectID, wantStatus string) bool {
 	var version int
 	for _, record := range d.snapshot["projects"] {
-		if record.ID != run.Subject {
+		if record.ID != projectID {
 			continue
 		}
 		project, err := store.Decode[model.Project](record)
-		wantStatus := "error"
-		if recheck {
-			wantStatus = "approved"
-		}
-		if err != nil || project.ID != run.Subject || project.Status != wantStatus || project.Paused {
+		if err != nil || project.ID != projectID || project.Status != wantStatus || project.Paused {
 			d.status.SetText("Whirlwind | project setup cannot be retried or rechecked from current project state")
 			return true
 		}
@@ -111,9 +117,9 @@ func (d *Dashboard) retrySelectedProjectSetup() bool {
 		d.status.SetText("Whirlwind | project setup state unavailable; refresh before retrying")
 		return true
 	}
-	if !d.hasCommandHandler("Whirlwind | local supervisor unavailable; setup remains failed") {
+	if !d.hasCommandHandler("Whirlwind | local supervisor unavailable; setup request not sent") {
 		return true
 	}
-	d.submit(control.Request{Operation: "project.setup.retry", ProjectID: run.Subject, ExpectedVersion: version})
+	d.submit(control.Request{Operation: "project.setup.retry", ProjectID: projectID, ExpectedVersion: version})
 	return true
 }

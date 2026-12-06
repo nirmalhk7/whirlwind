@@ -12,7 +12,7 @@ func TestParityRunsDisplayDurableIdeationProgressWithoutActiveAgent(t *testing.T
 	d := New()
 	d.Present(control.Snapshot{
 		"projects": {record("p", model.Project{ID: "p", Name: "Repository"})},
-		"operations": {record("source", map[string]any{"kind": "ideation", "subject": "p", "stage": "partial", "failure_kind": model.IdeationNoQualifyingDirection, "error": "No qualifying idea for harden", "ideation_directions": []map[string]any{
+		"operations": {record("source", map[string]any{"kind": "ideation", "subject": "p", "stage": "partial", "error": "provider disconnected", "ideation_directions": []map[string]any{
 			{"direction": "expand", "candidate_count": 2, "status": "completed", "idea_id": "accepted-idea"},
 			{"direction": "harden", "candidate_count": 5, "status": "error", "error_reason": "No qualifying candidate"},
 		}})},
@@ -21,7 +21,7 @@ func TestParityRunsDisplayDurableIdeationProgressWithoutActiveAgent(t *testing.T
 		t.Fatalf("durable ideation run disappears without an ACP process: %d", len(d.runRows))
 	}
 	d.selectRun(0, "", "", 0)
-	for _, want := range []string{"source", "Partial result", "Ideas saved: 1 of 4 directions", "Outcome: No qualifying idea for harden", "expand: 2/5", "harden: 5/5", "accepted-idea", "No qualifying candidate", "Current uniqueness policy: Deferred"} {
+	for _, want := range []string{"source", "Partial result", "Ideas saved: 1 of 4 directions", "Run error: provider disconnected", "expand: 2/5", "harden: 5/5", "accepted-idea", "No qualifying candidate", "Current uniqueness policy: Deferred"} {
 		if !strings.Contains(d.detail.GetText(false), want) {
 			t.Fatalf("run progress missing %q: %s", want, d.detail.GetText(false))
 		}

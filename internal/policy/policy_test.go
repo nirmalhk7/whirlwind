@@ -69,3 +69,15 @@ func TestAllowedPathValidationUsesLocalPathSemantics(t *testing.T) {
 		t.Fatal("parent path accepted")
 	}
 }
+
+func TestMalformedBlockedPathFailsPolicyValidation(t *testing.T) {
+	p := model.Policy{
+		AllowedPaths: []string{"**"},
+		BlockedPaths: []string{"private/[missing-end"},
+		Checks:       []model.Check{{Name: "test", Command: []string{"go", "test"}}},
+		RiskRules:    []model.RiskRule{{Level: "medium", Paths: []string{"**"}}},
+	}
+	if err := Validate(p); err == nil {
+		t.Fatal("invalid blocked path would silently allow writes")
+	}
+}

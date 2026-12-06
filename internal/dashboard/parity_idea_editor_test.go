@@ -42,6 +42,19 @@ func pressIdeaButton(t *testing.T, form *tview.Form, label string) {
 	t.Fatalf("missing %s button", label)
 }
 
+func readOnlyIdeaForm(t *testing.T, d *Dashboard) (*tview.Form, *tview.TextView) {
+	t.Helper()
+	form, ok := d.modal.(*tview.Form)
+	if !ok || form.GetFormItemCount() != 1 {
+		t.Fatalf("expected one read-only idea body, got %T", d.modal)
+	}
+	body, ok := form.GetFormItem(0).(*tview.TextView)
+	if !ok {
+		t.Fatal("idea body should be read-only")
+	}
+	return form, body
+}
+
 func TestParityIdeaEditorSavesFourFieldsWithCapturedVersion(t *testing.T) {
 	d, i, requests := parityIdeaDashboard(t, "draft")
 	if len(d.directionRows) != 1 || d.directionRows[0].ID != i.ID {
@@ -72,6 +85,52 @@ func TestParityIdeaEditorSavesFourFieldsWithCapturedVersion(t *testing.T) {
 	}
 }
 
+func TestUnifiedInboxApprovesAnIdeaForItsOwnProject(t *testing.T) {
+	d, first, requests := parityIdeaDashboard(t, "draft")
+	second := first
+	second.ID, second.ProjectID, second.ProjectName, second.Title = "second", "site", "Site", "Site draft"
+	d.snapshot["projects"] = append(d.snapshot["projects"], record("site", model.Project{ID: "site", Name: "Site"}))
+	d.snapshot["ideas"] = append(d.snapshot["ideas"], record(second.ID, second))
+	d.Present(d.snapshot)
+	if labels := inboxLabels(d); len(labels) != 2 || !strings.Contains(labels[0], first.Title) || !strings.Contains(labels[1], "Site draft") {
+		t.Fatalf("Inbox did not show both projects' ideas: %q", labels)
+	}
+	d.inbox.GetSelectedFunc()(1, "", "", 0)
+	form, ok := d.modal.(*tview.Form)
+	if !ok {
+		t.Fatal("could not open Site idea from Inbox")
+	}
+	pressIdeaButton(t, form, "Approve")
+	request := receivePlanReviewRequest(t, requests)
+	if request.Operation != "idea.approve" || request.ResourceID != second.ID || request.ProjectID != second.ProjectID {
+		t.Fatalf("Site idea action targeted the wrong project: %+v", request)
+	}
+}
+
+func TestDraftIdeaShowsProjectAndKeepsContentInEditor(t *testing.T) {
+	d, _, _ := parityIdeaDashboard(t, "draft")
+	d.confirmDirection()
+	provenance := d.ideaDetailView.GetText(false)
+	if !strings.Contains(provenance, "Project: Project\n") {
+		t.Errorf("project name missing from provenance: %s", provenance)
+	}
+	form := d.modal.(*tview.Form)
+	for index, field := range []struct{ label, value string }{
+		{"What", "Export invoices"},
+		{"Why", "Reconcile monthly totals"},
+		{"Where", "billing"},
+		{"How it helps", "Keep audit history"},
+	} {
+		if strings.Contains(provenance, "\n"+field.label+"\n") || strings.Contains(provenance, field.value) {
+			t.Errorf("%s still appears in provenance", field.label)
+		}
+		input, ok := form.GetFormItem(index).(*tview.TextArea)
+		if !ok || input.GetLabel() != field.label || input.GetText() != field.value {
+			t.Errorf("%s missing from draft editor", field.label)
+		}
+	}
+}
+
 func TestParityCompletedPlannerShowsSeparatePlanApproval(t *testing.T) {
 	d, idea, _ := parityIdeaDashboard(t, "complete")
 	idea.PlanID = "linked-plan"
@@ -90,6 +149,67 @@ func TestParityCompletedPlannerShowsSeparatePlanApproval(t *testing.T) {
 	if text := d.ideaDetailView.GetText(false); !strings.Contains(text, "Planner completed") || !strings.Contains(text, "Plan Approved") {
 		t.Fatalf("approval state unavailable: %s", text)
 	}
+}
+
+func TestInboxShowsPublishedPlanInPlaceOfCompletedIdea(t *testing.T) {
+	d := New(t.TempDir())
+	screen := tcell.NewSimulationScreen("UTF-8")
+	d.SetScreen(screen)
+	screen.SetSize(160, 50)
+	requests := make(chan control.Request, 1)
+	d.SetCommandHandler(func(_ context.Context, request control.Request) (json.RawMessage, error) {
+		requests <- request
+		return json.RawMessage(`{"hash":"saved-hash","content":"Keyboard coverage plan content"}`), nil
+	})
+	completed := model.Idea{ID: "idea", ProjectID: "p", Title: "Finished idea", DecisionStatus: "complete", PlanID: "linked-plan"}
+	active := model.Idea{ID: "active", ProjectID: "p", Title: "Active draft", DecisionStatus: "draft"}
+	plan := model.ExecutionPlan{
+		ID: completed.PlanID, ProjectID: completed.ProjectID, Stage: "plan_approval",
+		Plan:         &model.PlanSpecification{Objective: "Review exact keyboard coverage"},
+		PlanDocument: &model.PlanDocument{Path: "plan.md", Hash: "saved-hash"},
+	}
+	unpublished := plan
+	unpublished.ID, unpublished.PlanDocument = "unpublished-plan", nil
+	otherProject := plan
+	otherProject.ID, otherProject.ProjectID = "other-plan", "other"
+	otherProject.Plan = &model.PlanSpecification{Objective: "Review site changes"}
+	d.Present(control.Snapshot{
+		"projects":        {record("p", model.Project{ID: "p", Name: "Project"}), record("other", model.Project{ID: "other", Name: "Site"})},
+		"ideas":           {record(completed.ID, completed), record(active.ID, active)},
+		"execution_plans": {record(plan.ID, plan), record(unpublished.ID, unpublished), record(otherProject.ID, otherProject)},
+	})
+	if d.inbox.GetItemCount() != 3 {
+		t.Fatalf("want one active idea and two published plans, got %d Inbox items", d.inbox.GetItemCount())
+	}
+	draftLabel, _ := d.inbox.GetItemText(0)
+	planLabel, _ := d.inbox.GetItemText(1)
+	otherLabel, _ := d.inbox.GetItemText(2)
+	if !strings.Contains(draftLabel, active.Title) || !strings.Contains(planLabel, plan.Plan.Objective) || !strings.Contains(otherLabel, "Site") || !strings.Contains(otherLabel, otherProject.Plan.Objective) {
+		t.Fatalf("Inbox should show the active idea and both saved plans, got %q, %q and %q", draftLabel, planLabel, otherLabel)
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.Run() }()
+	defer func() { d.Stop(); <-done }()
+	d.QueueUpdateDraw(func() {
+		d.inbox.SetCurrentItem(2)
+		d.inbox.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), nil)
+	})
+	select {
+	case request := <-requests:
+		if request.Operation != "inspect.plan" || request.PlanID != otherProject.ID {
+			t.Fatalf("opening Inbox plan sent %+v", request)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("opening Inbox plan did not load its saved Markdown")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if readPlanReviewControlState(d).hasForm {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Inbox plan did not open the review controls")
 }
 
 func TestParityIdeaDirtyDraftCannotBeApproved(t *testing.T) {
@@ -114,17 +234,20 @@ func TestParityIdeaDirtyDraftCannotBeApproved(t *testing.T) {
 func TestParityApprovedIdeaIsReadOnlyAndShowsProvenance(t *testing.T) {
 	d, _, _ := parityIdeaDashboard(t, "approved")
 	d.confirmDirection()
-	form, ok := d.modal.(*tview.Form)
-	if !ok || form.GetFormItemCount() != 0 {
-		t.Fatalf("non-draft idea remained editable: %T", d.modal)
+	_, body := readOnlyIdeaForm(t, d)
+	if !strings.Contains(body.GetText(false), "Where\nbilling") {
+		t.Fatal("saved idea content missing from read-only body")
 	}
 	if d.ideaDetailView == nil {
 		t.Fatal("idea details unavailable")
 	}
-	for _, text := range []string{"source-run", "approved", "Awaiting Planner", "Recorded legacy assessment ()", "billing"} {
+	for _, text := range []string{"source-run", "approved", "Awaiting Planner", "Recorded legacy assessment ()", "Project: Project"} {
 		if !strings.Contains(d.ideaDetailView.GetText(false), text) {
 			t.Fatalf("missing provenance %q", text)
 		}
+	}
+	if strings.Contains(d.ideaDetailView.GetText(false), "billing") {
+		t.Fatal("saved idea content repeated in provenance")
 	}
 }
 
@@ -202,10 +325,7 @@ func TestParityIdeaMessageOpensCanonicalEditor(t *testing.T) {
 func TestParityActiveIdeaOffersOnlyPlannerCancellation(t *testing.T) {
 	d, i, requests := parityIdeaDashboard(t, "in_process")
 	d.confirmDirection()
-	form := d.modal.(*tview.Form)
-	if form.GetFormItemCount() != 0 {
-		t.Fatal("active idea became editable")
-	}
+	form, _ := readOnlyIdeaForm(t, d)
 	pressIdeaButton(t, form, "Cancel planning")
 	select {
 	case request := <-requests:
@@ -230,10 +350,7 @@ func TestParityArchivedIdeaHistoryOffersReasonedReconsideration(t *testing.T) {
 		t.Fatal("archived canonical idea missing from history")
 	}
 	list.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), nil)
-	form, ok := d.modal.(*tview.Form)
-	if !ok || form.GetFormItemCount() != 0 {
-		t.Fatal("archived idea editable")
-	}
+	form, _ := readOnlyIdeaForm(t, d)
 	pressIdeaButton(t, form, "Reconsider")
 	reason := d.modal.(*tview.Form)
 	reason.GetFormItem(0).(*tview.TextArea).SetText("Accounting requirements changed", false)
@@ -269,10 +386,7 @@ func TestParityIdeaNavigationShowsSeparateDisplayTitle(t *testing.T) {
 func TestParityApprovedIdeaOffersCancellationBeforeProviderStarts(t *testing.T) {
 	d, idea, requests := parityIdeaDashboard(t, "approved")
 	d.confirmDirection()
-	form, ok := d.modal.(*tview.Form)
-	if !ok || form.GetFormItemCount() != 0 {
-		t.Fatal("approved idea did not open a read-only view")
-	}
+	form, _ := readOnlyIdeaForm(t, d)
 	pressIdeaButton(t, form, "Cancel planning")
 	select {
 	case request := <-requests:

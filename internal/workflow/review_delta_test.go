@@ -114,4 +114,14 @@ func TestRepairReviewUsesDeltaOnlyWithMatchingPriorEvidence(t *testing.T) {
 	if !strings.Contains(snapshot.Prompt, "+first change") {
 		t.Fatal("changed policy incorrectly reused prior review context")
 	}
+
+	step.project.Policy.ContextInputTokens = 4096
+	snapshot, err = step.reviewSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffCommand := "git diff " + task.Base + "..." + snapshot.Commit
+	if !strings.Contains(snapshot.Prompt, diffCommand) || strings.Contains(snapshot.Prompt, "+first change") || !strings.Contains(snapshot.Prompt, "remaining blocker") {
+		t.Fatal("large review prompt must direct Reviewer to the full pinned diff and retain previous findings")
+	}
 }

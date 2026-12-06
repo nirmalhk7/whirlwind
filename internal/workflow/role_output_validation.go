@@ -1,28 +1,13 @@
 package workflow
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 )
 
 var roleOutputValidators = map[string]func(string, string) error{
-	"plan": validatePlanOutput,
-	"review": func(purpose, text string) error {
-		if purpose == "review_preparation" {
-			var output struct {
-				Checklist []preparationItem `json:"checklist"`
-			}
-			if err := json.Unmarshal([]byte(text), &output); err != nil {
-				return err
-			}
-			if len(output.Checklist) == 0 {
-				return errors.New("invalid preparation: Reviewer preparation is empty")
-			}
-			return nil
-		}
-		return validateReviewOutput(text)
-	},
+	"plan":      validatePlanOutput,
+	"review":    func(_, text string) error { return validateReviewOutput(text) },
 	"finalizer": validateFinalizerOutput,
 	"code":      func(_, text string) error { return validateCodeOutput(text) },
 	"ideate":    validateIdeationOutput,

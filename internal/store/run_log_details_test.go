@@ -58,9 +58,14 @@ func TestRunLogPersistsPlanAndPendingQuestionChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Preserve operator choices", "plan_approval", "delivery/saved", "Which directory"} {
+	for _, want := range []string{"status=paused", "plan_id=task", "plan_stage=plan_approval", "branch=delivery/saved", "pending_question_sets=1"} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("updated details missing %q: %s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"Preserve operator choices", "Which directory", " data=", "\x1b"} {
+		if strings.Contains(string(body), unwanted) {
+			t.Errorf("persisted details contain %q", unwanted)
 		}
 	}
 	question.Status = "answered"
@@ -69,7 +74,7 @@ func TestRunLogPersistsPlanAndPendingQuestionChanges(t *testing.T) {
 	}
 	body, err = os.ReadFile(path)
 	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
-	if err != nil || strings.Contains(lines[len(lines)-1], "Which directory") {
+	if err != nil || !strings.Contains(lines[len(lines)-1], "pending_question_sets=0") {
 		t.Fatalf("resolved question remains pending in latest snapshot: %s %v", body, err)
 	}
 }

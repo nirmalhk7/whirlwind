@@ -153,5 +153,12 @@ func baselineResultUsable(result verification.Result, checks []model.Check) bool
 }
 
 func qualityBaselineKey(t model.ExecutionPlan, policyHash string, checks []model.Check) string {
-	return evidenceDigest(struct{ Base, Policy, Commands, Configuration string }{t.Base, policyHash, evidenceDigest(checks), verificationConfigurationHash(t)})
+	key := evidenceDigest(struct{ Base, Policy, Commands, Configuration string }{t.Base, policyHash, evidenceDigest(checks), verificationConfigurationHash(t)})
+	if t.IdeaID != "" && slices.ContainsFunc(checks, func(check model.Check) bool {
+		return check.Environment["JEST_JUNIT_OUTPUT_DIR"] != ""
+	}) {
+		// Older cached baselines retained Jest stdout without the test results.
+		return evidenceDigest([]string{key, "retained-junit"})
+	}
+	return key
 }

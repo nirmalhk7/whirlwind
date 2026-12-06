@@ -10,6 +10,8 @@ import (
 
 type Settings struct {
 	Admission                  model.AdmissionSettings `json:"admission,omitempty"`
+	QltyTools                  string                  `json:"qlty_tools,omitempty"`
+	NpmDependencies            map[string]string       `json:"npm_dependencies,omitempty"`
 	Stopped                    bool                    `json:"stopped"`
 	GlobalSlots                int                     `json:"global_slots"`
 	ProjectSlots               int                     `json:"project_slots"`

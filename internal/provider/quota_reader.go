@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os/exec"
 	"time"
 
 	"whirlwind/internal/execution"
@@ -23,9 +24,6 @@ func (a ProcessAdapter) ReadQuota(ctx context.Context, cwd string) (string, stri
 // ReadQuotaWithSupervisorDir reads only Codex account metadata while keeping
 // the OpenShell runtime locator in the caller's private supervisor registry.
 func (a ProcessAdapter) ReadQuotaWithSupervisorDir(ctx context.Context, cwd, supervisorDir string) (string, string, error) {
-	if a.Provider.Kind != "codex" {
-		return "unknown", "", errors.New("quota metadata requires a Codex provider")
-	}
 	return a.readCodexQuotaWithSupervisorDir(ctx, cwd, supervisorDir)
 }
 
@@ -37,10 +35,33 @@ func (a ProcessAdapter) readCodexQuotaWithSupervisorDir(ctx context.Context, cwd
 	return Quota(data)
 }
 
+// SupportsCodexQuota reports whether a provider can read native Codex account metadata.
+func SupportsCodexQuota(p model.Provider) bool {
+	return p.Kind == "codex" || (p.Kind == "acp" && p.ACPProfile == "codex")
+}
+
+func codexQuotaCommand(p model.Provider) ([]string, error) {
+	if !SupportsCodexQuota(p) {
+		return nil, errors.New("quota metadata requires a Codex provider")
+	}
+	if p.Kind == "codex" {
+		return p.Command, nil
+	}
+	executable, err := exec.LookPath("codex")
+	if err != nil {
+		return nil, err
+	}
+	return []string{executable, "app-server"}, nil
+}
+
 func (a ProcessAdapter) readCodexQuotaDataWithSupervisorDir(ctx context.Context, cwd, supervisorDir string) (result json.RawMessage, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	profile, err := execution.ForProvider(cwd, true, "", a.Provider.Sandbox, a.Provider.Command)
+	command, err := codexQuotaCommand(a.Provider)
+	if err != nil {
+		return nil, err
+	}
+	profile, err := execution.ForProvider(cwd, true, "", a.Provider.Sandbox, command)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +78,7 @@ func (a ProcessAdapter) readCodexQuotaDataWithSupervisorDir(ctx context.Context,
 			err = errors.Join(err, completeStandaloneProfile(profile))
 		}
 	}()
-	rpc, err := StartWithProfile(ctx, a.Provider.Command, profile, nil)
+	rpc, err := StartWithProfile(ctx, command, profile, nil)
 	if err != nil {
 		return nil, err
 	}

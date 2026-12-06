@@ -31,34 +31,30 @@ func (d *Dashboard) viewMessage(index int) {
 	if d.openProjectSetupNotice(index) {
 		return
 	}
-	if index >= 0 && index < len(d.directionRows) {
-		d.directions.SetCurrentItem(index)
-		if idea, version, ok := d.ideaRecord(d.directionRows[index].ID); ok {
+	if direction := d.inboxDirectionIndex(index); direction >= 0 {
+		d.syncInboxDirection(index)
+		if idea, version, ok := d.ideaRecord(d.directionRows[direction].ID); ok {
 			d.showIdeaRecord(idea, version)
 			return
 		}
-		d.showDirectionRationale(d.directionRows[index])
+		d.showDirectionRationale(d.directionRows[direction])
 		d.directionChoiceFromRationale = true
 		return
 	}
-	if index >= 0 && index < len(d.inboxTaskIDs) {
-		for i, task := range d.planRows {
-			if task.ID == d.inboxTaskIDs[index] && task.Stage == "plan_approval" && task.PlanDocument != nil {
-				d.plans.SetCurrentItem(i)
-				d.selectPlan(i, "", "", 0)
-				d.reviewPlanForm()
-				return
-			}
+	if index >= 0 && index < len(d.inboxRows) {
+		if task := d.inboxPlans[d.inboxRows[index].taskID]; task.Stage == "plan_approval" && task.PlanDocument != nil {
+			d.openInboxSelection(index)
+			return
 		}
 	}
 	d.viewSavedMessage(index)
 }
 
 func (d *Dashboard) viewSavedMessage(index int) {
-	if index < 0 || index >= len(d.inboxMessages) || d.inboxMessages[index] == "" {
+	if index < 0 || index >= len(d.inboxRows) || d.inboxRows[index].message == "" {
 		return
 	}
-	if err := d.viewVim(d.inboxMessages[index], "whirlwind-message-*.txt", "text"); err != nil {
+	if err := d.viewVim(d.inboxRows[index].message, "whirlwind-message-*.txt", "text"); err != nil {
 		d.status.SetText("Whirlwind | Vim failed: " + err.Error())
 	}
 }

@@ -1,7 +1,9 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/rivo/tview"
 
@@ -9,41 +11,115 @@ import (
 	"whirlwind/internal/store"
 )
 
-func (d *Dashboard) refreshInbox(ideas map[string]*model.Record) {
+type inboxRow struct {
+	id, projectID, taskID, directionID string
+	status, kind, title, message       string
+	prefix                             string
+	at                                 time.Time
+	setup                              bool
+}
+
+func (d *Dashboard) refreshInbox(ideas map[string]*model.Record, directionNotices []directionInboxNotice) {
 	selected := d.inbox.GetCurrentItem()
-	ideaSelected := selected < d.inboxIdeaCount
-	d.inboxIdeaCount = len(d.directionRows)
-	if ideaSelected && d.directionID != "" {
-		selected = d.directions.GetCurrentItem()
+	var selectedID string
+	if selected >= 0 && selected < len(d.inboxRows) {
+		selectedID = d.inboxRows[selected].id
 	}
-	d.updating = true
-	defer func() {
-		if selected < d.inbox.GetItemCount() {
-			d.inbox.SetCurrentItem(selected)
+	d.inboxRows = nil
+	d.inboxPlans = make(map[string]model.ExecutionPlan)
+	for _, direction := range d.directionRows {
+		d.inboxRows = append(d.inboxRows, d.inboxProposalRow(direction, ideas[direction.ID]))
+	}
+	d.addPendingPlanReviews()
+	d.addProjectSetupNotices()
+	d.addInboxNotifications()
+	for _, notice := range directionNotices {
+		d.inboxRows = append(d.inboxRows, inboxRow{
+			id: "direction-notice:" + notice.projectID, projectID: notice.projectID, title: notice.label, message: notice.message,
+		})
+	}
+	d.renderInboxRows(selectedID, selected)
+}
+
+func (d *Dashboard) inboxProposalRow(direction model.Direction, record *model.Record) inboxRow {
+	row := inboxRow{id: "proposal:" + direction.ID, projectID: direction.ProjectID, directionID: direction.ID,
+		status: direction.Status, title: direction.Title, kind: "Ideation"}
+	if record != nil {
+		idea, err := store.Decode[model.Idea](*record)
+		if err == nil && idea.ProjectID == direction.ProjectID {
+			if direction.Category != "" {
+				row.kind = "Idea (" + direction.Category + ")"
+			} else {
+				row.kind = "Idea"
+			}
+			row.at, row.message = firstInboxTime(record.UpdatedAt), ideaDetails(idea)
+			return row
 		}
-		d.updating = false
-	}()
+	}
+	if direction.Category != "" {
+		row.kind += " (" + strings.ToUpper(direction.Category[:1]) + direction.Category[1:] + ")"
+	}
+	if row.status == "" {
+		row.status = "proposed"
+	}
+	row.at, row.message = d.recordInboxTime("directions", direction.ID), directionRationale(direction)
+	return row
+}
+
+func (d *Dashboard) renderInboxRows(selectedID string, selected int) {
+	slices.SortStableFunc(d.inboxRows, func(a, b inboxRow) int { return b.at.Compare(a.at) })
+	d.updating = true
+	defer func() { d.updating = false }()
 	d.inbox.Clear()
-	d.inboxTaskIDs = nil
-	d.inboxMessages = nil
-	d.setupNotice = nil
-	for i, direction := range d.directionRows {
-		label, _ := d.directions.GetItemText(i)
-		var timestamp, message string
-		if record := ideas[direction.ID]; record != nil {
-			idea, err := store.Decode[model.Idea](*record)
-			if err == nil && idea.ProjectID == d.projectID {
-				timestamp, message = savedInboxTimestamp(record.UpdatedAt), ideaDetails(idea)
+	width := 0
+	for _, row := range d.inboxRows {
+		width = max(width, tview.TaggedStringWidth(tview.Escape(d.projectName(row.projectID))))
+	}
+	for i, row := range d.inboxRows {
+		var prefix string
+		if row.kind == "" {
+			prefix = d.inboxProjectLabel(row.projectID)
+		} else {
+			project := tview.Escape(d.projectName(row.projectID))
+			prefix = inboxTimestamp(row.at) + " · " + inboxStatusLabel(row.status) + " · " + tview.Escape(row.kind) + " · "
+			if width > 0 {
+				prefix = project + strings.Repeat(" ", width-tview.TaggedStringWidth(project)) + " · " + prefix
 			}
 		}
-		if timestamp == "" {
-			timestamp, message = d.recordTimestamp("directions", direction.ID), directionRationale(direction)
+		d.inboxRows[i].prefix = prefix
+		d.inbox.AddItem(prefix+tview.Escape(row.title), "", 0, nil)
+		if row.id == selectedID {
+			selected = i
 		}
-		d.inbox.AddItem(timestamp+" · "+label, "", 0, nil)
-		d.inboxTaskIDs = append(d.inboxTaskIDs, "")
-		d.inboxMessages = append(d.inboxMessages, message)
 	}
-	d.addProjectSetupNotice()
+	if len(d.inboxRows) == 0 {
+		d.inbox.AddItem("No inbox items", "", 0, nil)
+	}
+	selected = max(0, min(selected, d.inbox.GetItemCount()-1))
+	d.inbox.SetCurrentItem(selected)
+	if d.modal != d.directions {
+		d.syncInboxDirection(selected)
+	}
+}
+
+func inboxStatusLabel(status string) string {
+	switch status {
+	case "":
+		return "unknown"
+	case "draft":
+		return "[#666666]draft[-]"
+	case "approved":
+		return "[green::b]approved[-::-]"
+	case "error", "failed":
+		return "[red::b]" + status + "[-::-]"
+	case "in_process", "Awaiting approval":
+		return "[yellow::b]" + status + "[-::-]"
+	default:
+		return tview.Escape(status)
+	}
+}
+
+func (d *Dashboard) addInboxNotifications() {
 	notices, err := decodeRecords[model.Notification](d.snapshot["inbox"])
 	if err != nil {
 		d.addInboxReadError("inbox", err)
@@ -60,31 +136,83 @@ func (d *Dashboard) refreshInbox(ideas map[string]*model.Record) {
 		return
 	}
 	d.addNotices(notices, questions, permissions)
-	if d.inbox.GetItemCount() == 0 {
-		d.inbox.AddItem("No inbox items", "", 0, nil)
+}
+
+func (d *Dashboard) addPendingPlanReviews() {
+	for _, record := range d.snapshot["execution_plans"] {
+		plan, err := store.Decode[model.ExecutionPlan](record)
+		if err != nil || (d.projectIndex(plan.ProjectID) < 0 && (len(d.projectRows) != 0 || plan.ProjectID != "")) {
+			continue
+		}
+		d.inboxPlans[plan.ID] = plan
+		if plan.Stage != "plan_approval" || plan.PlanDocument == nil || plan.PlanDocument.Hash == "" {
+			continue
+		}
+		d.inboxRows = append(d.inboxRows, inboxRow{
+			id: "plan:" + plan.ID, projectID: plan.ProjectID, taskID: plan.ID, kind: "Plan", status: "Awaiting approval",
+			title: planTitle(plan), at: firstInboxTime(plan.PlanDocument.CreatedAt, record.UpdatedAt),
+		})
 	}
 }
 
+func (d *Dashboard) projectIndex(projectID string) int {
+	projectID = d.checkoutProjectID(projectID)
+	return slices.IndexFunc(d.projectRows, func(project model.Project) bool { return project.ID == projectID })
+}
+
+func (d *Dashboard) projectName(projectID string) string {
+	if index := d.projectIndex(projectID); index >= 0 {
+		return d.projectRows[index].Name
+	}
+	return ""
+}
+
+func (d *Dashboard) inboxProjectLabel(projectID string) string {
+	if name := d.projectName(projectID); name != "" && len(d.projectRows) > 1 {
+		return tview.Escape(name) + " · "
+	}
+	return ""
+}
+
 func (d *Dashboard) addInboxReadError(kind string, err error) {
-	d.inbox.AddItem("Cannot read "+kind+": "+tview.Escape(err.Error()), "", 0, nil)
-	d.inboxTaskIDs = append(d.inboxTaskIDs, "")
-	d.inboxMessages = append(d.inboxMessages, "")
+	d.inboxRows = append(d.inboxRows, inboxRow{id: "diagnostic:" + kind, title: "Cannot read " + kind + ": " + err.Error()})
+}
+
+func (d *Dashboard) inboxDirectionIndex(index int) int {
+	if index < 0 || index >= len(d.inboxRows) || d.inboxRows[index].directionID == "" {
+		return -1
+	}
+	row := d.inboxRows[index]
+	return slices.IndexFunc(d.directionRows, func(direction model.Direction) bool {
+		return direction.ID == row.directionID && direction.ProjectID == row.projectID
+	})
+}
+
+func (d *Dashboard) syncInboxDirection(index int) {
+	if direction := d.inboxDirectionIndex(index); direction >= 0 {
+		d.directions.SetCurrentItem(direction)
+		d.directionID = d.directionRows[direction].ID
+	}
 }
 
 func agentRoleLabel(role string) string {
 	return map[string]string{"ideate": "Ideation", "plan": "Planner", "code": "Coding", "review": "Reviewer", "finalizer": "Finalizer"}[role]
 }
 
-func (d *Dashboard) addAttemptNotice(attemptID, taskID, message, fullMessage, timestamp string) {
+func (d *Dashboard) addAttemptNotice(attemptID, noticeID, taskID, status, message, fullMessage string, timestamp time.Time) {
 	if attemptID == "" {
 		return
 	}
-	for _, row := range d.runRows {
-		if row.attempt.AttemptID == attemptID {
-			if role := agentRoleLabel(row.attempt.Role); role != "" {
-				d.inbox.AddItem(tview.Escape(timestamp+" · "+role+" - "+message), "", 0, nil)
-				d.inboxTaskIDs = append(d.inboxTaskIDs, taskID)
-				d.inboxMessages = append(d.inboxMessages, fullMessage)
+	for _, record := range d.snapshot["sessions"] {
+		attempt, err := store.Decode[model.Attempt](record)
+		if err == nil && attempt.AttemptID == attemptID {
+			projectID := attempt.ProjectID
+			if task, ok := d.inboxPlans[taskID]; ok {
+				projectID = task.ProjectID
+			}
+			if role := agentRoleLabel(attempt.Role); role != "" && (d.projectIndex(projectID) >= 0 || projectID == "" && len(d.projectRows) == 1) {
+				d.inboxRows = append(d.inboxRows, inboxRow{id: noticeID, projectID: projectID, taskID: taskID,
+					at: timestamp, status: status, kind: role, title: message, message: fullMessage})
 			}
 		}
 	}
@@ -98,47 +226,54 @@ type inboxPermission struct {
 
 func (d *Dashboard) addNotices(notices []model.Notification, questions []model.QuestionSet, permissions []inboxPermission) {
 	for i, notice := range notices {
-		timestamp := savedInboxTimestamp(notice.FirstAt, notice.LastAt, d.snapshot["inbox"][i].UpdatedAt)
+		record := d.snapshot["inbox"][i]
+		timestamp := firstInboxTime(notice.FirstAt, notice.LastAt, record.UpdatedAt)
+		id := "notice:" + record.ID
 		if notice.Resolved {
 			continue
 		}
-		if role := agentRoleLabel(notice.Role); role != "" && d.hasInboxTask(notice.TaskID) {
-			d.inbox.AddItem(tview.Escape(timestamp+" · "+role+" - "+notice.Message), "", 0, nil)
-			d.inboxTaskIDs = append(d.inboxTaskIDs, notice.TaskID)
-			d.inboxMessages = append(d.inboxMessages, messageText(notice))
+		task, hasTask := d.inboxPlans[notice.TaskID]
+		if role := agentRoleLabel(notice.Role); role != "" && hasTask {
+			d.inboxRows = append(d.inboxRows, inboxRow{id: id, projectID: task.ProjectID, taskID: notice.TaskID,
+				at: timestamp, status: notice.Kind, kind: role, title: notice.Message, message: messageText(notice)})
 			continue
 		}
-		d.addLegacyNotice(notice, questions, permissions, timestamp)
+		d.addLegacyNotice(notice, id, questions, permissions, timestamp)
 	}
 }
 
-func (d *Dashboard) openInboxTask(taskID string) {
-	for index, task := range d.planRows {
-		if task.ID == taskID {
-			d.openTaskDetails(index)
-			return
-		}
+func (d *Dashboard) selectInboxPlan(index int) int {
+	if index < 0 || index >= len(d.inboxRows) {
+		return -1
+	}
+	plan, ok := d.inboxPlans[d.inboxRows[index].taskID]
+	if !ok {
+		return -1
+	}
+	d.selectInboxProject(plan.ProjectID)
+	index = slices.IndexFunc(d.planRows, func(task model.ExecutionPlan) bool { return task.ID == plan.ID })
+	if index >= 0 {
+		d.plans.SetCurrentItem(index)
+		d.selectPlan(index, "", "", 0)
+	}
+	return index
+}
+
+func (d *Dashboard) selectInboxProject(projectID string) {
+	if index := d.projectIndex(projectID); index >= 0 && d.projectRows[index].ID != d.projectID {
+		d.projects.SetCurrentItem(index)
 	}
 }
 
-func (d *Dashboard) hasInboxTask(id string) bool {
-	for _, task := range d.planRows {
-		if id != "" && task.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func (d *Dashboard) addLegacyNotice(notice model.Notification, questions []model.QuestionSet, permissions []inboxPermission, timestamp string) {
+func (d *Dashboard) addLegacyNotice(notice model.Notification, id string, questions []model.QuestionSet, permissions []inboxPermission, timestamp time.Time) {
 	for _, permission := range permissions {
 		if notice.Kind == "permission" && notice.TaskID == permission.Task && strings.HasSuffix(notice.Message, ": "+permission.ID) {
-			d.addAttemptNotice(permission.AttemptID, notice.TaskID, notice.Message, messageText(notice), timestamp)
+			d.addAttemptNotice(permission.AttemptID, id, notice.TaskID, notice.Kind, notice.Message, messageText(notice), timestamp)
 		}
 	}
 	for _, question := range questions {
 		if notice.Kind == "question" && notice.TaskID == question.TaskID && strings.HasSuffix(notice.Message, ": "+question.ID) {
-			d.addAttemptNotice(question.AttemptID, notice.TaskID, notice.Message, messageText(notice), timestamp)
+			d.addAttemptNotice(question.AttemptID, id, notice.TaskID, notice.Kind, notice.Message, messageText(notice), timestamp)
 		}
 	}
 }
@@ -147,16 +282,11 @@ func (d *Dashboard) openInboxSelection(index int) {
 	if d.openProjectSetupNotice(index) {
 		return
 	}
-	if index < 0 || index >= len(d.inboxTaskIDs) {
-		return
-	}
-	for i, task := range d.planRows {
-		if task.ID == d.inboxTaskIDs[index] && task.Stage == "plan_approval" && task.PlanDocument != nil {
-			d.plans.SetCurrentItem(i)
-			d.selectPlan(i, "", "", 0)
+	if planIndex := d.selectInboxPlan(index); planIndex >= 0 {
+		if task := d.planRows[planIndex]; task.Stage == "plan_approval" && task.PlanDocument != nil {
 			d.reviewPlanForm()
-			return
+		} else {
+			d.openTaskDetails(planIndex)
 		}
 	}
-	d.openInboxTask(d.inboxTaskIDs[index])
 }

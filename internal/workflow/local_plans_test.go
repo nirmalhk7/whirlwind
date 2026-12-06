@@ -460,3 +460,12 @@ func TestLocalPlanValidationRejectsChangedSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalPlanPathAcceptsDottedProjectID(t *testing.T) {
+	e := &Engine{PlansRoot: t.TempDir()}
+	task := model.ExecutionPlan{ProjectID: "nirmalhk7.github.io", ID: "plan-example", PlanVersion: 1}
+	_, relative, err := e.localPlanLocation(task)
+	if want := filepath.Join("nirmalhk7.github.io", "plan-example", "v1.md"); err != nil || relative != want {
+		t.Fatalf("local plan path = %q, want %q: %v", relative, want, err)
+	}
+}

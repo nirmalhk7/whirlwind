@@ -49,6 +49,51 @@ func inboxLabels(d *Dashboard) []string {
 	return labels
 }
 
+func TestUnifiedInboxKeepsSavedIdeationPauseReasonAcrossProjectSelection(t *testing.T) {
+	d := New()
+	const reason = "Ideation provider unavailable"
+	d.Present(control.Snapshot{
+		"projects": {
+			record("p", model.Project{ID: "p", Name: "Repo"}),
+			record("site", model.Project{ID: "site", Name: "Site"}),
+		},
+		"inbox": {record("paused", model.Notification{
+			Kind:    "ideation_paused",
+			Message: "Site: ideation paused before a complete result; retry or update the Ideation ACP queue: " + reason,
+		})},
+	})
+	labels := inboxLabels(d)
+	if len(labels) != 1 || !strings.Contains(labels[0], "Site") || !strings.Contains(labels[0], reason) {
+		t.Fatalf("Inbox omitted the Site's saved pause reason: %q", labels)
+	}
+	d.projects.SetCurrentItem(1)
+	if got := inboxLabels(d); !slices.Equal(got, labels) {
+		t.Fatalf("selecting a project changed the Inbox: %q", got)
+	}
+}
+
+func TestInboxLeavesDiscoveryCapacityDeferralInRuns(t *testing.T) {
+	d := New()
+	const reason = "Discovery deferred while selected tasks are running"
+	d.Present(control.Snapshot{
+		"projects": {record("site", model.Project{ID: "site", Name: "Site"})},
+		"operations": {record("ideation", model.Operation{
+			Kind: "ideation", Subject: "site", Stage: "failed", Error: reason,
+			Input: map[string]string{"trigger": "project_registration"},
+		})},
+		"inbox": {record("paused", model.Notification{
+			Kind:    "ideation_paused",
+			Message: "Site: ideation paused before a complete result; retry or update the Ideation ACP queue: " + reason,
+		})},
+	})
+	if labels := inboxLabels(d); !slices.Equal(labels, []string{"No inbox items"}) {
+		t.Fatalf("capacity deferral appeared as an Inbox action: %q", labels)
+	}
+	if len(d.runRows) != 1 || d.runRows[0].operation == nil || d.runRows[0].operation.Error != reason {
+		t.Fatal("capacity deferral was lost from run history")
+	}
+}
+
 func TestInboxShowsOnlyNewestGenerationAndCountsMissingCategories(t *testing.T) {
 	older := []model.Direction{
 		generationDirection(oldExpandID, oldGroupID, "expand", "Old expansion"),
@@ -222,7 +267,7 @@ func TestNewestGenerationFilteringPreservesActiveTaskInboxEntries(t *testing.T) 
 		"inbox":           {record("n", notice)},
 	})
 	labels := strings.Join(inboxLabels(d), "\n")
-	if !strings.Contains(labels, "Current proposal") || !strings.Contains(labels, "Coding - Agent needs attention") || strings.Contains(labels, "Old proposal") {
+	if !strings.Contains(labels, "Current proposal") || !strings.Contains(labels, "Coding · Agent needs attention") || strings.Contains(labels, "Old proposal") {
 		t.Fatalf("generation filtering changed current directions or active task entries: %s", labels)
 	}
 }
@@ -274,7 +319,7 @@ func TestMalformedQuestionsKeepLegacyInboxRowsAligned(t *testing.T) {
 		t.Fatalf("Inbox rows = %q, want %q", labels, wantLabels)
 	}
 	d.ForceDraw()
-	for _, glyphs := range []string{"· Ideation (Expand) - First ✓", "· Ideation (Optimize) - Second ✓", "Cannot read questions", "Legacy directions · generation unknown"} {
+	for _, glyphs := range []string{"· Ideation (Expand) · First ✓", "· Ideation (Optimize) · Second ✓", "Cannot read questions", "Legacy directions · generation unknown"} {
 		if !strings.Contains(screenText(screen), glyphs) {
 			t.Errorf("terminal frame missing %q", glyphs)
 		}
@@ -283,8 +328,10 @@ func TestMalformedQuestionsKeepLegacyInboxRowsAligned(t *testing.T) {
 		t.Fatal("refresh displaced the selected proposal")
 	}
 	wantDetails := []string{directionRationale(first), directionRationale(second), "", healthy[2]}
-	if !slices.Equal(d.inboxMessages, wantDetails) || !slices.Equal(d.inboxTaskIDs, []string{"", "", "", ""}) {
-		t.Fatalf("Inbox details or task targets shifted: %q / %q", d.inboxMessages, d.inboxTaskIDs)
+	for i, want := range wantDetails {
+		if row := d.inboxRows[i]; row.message != want || row.taskID != "" {
+			t.Errorf("Inbox row %d has wrong message or task: %+v", i, row)
+		}
 	}
 	d.viewMessage(2)
 	if _, err := os.Stat(capture); !os.IsNotExist(err) {

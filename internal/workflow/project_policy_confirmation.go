@@ -13,19 +13,15 @@ import (
 // ConfirmProjectPolicy stages the policy and its setup work in the caller's
 // mutation, so a stale or uncommitted request cannot enqueue requalification.
 func (e *Engine) ConfirmProjectPolicy(ctx context.Context, project model.Project, version int, rules model.Policy, hash string) error {
-	changed := project.PolicyHash != hash
-	project.Policy, project.PolicyHash = rules, hash
-	if !changed {
-		return e.Store.Put(ctx, "projects", project.ID, project, version)
-	}
-	project.Status, project.QualityIdentity, project.OfflineQualification = "draft", nil, nil
-	changes, err := e.restartProjectQualification(ctx, project.ID)
+	changes, err := ProjectPolicyChanges(ctx, e.Store, project, version, rules, hash)
 	if err != nil {
 		return err
 	}
-	changes = append([]store.Change{{Kind: "projects", ID: project.ID, Value: project, Expected: version}}, changes...)
 	if err := e.Store.Write(ctx, changes, nil); err != nil {
 		return err
+	}
+	if project.PolicyHash == hash {
+		return nil
 	}
 	store.AfterCommit(ctx, func() {
 		if project.ManagedPolicy {
@@ -34,6 +30,22 @@ func (e *Engine) ConfirmProjectPolicy(ctx context.Context, project model.Project
 		e.Wake()
 	})
 	return nil
+}
+
+// ProjectPolicyChanges prepares the same versioned approval transition for
+// interactive approval and recovery of an approved settings entry.
+func ProjectPolicyChanges(ctx context.Context, s *store.Store, project model.Project, version int, rules model.Policy, hash string) ([]store.Change, error) {
+	changed := project.PolicyHash != hash
+	project.Policy, project.PolicyHash = rules, hash
+	if changed {
+		project.Status, project.QualityIdentity, project.OfflineQualification = "draft", nil, nil
+	}
+	changes := []store.Change{{Kind: "projects", ID: project.ID, Value: project, Expected: version}}
+	if !changed {
+		return changes, nil
+	}
+	qualification, err := restartProjectQualification(ctx, s, project.ID)
+	return append(changes, qualification...), err
 }
 
 func (e *Engine) projectPolicy(ctx context.Context, project model.Project) (model.Policy, error) {
@@ -70,8 +82,8 @@ func (e *Engine) managedProjectPolicy(ctx context.Context, project model.Project
 	return rules, record.Version, nil
 }
 
-func (e *Engine) restartProjectQualification(ctx context.Context, projectID string) ([]store.Change, error) {
-	records, err := e.Store.List(ctx, "operations")
+func restartProjectQualification(ctx context.Context, s *store.Store, projectID string) ([]store.Change, error) {
+	records, err := s.List(ctx, "operations")
 	if err != nil {
 		return nil, err
 	}

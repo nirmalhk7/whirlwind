@@ -40,6 +40,48 @@ func TestDefaultNonoCommandRunsWithoutOpenShell(t *testing.T) {
 	}
 }
 
+func TestNonoCommandLoadsNpmPackageWithoutSiblingAccess(t *testing.T) {
+	modules := filepath.Join(t.TempDir(), "node_modules")
+	packageRoot := filepath.Join(modules, "npm")
+	for _, dir := range []string{filepath.Join(packageRoot, "bin"), filepath.Join(packageRoot, "lib")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := filepath.Join(packageRoot, "bin", "npm-cli.js")
+	for name, contents := range map[string]string{
+		entry: "#!/usr/bin/env node\nrequire('../lib/cli.js')\n",
+		filepath.Join(packageRoot, "package.json"): `{"name":"npm"}`,
+		filepath.Join(packageRoot, "lib", "cli.js"): `
+const fs = require('node:fs');
+try { fs.readFileSync(process.argv[2]); process.exit(1); }
+catch (error) { if (!['EACCES', 'EPERM'].includes(error.code)) throw error; }
+process.stdout.write('npm-ready');`,
+		filepath.Join(modules, "sibling.txt"): "outside the npm package",
+	} {
+		if err := os.WriteFile(name, []byte(contents), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable := filepath.Join(t.TempDir(), "npm")
+	if err := os.Symlink(entry, executable); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := ForPolicy(t.TempDir(), true, "policy", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := Command(t.Context(), []string{executable, filepath.Join(modules, "sibling.txt")}, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output strings.Builder
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := process.Run(cmd); err != nil || output.String() != "npm-ready" {
+		t.Fatalf("npm package did not load with bounded read access: %v: %s", err, output.String())
+	}
+}
+
 func TestNonoMissingRuntimeFailsClosed(t *testing.T) {
 	profile, err := ForPolicy(t.TempDir(), true, "policy", nil)
 	if err != nil {

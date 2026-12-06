@@ -17,7 +17,7 @@ func TestDashboardOpensProjectAndPlanNavigation(t *testing.T) {
 	screen.SetSize(120, 32)
 	app.ForceDraw()
 	text := screenText(screen)
-	for _, expected := range []string{"Whirlwind", "Projects", "Runs", "No projects", "Tab", "quit"} {
+	for _, expected := range []string{"Whirlwind", "Projects", "Runs", "No projects"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("dashboard missing %q:\n%s", expected, text)
 		}

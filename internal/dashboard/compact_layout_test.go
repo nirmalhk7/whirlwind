@@ -10,7 +10,7 @@ import (
 	"whirlwind/internal/model"
 )
 
-func TestCompactFooterPreservesRunAndAgentRows(t *testing.T) {
+func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 	d := New(t.TempDir())
 	screen := dashboardScreen(t, d)
 	d.Present(control.Snapshot{
@@ -26,7 +26,7 @@ func TestCompactFooterPreservesRunAndAgentRows(t *testing.T) {
 		},
 		"sessions": {
 			record("3", model.Attempt{AttemptID: "3", ProjectID: "p", Role: "code", Provider: "a", Model: "model-one", Status: "running"}),
-			record("2", model.Attempt{AttemptID: "2", ProjectID: "p", Role: "plan", Provider: "b", Model: "model-two", Status: "complete"}),
+			record("2", model.Attempt{AttemptID: "2", ProjectID: "p", Role: "plan", Provider: "b", Model: "model-two", Status: "interrupted"}),
 			record("1", model.Attempt{AttemptID: "1", ProjectID: "p", Role: "review", Provider: "c", Model: "model-three", Status: "failed"}),
 		},
 	})
@@ -34,7 +34,7 @@ func TestCompactFooterPreservesRunAndAgentRows(t *testing.T) {
 	screen.SetSize(80, 24)
 	d.ForceDraw()
 	view := screenText(screen)
-	for _, item := range []string{"model-one", "model-two", "Alpha · ■ up", "Bravo · ■ down", "unverified", "? all keys"} {
+	for _, item := range []string{"model-one", "model-two", "Alpha · ■ up", "Bravo · ■ down", "unverified"} {
 		if !strings.Contains(view, item) {
 			t.Errorf("80×24 screen hid %q:\n%s", item, view)
 		}
@@ -53,12 +53,12 @@ func TestCompactFooterPreservesRunAndAgentRows(t *testing.T) {
 	d.input(tcell.NewEventKey(tcell.KeyRune, '?', tcell.ModNone))
 	d.ForceDraw()
 	if help := screenText(screen); !strings.Contains(help, "Keyboard instructions") || !strings.Contains(help, "x stop/resume runners") {
-		t.Fatal("compact footer did not lead to complete keyboard help")
+		t.Fatal("question mark did not open complete keyboard help")
 	}
 	d.input(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 	screen.SetSize(160, 50)
 	d.ForceDraw()
-	if view := screenText(screen); !strings.Contains(view, "x stop/resume runners") {
-		t.Fatal("full footer did not return after enlarging the terminal")
+	if view := screenText(screen); strings.Contains(view, "x stop/resume runners") {
+		t.Fatal("shortcut footer appeared after closing help and enlarging the terminal")
 	}
 }

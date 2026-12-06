@@ -12,10 +12,7 @@ export async function launcherPaths(env = process.env) {
   );
   return {
     root,
-    data: resolve(
-      root,
-      env.WHIRLWIND_DATA_DIR || join(homedir(), ".local/share/whirlwind/parity-v1"),
-    ),
+    data: resolve(root, env.WHIRLWIND_DATA_DIR || join(homedir(), ".whirlwind")),
     settings: resolve(root, env.WHIRLWIND_SETTINGS_FILE || "settings.yaml"),
   };
 }

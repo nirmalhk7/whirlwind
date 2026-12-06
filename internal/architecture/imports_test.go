@@ -27,7 +27,7 @@ func TestPackageBoundaries(t *testing.T) {
 		"internal/provider":        {"internal/execution", "internal/model", "internal/policy", "internal/process", "internal/store"},
 		"internal/workflow":        {"internal/context", "internal/execution", "internal/github", "internal/model", "internal/policy", "internal/process", "internal/provider", "internal/store", "internal/verification", "prompts/agents"},
 		"internal/projectregistry": {"internal/github", "internal/model", "internal/policy", "internal/workflow"},
-		"internal/settingsfile":    {"internal/model", "internal/projectregistry", "internal/provider", "internal/store", "internal/workflow"},
+		"internal/settingsfile":    {"internal/model", "internal/policy", "internal/projectregistry", "internal/provider", "internal/store", "internal/workflow"},
 		"internal/model":           {},
 		"internal/process":         {},
 		"internal/redaction":       {},

@@ -31,14 +31,15 @@ type Provider struct {
 	Cost         *float64             `json:"cost,omitempty"`
 }
 type Document struct {
-	AgentHooks   map[string]model.AgentHookChecks `json:"agent_hooks,omitempty"`
-	Mode         string                           `json:"mode,omitempty"`
-	Integrations model.IntegrationSettings        `json:"integrations,omitempty"`
-	Version      int                              `json:"version"`
-	Workers      workflow.Settings                `json:"workers"`
-	Providers    []Provider                       `json:"providers"`
-	Agents       map[string][]model.AgentChoice   `json:"agents"`
-	Projects     []string                         `json:"projects,omitempty"`
+	AgentHooks      map[string]model.AgentHookChecks `json:"agent_hooks,omitempty"`
+	Mode            string                           `json:"mode,omitempty"`
+	Integrations    model.IntegrationSettings        `json:"integrations,omitempty"`
+	Version         int                              `json:"version"`
+	Workers         workflow.Settings                `json:"workers"`
+	Providers       []Provider                       `json:"providers"`
+	Agents          map[string][]model.AgentChoice   `json:"agents"`
+	Projects        []projectSetting                 `json:"projects,omitempty"`
+	ProjectPolicies map[string]projectPolicySetting  `json:"project_policies,omitempty"`
 }
 type Source struct {
 	activeMode string
@@ -133,7 +134,10 @@ func validate(doc Document) error {
 	if doc.Version != 1 {
 		return errors.New("settings.yaml version must be 1")
 	}
-	return validateDocumentPolicies(doc)
+	if err := validateDocumentPolicies(doc); err != nil {
+		return err
+	}
+	return doc.validateProjectPolicies()
 }
 
 func validateDocumentPolicies(doc Document) error {
@@ -200,8 +204,16 @@ func (s *Source) Persist(ctx context.Context, changes []store.Change, commit fun
 	if doc.Agents == nil {
 		doc.Agents = map[string][]model.AgentChoice{}
 	}
+	var bindings map[string]model.ProjectStatus
 	for _, c := range changes {
-		if err := doc.apply(c); err != nil {
+		if c.Kind == model.ProjectPolicyResource && bindings == nil {
+			var err error
+			bindings, err = projectHealthBindings(store.Unstaged(store.WithoutSettingsSource(ctx)), s.store)
+			if err != nil {
+				return err
+			}
+		}
+		if err := doc.apply(c, bindings); err != nil {
 			return err
 		}
 	}

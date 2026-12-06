@@ -191,6 +191,70 @@ test("doctor checks disposable state and selected YAML without starting the supe
   assert.deepEqual(await readdir(data), ["whirlwind.db"]);
 });
 
+test("start recreates the default index and runtime after deleting app state", async (t) => {
+  const home = await mkdtemp(join("/tmp", "ww-home-"));
+  const git = join(home, "checkout");
+  const settings = join(home, "operator.yaml");
+  const data = join(home, ".whirlwind");
+  const run = (...args) =>
+    exec(entry, args, {
+      cwd: repo,
+      env: {
+        ...process.env,
+        HOME: home,
+        WHIRLWIND_DATA_DIR: "",
+        WHIRLWIND_SETTINGS_FILE: settings,
+      },
+      timeout: 330_000,
+    });
+  t.after(async () => {
+    try {
+      await run("stop");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+  await exec("git", ["init", "--template=", git]);
+  const config = `version: 1
+workers: {stopped: true}
+providers: []
+agents: {}
+projects:
+  - path: ${git}
+    id: bootstrap-fixture
+    checks: [test -f result.txt]
+    allowed_paths: "**"
+    blocked_paths: ""
+    qlty_root: ${join(data, "projects/bootstrap-fixture/qlty")}
+`;
+  await writeFile(settings, config);
+  for (let start = 0; start < 2; start++) {
+    await assert.rejects(access(data), { code: "ENOENT" });
+    await run("start");
+    const { stdout } = await run("status");
+    assert.match(stdout, /supervisor: running/);
+    assert.ok(stdout.includes(`State: ${data}`), stdout);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(data, "index.db"), { readOnly: true });
+    try {
+      const row = db
+        .prepare("SELECT data FROM resources WHERE kind = 'projects' AND id = ?")
+        .get("bootstrap-fixture");
+      const project = JSON.parse(row.data);
+      assert.equal(project.managed_policy, true);
+      assert.equal(project.policy.quality.root, join(data, "projects/bootstrap-fixture/qlty"));
+    } finally {
+      db.close();
+    }
+    for (const path of ["parity-v1.state", "runtime/whirlwind-verify", "control/supervisor.json"]) {
+      await access(join(data, path));
+    }
+    assert.equal(await readFile(settings, "utf8"), config);
+    await run("stop");
+    await rm(data, { recursive: true });
+  }
+});
+
 test("start, status, restart and stop manage the durable local supervisor", async (t) => {
   const { run, data } = await fixture(t);
   assert.equal((await run("status")).code, 1);

@@ -141,3 +141,15 @@ func TestProjectSetupDefaultsRejectIncompleteInputsBeforePublishing(t *testing.T
 		})
 	}
 }
+
+func TestProjectSetupManifestAcceptsDottedProjectID(t *testing.T) {
+	manifest := defaultQualityManifest(t)
+	manifest.ProjectID = "nirmalhk7.github.io"
+	if err := manifest.validateDefinition(); err != nil {
+		t.Fatalf("configured project identity refused by verifier: %v", err)
+	}
+	manifest.ProjectID = "../outside"
+	if err := manifest.validateDefinition(); err == nil {
+		t.Fatal("verifier accepted an unsafe project identity")
+	}
+}

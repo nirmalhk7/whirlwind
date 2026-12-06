@@ -9,9 +9,14 @@ import sys
 import time
 
 
-def run_session(close_key):
+def run_session(close_key, color=True):
     pid, terminal = pty.fork()
     if pid == 0:
+        os.environ["TERM"] = "xterm-256color"
+        os.environ.pop("FORCE_COLOR", None)
+        os.environ.pop("NO_COLOR", None)
+        if not color:
+            os.environ["NO_COLOR"] = "1"
         os.execv(sys.argv[1], [sys.argv[1], "-test.run=^TestTerminalTailKeysInRealPTY$"])
 
     output = bytearray()
@@ -37,6 +42,17 @@ def run_session(close_key):
 
     try:
         assert read_until(b"SAVED_LOG_LINE", 5), f"saved logs did not render: {output!r}"
+        assert b'time="2026-01-01T10:00:00Z"' in output, output
+        assert b"update=tool_call_update tool_call_id=read-1 status=completed" in output, output
+        assert b"YAML_PAYLOAD_MARKER" not in output and b"RAW_OUTPUT_MARKER" not in output, output
+        assert b"FULL_PLAN_MARKER" not in output, output
+        assert b"role=code plan_id=plan-1 plan_version=3 plan_stage=paused" in output, output
+        if color:
+            assert b"\x1b[36mstype=prompt\x1b[0m" in output, output
+            assert b"\x1b[33mstatus=cancelled\x1b[0m" in output, output
+        else:
+            assert b"status=cancelled role=code" in output, output
+            assert b"\x1b" not in output, output
         # ANSI Up must not leave a live log. Split reads are tested in Go
         # so this check does not depend on scheduling two separate writes.
         os.write(terminal, b"\x1b[A")
@@ -73,4 +89,4 @@ def run_session(close_key):
 
 
 run_session(b"\x1b")
-run_session(b"\x03")
+run_session(b"\x03", color=False)

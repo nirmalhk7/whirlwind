@@ -50,6 +50,45 @@ func (r *jobRunner) qualityPaths() []string {
 	return paths
 }
 
+// Qlty initializes local cache directories even for --no-fix. Grant writes
+// only to its cache leaves, leaving the checkout and quality inputs read-only.
+func (r *jobRunner) prepareQltyCheckCache(ctx context.Context, stage string) ([]string, error) {
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(".qlty")
+	if err != nil || !info.IsDir() {
+		return nil, errors.New("Qlty check requires a real staged .qlty directory")
+	}
+	var writable []string
+	for _, name := range []string{"configs", "sources", "out", "logs", "results", "plugin_cachedir"} {
+		path := filepath.Join(".qlty", name)
+		if err := root.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+		info, err := root.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("Qlty cache %s must be a real directory", path)
+		}
+		if name == "configs" || name == "sources" {
+			continue
+		}
+		tracked, err := r.gitRaw(ctx, stage, "ls-files", "-z", "--", path)
+		if err != nil || tracked != "" {
+			return nil, fmt.Errorf("Qlty cache %s overlaps tracked checkout content or could not be verified", path)
+		}
+		for _, input := range r.qualityPaths() {
+			if qualityPathsOverlap(path, input) {
+				return nil, fmt.Errorf("Qlty cache %s overlaps frozen configuration", path)
+			}
+		}
+		writable = append(writable, filepath.Join(stage, path))
+	}
+	return writable, nil
+}
+
 func checkQualityTarget(root *os.Root, path string, required bool) error {
 	prefix := ""
 	components := strings.Split(path, string(filepath.Separator))

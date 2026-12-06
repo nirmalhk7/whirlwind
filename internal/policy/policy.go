@@ -2,12 +2,16 @@ package policy
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"whirlwind/internal/model"
 )
+
+var verificationDomain = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 // Validate rejects missing baseline checks, malformed risk rules, negative run budgets, and allowed paths outside the repository.
 func Validate(p model.Policy) error {
@@ -23,10 +27,26 @@ func Validate(p model.Policy) error {
 	if err := validateRiskRules(p.RiskRules); err != nil {
 		return err
 	}
-	return validateAllowedPaths(p.AllowedPaths)
+	if err := validateAllowedPaths(p.AllowedPaths); err != nil {
+		return err
+	}
+	for _, blocked := range p.BlockedPaths {
+		if _, err := filepath.Match(blocked, "scope-probe"); err != nil || !filepath.IsLocal(blocked) {
+			return fmt.Errorf("invalid blocked path pattern %q", blocked)
+		}
+	}
+	return nil
 }
 
 func validatePolicyLimits(policy model.Policy) error {
+	if len(policy.VerificationAllowedDomains) > 0 && policy.OfflineDockerImage != "" {
+		return errors.New("verification_allowed_domains requires native verification")
+	}
+	for _, domain := range policy.VerificationAllowedDomains {
+		if len(domain) > 253 || !verificationDomain.MatchString(domain) {
+			return fmt.Errorf("verification_allowed_domains requires explicit hostnames: %q", domain)
+		}
+	}
 	if policy.ContextInputTokens < 0 {
 		return errors.New("context_input_tokens must be nonnegative")
 	}
@@ -69,6 +89,11 @@ func AllowedPath(p model.Policy, path string) bool {
 	path = filepath.ToSlash(filepath.Clean(path))
 	if unsafePath(path) {
 		return false
+	}
+	for _, blocked := range p.BlockedPaths {
+		if Match(blocked, path) {
+			return false
+		}
 	}
 	for _, a := range p.AllowedPaths {
 		if Match(a, path) {

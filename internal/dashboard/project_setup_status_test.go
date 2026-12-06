@@ -42,10 +42,10 @@ func TestFailedProjectSetupIsVisibleAndRecoverableFromMainDashboard(t *testing.T
 	assertFailedSetupSummary(t, d, screenText(screen), reason)
 	assertFailedSetupNoticeOpens(t, d, reason)
 	d.projects.SetCurrentItem(1)
-	if inbox, _ := d.inbox.GetItemText(0); inbox != "No inbox items" {
-		t.Errorf("other project inherited a setup failure notice: %q", inbox)
+	if inbox, _ := d.inbox.GetItemText(0); !strings.Contains(inbox, project.Name) || !strings.Contains(inbox, reason) {
+		t.Errorf("unified Inbox lost the setup failure after selecting another project: %q", inbox)
 	}
-	d.projects.SetCurrentItem(0)
+	assertFailedSetupNoticeOpens(t, d, reason)
 	project.Status = "draft"
 	snapshot["projects"][0] = record("basera", project)
 	d.Present(snapshot)
@@ -59,7 +59,7 @@ func TestFailedProjectSetupIsVisibleAndRecoverableFromMainDashboard(t *testing.T
 
 func assertFailedSetupSummary(t *testing.T, d *Dashboard, view, reason string) {
 	t.Helper()
-	for _, marker := range []string{setupFixtureErrorBadge, "Setup failed", "Scanner unavailable"} {
+	for _, marker := range []string{setupFixtureErrorBadge, "Setup failed"} {
 		if !strings.Contains(view, marker) {
 			t.Errorf("main dashboard did not show %q:\n%s", marker, view)
 		}

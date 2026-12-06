@@ -19,7 +19,7 @@ func (step *taskStep) repair() (bool, error) {
 	step.task.Submission = nil
 	step.task.Approved = false
 	step.task.Approval = nil
-	prompt, err := agents.Render("repair", map[string]string{"Plan": jsonText(step.task.Plan), "Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)), "Handoff": jsonText(step.task.Handoff)})
+	prompt, err := agents.Render("repair", map[string]string{"Plan": step.reviewPlanPrompt(), "Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)), "Handoff": jsonText(step.task.Handoff)})
 	if err != nil {
 		return true, err
 	}

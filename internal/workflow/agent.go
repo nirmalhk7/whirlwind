@@ -29,7 +29,6 @@ type agentRun struct {
 	recoveryRestartCount int
 	queuePosition        int
 	queueLength          int
-	pairAttempt          string
 	autofixReadRoots     []string
 }
 

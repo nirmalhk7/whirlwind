@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 )
 
@@ -22,16 +23,26 @@ func (e *Engine) refreshQuotaWaits(ctx context.Context) {
 
 func (e *Engine) refreshQuotaWait(ctx context.Context, record model.Record) {
 	task, err := store.Decode[model.ExecutionPlan](record)
-	if err != nil || task.Stage != "waiting_quota" || task.Wait == nil || !quotaWaitIsDue(task.Wait.NextCheckAt) {
+	if err != nil || task.Stage != "waiting_quota" || task.Wait == nil {
 		return
 	}
 	wait := task.Wait
+	legacyReviewerWait := task.IdeaID != "" && wait.ResumeStage == "coding" && wait.Role == "review"
+	if !legacyReviewerWait && !quotaWaitIsDue(wait.NextCheckAt) {
+		return
+	}
 	project, err := e.Project(ctx, task.ProjectID)
 	if err != nil || project.Paused || e.settings(ctx).Stopped {
 		return
 	}
 	if task.PlanVersion != wait.PlanVersion || (wait.PolicyHash != "" && project.PolicyHash != wait.PolicyHash) {
 		pauseChangedQuotaWait(ctx, e.Store, record, &task)
+		return
+	}
+	// Older supervisors could park Coding on admission for its parallel Reviewer.
+	if legacyReviewerWait {
+		task.Stage, task.ResumeStage, task.Error, task.Wait = "coding", "", "", nil
+		_ = e.Store.Put(ctx, "execution_plans", task.ID, task, record.Version)
 		return
 	}
 	run := &agentRun{Engine: e, ctx: ctx, project: project, task: task}
@@ -67,17 +78,17 @@ func (e *Engine) refreshWaitingProvider(ctx context.Context, run *agentRun, prov
 	if err != nil {
 		return model.Provider{}, err
 	}
-	provider, err := run.refreshBlockedQuota(record)
+	source, err := run.refreshBlockedQuota(record)
 	if err != nil {
 		return model.Provider{}, err
 	}
-	if reader, ok := e.Adapter(provider).(quotaSnapshotReader); ok && provider.Kind == "codex" {
-		latest, getErr := e.Store.Get(ctx, "providers", provider.ID)
+	if reader, ok := e.Adapter(source).(quotaSnapshotReader); ok && provider.SupportsCodexQuota(source) {
+		latest, getErr := e.Store.Get(ctx, "providers", source.ID)
 		if getErr == nil {
-			provider, err = run.refreshSnapshot(latest, provider, reader)
+			source, err = run.refreshSnapshot(latest, source, reader)
 		}
 	}
-	return provider, err
+	return source, err
 }
 
 func (e *Engine) capacityWaitError(ctx context.Context, provider model.Provider, reserve model.QuotaReserve, wait *model.ExecutionPlanWait) error {

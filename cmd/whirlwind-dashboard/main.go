@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -35,14 +36,25 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		data = filepath.Join(home, ".local", "share", "whirlwind", "parity-v1")
+		data = filepath.Join(home, ".whirlwind")
 	}
 	signals, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancel := context.WithCancel(signals)
 	app := dashboard.New(data)
+	actions, err := openDashboardLog(data)
+	var logger *log.Logger
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Whirlwind dashboard log:", err)
+	} else {
+		defer actions.Close()
+		logger = log.New(actions, "", log.LstdFlags|log.Lmicroseconds|log.LUTC)
+	}
+	app.SetActionLogger(logger)
 	client := control.NewClient(control.SocketPath(data))
-	app.SetCommandHandler(func(ctx context.Context, request control.Request) (json.RawMessage, error) {
+	app.SetCommandHandler(func(ctx context.Context, request control.Request) (_ json.RawMessage, err error) {
+		trace := control.TraceCommand(logger, request)
+		defer func() { trace(err) }()
 		response, err := client.Call(ctx, request)
 		if err != nil {
 			return nil, err
@@ -57,10 +69,22 @@ func run() error {
 	})
 	defer stopOnSignal()
 	done := app.Watch(ctx, func(ctx context.Context) (control.Snapshot, error) { return loadSnapshot(ctx, data) })
-	err := app.Run()
+	err = app.Run()
 	cancel()
 	<-done
 	return err
+}
+
+func openDashboardLog(data string) (*os.File, error) {
+	if err := os.MkdirAll(data, 0700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(data)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.OpenFile("dashboard.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 }
 
 func loadSnapshot(ctx context.Context, data string) (control.Snapshot, error) {
@@ -99,7 +123,7 @@ func loadSupervisorSnapshot(ctx context.Context, data string, client *control.Cl
 }
 
 func loadReadOnlySnapshot(ctx context.Context, data string) (control.Snapshot, error) {
-	path := filepath.Join(data, "whirlwind.db")
+	path := store.StateDatabasePath(data)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return markSupervisor(control.Snapshot{}, false), nil
 	} else if err != nil {
@@ -140,6 +164,11 @@ func completeOnlineEvents(ctx context.Context, client *control.Client, snapshot 
 	for {
 		page, err := inspectOnlineEvents(ctx, client, cursor)
 		if err != nil {
+			// Historical event payloads are not used by the dashboard. A single
+			// oversized event must not hide the current supervisor state.
+			if err.Error() == "inspect events: inspection event exceeds safe local page size" {
+				return nil
+			}
 			return err
 		}
 		if len(page) == 0 {

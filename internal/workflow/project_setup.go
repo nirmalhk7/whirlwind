@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"whirlwind/internal/execution"
@@ -74,6 +75,9 @@ func (e *Engine) runProjectSetup(ctx context.Context, id string) error {
 		return err
 	}
 	evidence := setupEvidenceFromInput(op.Input)
+	if externalQualityConfigured(project) {
+		evidence.Onboarding = true
+	}
 	manifest, failure := e.projectSetupManifest(ctx, project, id, evidence)
 	if failure == nil {
 		if manifest.OfflineDockerImage != "" {
@@ -171,7 +175,7 @@ func projectSetupAllowsExistingQltyFindings(manifest verification.JobManifest, r
 			foundQltyFindings = true
 			continue
 		}
-		if (command.Required == nil || *command.Required) && result.Status != "pass" {
+		if result.FrozenSourceChanged() || (command.Required == nil || *command.Required) && result.Status != "pass" {
 			return false
 		}
 	}
@@ -307,14 +311,27 @@ func offlineProjectSetupManifest(manifest verification.JobManifest, project mode
 }
 
 func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verification.JobManifest, project model.Project, rules model.Policy, evidence projectSetupEvidence) (verification.JobManifest, error) {
-	profile, err := execution.ForPolicy(project.Path, true, project.PolicyHash, rules.Sandbox)
+	if !evidence.Onboarding {
+		manifest.Commands = projectDirectoryChecks(rules.Checks)
+		if !slices.ContainsFunc(manifest.Commands, func(command verification.JobCommand) bool { return !command.ProjectDirectory }) {
+			return manifest, manifest.Validate()
+		}
+	}
+	manifest.Sandbox = nativeVerificationSandbox(rules)
+	profile, err := execution.ForPolicy(project.Path, true, project.PolicyHash, manifest.Sandbox)
 	if err != nil {
 		return verification.JobManifest{}, err
 	}
 	if !execution.IsNonoLauncher(profile.Launcher) {
 		return verification.JobManifest{}, errors.New("project setup requires native nono")
 	}
-	manifest.Launcher, manifest.Sandbox = profile.Launcher, rules.Sandbox
+	if bundle := e.settings(ctx).NpmDependencies[project.Path]; bundle != "" {
+		manifest.NpmDependencies, err = verification.FreezeNpmDependencies(bundle)
+		if err != nil {
+			return verification.JobManifest{}, err
+		}
+	}
+	manifest.Launcher = profile.Launcher
 	if evidence.Onboarding {
 		return e.onboardingSetupManifest(ctx, manifest, project, rules.Checks, evidence)
 	}
@@ -325,8 +342,15 @@ func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verifi
 		}
 		applySetupQualitySnapshot(&manifest, snapshot)
 	}
-	manifest.Commands = verificationJobCommands(rules.Checks)
 	return manifest, manifest.Validate()
+}
+
+func projectDirectoryChecks(checks []model.Check) []verification.JobCommand {
+	commands := verificationJobCommands(checks)
+	for index := range commands {
+		commands[index].ProjectDirectory = commands[index].Mode != "autofix"
+	}
+	return commands
 }
 
 func (e *Engine) onboardingSetupManifest(ctx context.Context, manifest verification.JobManifest, project model.Project, checks []model.Check, evidence projectSetupEvidence) (verification.JobManifest, error) {
@@ -346,8 +370,16 @@ func (e *Engine) onboardingSetupManifest(ctx context.Context, manifest verificat
 	}
 	snapshot.PluginCatalog, snapshot.Identity = catalog, nil
 	applySetupQualitySnapshot(&manifest, snapshot)
-	checks = append(append([]model.Check(nil), checks...), model.Check{Name: "qlty-qualification", Mode: "autofix", Command: []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}, TimeoutSeconds: 600, ReportFormat: "sarif"})
-	manifest.Commands = verificationJobCommands(checks)
+	qualification := model.Check{Name: "qlty-qualification", Mode: "autofix", Command: []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}, TimeoutSeconds: 600, ReportFormat: "sarif"}
+	manifest.Commands = append(projectDirectoryChecks(checks), verificationJobCommands([]model.Check{qualification})...)
+	if path := e.settings(ctx).QltyTools; path != "" {
+		manifest.SetupQltyTools, err = verification.FreezeSetupQltyTools(path)
+	} else {
+		manifest.SetupQltyTools, err = verification.FreezeDefaultQltyTools()
+	}
+	if err != nil {
+		return verification.JobManifest{}, err
+	}
 	return manifest, manifest.Validate()
 }
 

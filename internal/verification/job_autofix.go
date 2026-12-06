@@ -51,6 +51,13 @@ func (r *jobRunner) captureAutofix(ctx context.Context, stage string, index int,
 		return nil, err
 	}
 	paths := []string{".", ":(exclude,literal).qlty"}
+	if r.manifest.NpmDependencies != nil && isNpmJobCommand(command) {
+		// Dependencies were added only for the disposable command. Remove that
+		// copy before asking Git to capture source changes, even if it is ignored.
+		if err := os.RemoveAll(filepath.Join(stage, "node_modules")); err != nil {
+			return nil, fmt.Errorf("discard staged npm dependencies: %w", err)
+		}
+	}
 	for _, path := range append(r.qualityPaths(), command.OutputPaths...) {
 		paths = append(paths, ":(exclude,literal)"+path)
 	}

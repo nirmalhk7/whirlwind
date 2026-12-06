@@ -82,7 +82,7 @@ func (a *agentRun) checkQuotaAdmission(p model.Provider, pool string, settings m
 	if p.Quota == "exhausted" {
 		return reserve, exhaustedQuotaWait(p, wait)
 	}
-	// An explicitly configured zero reserve disables reserve protection for that pool.
+	// Quota reserves are opt-in.
 	if reserve.MinRemainingPercent == 0 {
 		return reserve, nil
 	}
@@ -105,7 +105,10 @@ func configuredQuotaReserve(settings model.AdmissionSettings, pool string, wait 
 	if !ok {
 		reserve, ok = settings.Pools["*"]
 	}
-	if !ok || reserve.MaxAgeSeconds <= 0 {
+	if !ok {
+		return model.QuotaReserve{}, nil
+	}
+	if reserve.MaxAgeSeconds <= 0 {
 		wait.Kind = "setup"
 		wait.Reason = "Configure quota reserve and freshness for pool " + pool
 		return reserve, wait

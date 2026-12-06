@@ -59,7 +59,7 @@ func defaultData() string {
 	if err != nil {
 		return ".whirlwind-state"
 	}
-	return filepath.Join(home, ".local", "share", "whirlwind", "parity-v1")
+	return filepath.Join(home, ".whirlwind")
 }
 
 func defaultSettingsFile() string {

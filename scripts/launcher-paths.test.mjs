@@ -10,7 +10,7 @@ test("launcher defaults retain parity state and checkout settings", async () => 
   const root = await realpath(dirname(dirname(fileURLToPath(import.meta.url))));
   assert.deepEqual(await launcherPaths({}), {
     root,
-    data: join(homedir(), ".local/share/whirlwind/parity-v1"),
+    data: join(homedir(), ".whirlwind"),
     settings: join(root, "settings.yaml"),
   });
   assert.deepEqual(

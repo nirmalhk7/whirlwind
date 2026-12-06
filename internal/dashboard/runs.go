@@ -15,6 +15,7 @@ import (
 
 type runRow struct {
 	id        string
+	projectID string
 	attempt   model.Attempt
 	started   time.Time
 	order     int64
@@ -38,16 +39,18 @@ func (d *Dashboard) refreshRuns() {
 		d.detail.SetText("Cannot read run history: " + err.Error())
 		return
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if !rows[i].started.Equal(rows[j].started) {
-			return rows[i].started.After(rows[j].started)
-		}
-		if rows[i].order != rows[j].order {
-			return rows[i].order > rows[j].order
-		}
-		return rows[i].id > rows[j].id
-	})
+	sort.SliceStable(rows, func(i, j int) bool { return runBefore(rows[i], rows[j]) })
 	d.renderRunRows(rows)
+}
+
+func runBefore(a, b runRow) bool {
+	if !a.started.Equal(b.started) {
+		return a.started.After(b.started)
+	}
+	if a.order != b.order {
+		return a.order > b.order
+	}
+	return a.id > b.id
 }
 
 func (d *Dashboard) appendOperationRuns(rows []runRow) []runRow {
@@ -57,10 +60,14 @@ func (d *Dashboard) appendOperationRuns(rows []runRow) []runRow {
 			d.detail.SetText("Cannot read ideation history: " + err.Error())
 			continue
 		}
-		if (operation.Kind != "ideation" && operation.Kind != "project_setup") || !d.runProjectMatches(operation.Subject) {
+		if operation.Kind != "ideation" && operation.Kind != "project_setup" {
 			continue
 		}
-		rows = append(rows, runRow{id: record.ID, operation: &operation, started: runStart(operation.StartedAt, record.UpdatedAt), order: record.CreatedOrder})
+		hasPartialError := operation.Stage == "partial" && operation.Error != ""
+		if (!visibleRunStatus(operation.Stage) && !hasPartialError) || (operation.Kind == "ideation" && ideationHadNoQualifyingDirection(operation)) {
+			continue
+		}
+		rows = append(rows, runRow{id: record.ID, projectID: operation.Subject, operation: &operation, started: runStart(operation.StartedAt, record.UpdatedAt), order: record.CreatedOrder})
 	}
 	return rows
 }
@@ -71,6 +78,9 @@ func (d *Dashboard) appendAttemptRuns(rows []runRow) ([]runRow, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !visibleRunStatus(attempt.Status) {
+			continue
+		}
 		projectID := attempt.ProjectID
 		if projectID == "" {
 			_, task, ok := d.planRecord(attempt.Task)
@@ -78,16 +88,18 @@ func (d *Dashboard) appendAttemptRuns(rows []runRow) ([]runRow, error) {
 				projectID = task.ProjectID
 			}
 		}
-		if !d.runProjectMatches(projectID) {
-			continue
-		}
-		rows = append(rows, runRow{id: record.ID, attempt: attempt, started: runStart(attempt.StartedAt, record.UpdatedAt), order: record.CreatedOrder})
+		rows = append(rows, runRow{id: record.ID, projectID: projectID, attempt: attempt, started: runStart(attempt.StartedAt, record.UpdatedAt), order: record.CreatedOrder})
 	}
 	return rows, nil
 }
 
-func (d *Dashboard) runProjectMatches(projectID string) bool {
-	return d.projectID == "" || d.checkoutProjectID(projectID) == d.projectID
+func visibleRunStatus(status string) bool {
+	switch status {
+	case "error", "failed", "in_process", "running", "interrupted", model.AttemptAwaitingPlanPublication:
+		return true
+	default:
+		return false
+	}
 }
 
 func runStart(start, updated string) time.Time {
@@ -108,6 +120,9 @@ func (d *Dashboard) renderRunRows(rows []runRow) {
 			selected = index
 		}
 		label, details := runRowText(row)
+		if project := d.projectName(row.projectID); project != "" && len(d.projectRows) > 1 {
+			label += " · " + project
+		}
 		d.runs.AddItem(tview.Escape(label), tview.Escape(details), 0, nil)
 	}
 	if len(rows) == 0 {
@@ -117,7 +132,8 @@ func (d *Dashboard) renderRunRows(rows []runRow) {
 		d.runs.SetCurrentItem(selected)
 	}
 	d.updating = false
-	if !d.taskView {
+	// A background run refresh must not replace the selection used by plan review.
+	if !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
 		d.selectRun(selected, "", "", 0)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"whirlwind/internal/execution"
@@ -72,7 +73,8 @@ func (run *verificationRun) localCheckManifest(policy model.Policy, checks []mod
 			return verification.JobManifest{}, err
 		}
 	} else {
-		profile, err := execution.ForPolicy(task.Worktree, true, task.PlanDocument.PolicyHash, policy.Sandbox)
+		manifest.Sandbox = nativeVerificationSandbox(policy)
+		profile, err := execution.ForPolicy(task.Worktree, true, task.PlanDocument.PolicyHash, manifest.Sandbox)
 		if err != nil {
 			return verification.JobManifest{}, err
 		}
@@ -80,6 +82,9 @@ func (run *verificationRun) localCheckManifest(policy model.Policy, checks []mod
 			return verification.JobManifest{}, errors.New("canonical local verification requires native nono")
 		}
 		manifest.Launcher = profile.Launcher
+		if err := run.bindNpmDependencies(&manifest); err != nil {
+			return verification.JobManifest{}, err
+		}
 	}
 	quality, err := approvedQualitySnapshot(*task)
 	if err != nil {
@@ -93,6 +98,38 @@ func (run *verificationRun) localCheckManifest(policy model.Policy, checks []mod
 		return verification.JobManifest{}, err
 	}
 	return manifest, nil
+}
+
+// Bind extra domains only to the independent verifier's frozen sandbox.
+func nativeVerificationSandbox(policy model.Policy) *model.SandboxPolicy {
+	if len(policy.VerificationAllowedDomains) == 0 {
+		return policy.Sandbox
+	}
+	var sandbox model.SandboxPolicy
+	if policy.Sandbox != nil {
+		sandbox = *policy.Sandbox
+	}
+	sandbox.AllowedDomains = append(slices.Clone(sandbox.AllowedDomains), policy.VerificationAllowedDomains...)
+	return &sandbox
+}
+
+func (run *verificationRun) bindNpmDependencies(manifest *verification.JobManifest) error {
+	bundles := run.engine.settings(run.ctx).NpmDependencies
+	if len(bundles) == 0 {
+		return nil
+	}
+	record, err := run.engine.Store.Get(run.ctx, "projects", run.task.ProjectID)
+	if err != nil {
+		return err
+	}
+	project, err := store.Decode[model.Project](record)
+	if err != nil {
+		return err
+	}
+	if path := bundles[project.Path]; path != "" {
+		manifest.NpmDependencies, err = verification.FreezeNpmDependencies(path)
+	}
+	return err
 }
 
 func (run *verificationRun) persistRunnerManifest(manifest verification.JobManifest) error {
@@ -122,9 +159,7 @@ func (run *verificationRun) observeLocalCheck(manifest verification.JobManifest,
 		partial, _ := run.value["runner_partial"].([]verification.JobResult)
 		run.value["runner_partial"] = append(partial, *event.Result)
 		if observe != nil {
-			result := event.Result.Result
-			var streamErr error
-			result.Output, result.Diagnostics, streamErr = verification.ReadJobStreams(manifest.Root, event.Index)
+			result, streamErr := verification.ReadJobResultEvidence(manifest, event.Index, *event.Result)
 			if streamErr != nil {
 				return streamErr
 			}
@@ -161,9 +196,7 @@ func (run *verificationRun) retainRunnerReport(manifest verification.JobManifest
 }
 
 func (run *verificationRun) retainRunnerResult(manifest verification.JobManifest, index int, result verification.JobResult) (verification.Result, error) {
-	raw := result.Result
-	var err error
-	raw.Output, raw.Diagnostics, err = verification.ReadJobStreams(manifest.Root, index)
+	raw, err := verification.ReadJobResultEvidence(manifest, index, result)
 	if err != nil {
 		return raw, err
 	}

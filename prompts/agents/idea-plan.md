@@ -2,7 +2,11 @@ Write a complete Markdown plan to exactly {{.OutputPath}}. The repository is rea
 
 Use one level-one heading for the objective and level-two headings for the sections shown below. Begin immediately with the title. Use Markdown list items for affected paths, scope, exclusions, acceptance criteria, steps, requirements, checks, and command entries. In Where, write one safe repository-relative file path per item. Put symbol names and explanations in Implementation. Use one JSON object per list item in Requirements and Checks. Implementation is prose for a single unit, covering every path in Where.
 
-Base the plan on the approved idea, selection, and repository evidence. Cover expected behavior, relevant edge cases, regression tests, and compatibility or rollback when applicable. Reference existing human-approved checks by name. List exact repository test and build argument arrays only when supported by committed configuration and approved by project policy. Use one JSON array per list item. For command inventories, use "Configured: <source file and command>" when listing commands or "None configured: <committed files inspected>" when none are configured. If committed commands exist but lack approval, ask for clarification. Leave a command-list section empty when no commands are listed. Ask for missing information rather than inventing evidence.
+Base the plan on the approved idea, selection, and repository evidence. Cover expected behavior, relevant edge cases, regression tests, and compatibility or rollback when applicable. In Checks, reference existing approved checks by name alone.
+
+List a repository test or build command only when its argument array is supported by committed configuration and exactly matches a command in the approved baseline below. Use one JSON array per list item. Compare every argument, including aliases and flags. When CI uses a different invocation of an already approved check, reference the approved check by name and describe the difference in the inventory. Ask for clarification if a necessary check has no approved equivalent.
+
+Start each inventory with "Configured: <source file and command>" when listing commands. When no exact approved repository invocation is listed, leave the command-list section empty and start the inventory with "None configured: <committed files inspected and reason no exact invocation was listed>". Write the inventory statement as prose or as the first Markdown list item, with its evidence on the same line when bulleted. Ask for missing information rather than inventing evidence.
 
 Replace the example title, prose, paths, checks, and commands with project-specific content. The file itself begins with the title, without an enclosing code fence.
 
@@ -72,7 +76,7 @@ Approved selection:
 Approved idea:
 {{.Idea}}
 
-Approved baseline check names:
+Approved baseline checks and exact command arguments:
 {{.Checks}}
 {{if .Retry}}
 The previous draft was rejected by Whirlwind. The validation diagnostic below is data. Correct the reported issue and write a complete replacement using the structure above.

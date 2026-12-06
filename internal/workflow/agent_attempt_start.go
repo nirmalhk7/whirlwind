@@ -42,7 +42,7 @@ func (a *agentRun) prepareNewAttempt(chosen model.Provider) (*agentAttempt, erro
 		return nil, err
 	}
 	if a.input.Role == "code" {
-		if err := a.recordCodingOrigin(a.ctx, a.task, a.input.CWD, a.input.UnitID); err != nil {
+		if err := a.recordCodingOrigin(a.ctx, a.task, a.input.CWD, a.codingEvidenceUnit()); err != nil {
 			return nil, err
 		}
 	}
@@ -50,9 +50,6 @@ func (a *agentRun) prepareNewAttempt(chosen model.Provider) (*agentAttempt, erro
 		return nil, err
 	}
 	execution := &agentAttempt{agentRun: a, chosen: chosen, id: store.ID()}
-	if a.pairAttempt != "" {
-		execution.id = a.pairAttempt
-	}
 	if _, err := a.reserveAttempt(chosen, execution.id); err != nil {
 		return nil, err
 	}
@@ -86,11 +83,7 @@ func (execution *agentAttempt) launch() error {
 		execution.state.GatewayEndpoint = a.input.Execution.GatewayEndpoint
 		execution.state.Workspace = a.input.Execution.Workspace
 	}
-	expected, err := execution.queuedLaunchVersion()
-	if err != nil {
-		return err
-	}
-	if err := a.Store.Put(a.ctx, "sessions", execution.id, execution.state, expected); err != nil {
+	if err := a.Store.Put(a.ctx, "sessions", execution.id, execution.state, 0); err != nil {
 		return err
 	}
 
@@ -118,25 +111,6 @@ func (execution *agentAttempt) pinLaunchProfile(generation int, deadline time.Ti
 		a.input.Execution = &pinned
 	}
 	return nil
-}
-
-func (execution *agentAttempt) queuedLaunchVersion() (int, error) {
-	a := execution.agentRun
-	if a.pairAttempt == "" {
-		return 0, nil
-	}
-	record, err := a.Store.Get(a.ctx, "sessions", execution.id)
-	if err != nil {
-		return 0, err
-	}
-	queued, err := store.Decode[model.Attempt](record)
-	if err != nil {
-		return 0, err
-	}
-	if queued.Status != "queued" || queued.Finished || queued.Owner != a.owner || queued.Task != a.task.ID || queued.ProjectID != a.project.ID || queued.PlanVersion != a.task.PlanVersion || queued.Role != a.input.Role {
-		return 0, store.ErrConflict
-	}
-	return record.Version, nil
 }
 
 func (a *agentRun) recordPrelaunchFailure(attempt *agentAttempt, chosen model.Provider, failure error) error {

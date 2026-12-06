@@ -95,24 +95,22 @@ func TestDashboardStatusBoxReflectsRunnerAvailability(t *testing.T) {
 	}
 }
 
-func TestFooterShowsEveryShortcutAcrossTerminalSizes(t *testing.T) {
+func TestDashboardOmitsShortcutFooterAcrossTerminalSizes(t *testing.T) {
 	d := New()
 	screen := dashboardScreen(t, d)
-	for _, width := range []int{213, 160, 100, 60} {
-		screen.SetSize(width, 50)
+	for _, size := range [][2]int{{213, 50}, {160, 50}, {100, 30}, {60, 20}} {
+		width, height := size[0], size[1]
+		screen.SetSize(width, height)
 		d.ForceDraw()
-		_, row, _, _ := d.status.GetRect()
-		rows := strings.Split(screenText(screen), "\n")
-		footer := strings.Join(strings.Fields(strings.Join(rows[row+1:], " ")), " ")
-		for _, unwanted := range []string{"Up/Down", "Left/Right", "l logs"} {
-			if strings.Contains(footer, unwanted) {
-				t.Errorf("width %d footer advertises removed instruction %q", width, unwanted)
+		view := screenText(screen)
+		for _, shortcut := range []string{"Tab/Shift-Tab panels", "retry failed setup", "? all keys", "q/Ctrl-C quit"} {
+			if strings.Contains(view, shortcut) {
+				t.Errorf("%dx%d dashboard shows shortcut footer text %q", width, height, shortcut)
 			}
 		}
-		for _, shortcut := range []string{"Shift-Tab", "Home/End", "PgUp/PgDn", "Enter", "Vim", "logs", "a choose direction / prepare plan", "d delete", "h rejected history", "o earlier directions", "t tasks", "r retry failed or recheck completed setup (Runs)", "r plan review (approve / request changes / reject)", "c questions", "p permissions", "f finalization", "x stop/resume", "Esc", "?", "q/Ctrl-C quit"} {
-			if !strings.Contains(footer, shortcut) {
-				t.Errorf("width %d footer missing %q", width, shortcut)
-			}
+		_, row, _, _ := d.status.GetRect()
+		if row != height-1 {
+			t.Errorf("%dx%d dashboard status is at row %d, want %d", width, height, row, height-1)
 		}
 	}
 }
@@ -136,13 +134,13 @@ func TestLDoesNotOpenPanelLogs(t *testing.T) {
 	}
 }
 
-func TestShortTerminalKeepsRunsAndHelpVisible(t *testing.T) {
+func TestShortTerminalKeepsRunsVisible(t *testing.T) {
 	d := New()
 	screen := dashboardScreen(t, d)
 	screen.SetSize(60, 20)
 	d.ForceDraw()
 	view := screenText(screen)
-	for _, want := range []string{"No runs", "? all keys"} {
+	for _, want := range []string{"No runs", "Whirlwind |"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("60x20 dashboard missing %q\n%s", want, view)
 		}

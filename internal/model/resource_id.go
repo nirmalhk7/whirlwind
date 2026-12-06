@@ -1,6 +1,17 @@
 package model
 
-import "github.com/google/uuid"
+import (
+	"regexp"
+
+	"github.com/google/uuid"
+)
+
+var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+
+// ValidProjectID accepts project keys that can also be used as a directory name.
+func ValidProjectID(id string) bool {
+	return projectIDPattern.MatchString(id)
+}
 
 // ProjectID creates a stable identifier from a checkout path or legacy repository key.
 func ProjectID(identity string) string {

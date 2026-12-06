@@ -49,6 +49,33 @@ func TestApprovedIdeaPlanUsesStablePrefixedUUID(t *testing.T) {
 	}
 }
 
+func TestIdeaPlannerReceivesExactApprovedCommandArguments(t *testing.T) {
+	step := taskStep{
+		Engine: &Engine{},
+		ctx:    t.Context(),
+		project: model.Project{Policy: model.Policy{Checks: []model.Check{
+			{Name: "test", Command: []string{"npm", "run", "test"}},
+			{Name: "build", Command: []string{"npm", "run", "build", "--", "--webpack"}, Environment: map[string]string{"CI": "fixture-private-setting"}},
+		}}},
+	}
+	input, cleanup, err := step.ideaPlannerInput(model.Idea{}, ideaPlannerWorkspace{})
+	requireWorkflowSuccess(t, err)
+	if cleanup != nil {
+		defer cleanup()
+	}
+	for _, check := range []string{
+		`{"name":"test","command":["npm","run","test"]}`,
+		`{"name":"build","command":["npm","run","build","--","--webpack"]}`,
+	} {
+		if !strings.Contains(input.Prompt, check) {
+			t.Errorf("provider did not receive approved check %s", check)
+		}
+	}
+	if strings.Contains(input.Prompt, "fixture-private-setting") {
+		t.Error("provider received verification environment values")
+	}
+}
+
 func TestParityApprovedIdeaDispatchesRealMarkdownPlanner(t *testing.T) {
 	e, idea := approvedIdeaPlannerFixture(t)
 	ctx := context.Background()

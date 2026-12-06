@@ -4,8 +4,10 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"whirlwind/internal/control"
@@ -20,12 +22,14 @@ const inboxTitle = " Inbox "
 
 type Dashboard struct {
 	*tview.Application
+	actionLogger                 *log.Logger
 	projects                     *tview.List
 	directions                   *tview.List
 	inbox                        *tview.List
-	inboxIdeaCount               int
-	inboxTaskIDs                 []string
-	setupNotice                  *projectSetupNotice
+	inboxRows                    []inboxRow
+	inboxMarqueeStart            time.Time
+	inboxMarqueeActive           atomic.Bool
+	inboxPlans                   map[string]model.ExecutionPlan
 	plans                        *tview.List
 	runs                         *tview.List
 	runRows                      []runRow
@@ -33,7 +37,7 @@ type Dashboard struct {
 	taskView                     bool
 	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
-	status                       *tview.TextView
+	status                       *dashboardStatus
 	runnerStatus                 *tview.TextView
 	agents                       *tview.TextView
 	agentInspection              *tview.TextView
@@ -44,6 +48,7 @@ type Dashboard struct {
 	ideaDetailView               *tview.TextView
 	planReviewView               *tview.TextView
 	planReviewForm               *tview.Form
+	planReviewRequest            string
 	planReviewVim                func()
 	directionChoiceFromRationale bool
 	commands                     func(context.Context, control.Request) (json.RawMessage, error)
@@ -57,7 +62,6 @@ type Dashboard struct {
 	planID                       string
 	updating                     bool
 	dataDirectory                string
-	inboxMessages                []string
 }
 
 func New(dataDirectories ...string) *Dashboard {
@@ -89,15 +93,14 @@ func New(dataDirectories ...string) *Dashboard {
 	d.directions.AddItem("No inbox items", "", 0, nil)
 	d.plans.AddItem("No plans", "", 0, nil)
 	d.detail.SetText("Select a project, then a run to inspect agent history.")
-	d.status = tview.NewTextView().SetText("Whirlwind | waiting for local supervisor state")
+	d.status = &dashboardStatus{TextView: tview.NewTextView().SetText("Whirlwind | waiting for local supervisor state")}
 	d.runnerStatus = tview.NewTextView().SetTextAlign(tview.AlignCenter)
 	d.updateRunnerStatus(nil)
 	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs}, 0, 1, false)
 	d.detail.SetBorder(true).SetTitle(inboxTitle)
 	panels := tview.NewFlex().AddItem(navigation, 0, 3, true).AddItem(d.inbox, 0, 10, false)
-	help := tview.NewTextView().SetText(keyboardShortcuts).SetWrap(false)
 	statusRow := tview.NewFlex().AddItem(d.status, 0, 1, false).AddItem(d.runnerStatus, 8, 0, false)
-	d.root = &dashboardLayout{Flex: tview.NewFlex().SetDirection(tview.FlexRow).AddItem(panels, 0, 1, true).AddItem(statusRow, 1, 0, false).AddItem(help, 1, 0, false), help: help}
+	d.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(panels, 0, 1, true).AddItem(statusRow, 1, 0, false)
 
 	for _, panel := range []struct {
 		box   *tview.Box
@@ -125,18 +128,21 @@ func (d *Dashboard) initializeInbox() {
 	d.inbox = tview.NewList().ShowSecondaryText(false).SetHighlightFullLine(true).SetSelectedBackgroundColor(tcell.ColorWhite).SetSelectedTextColor(tcell.ColorBlack)
 	d.inbox.SetMouseCapture(d.captureInboxClick)
 	d.inbox.SetBorder(true).SetTitle(inboxTitle)
+	d.inbox.SetDrawFunc(d.drawInboxMarquee)
 	d.inbox.SetSelectedFunc(func(index int, _, _ string, _ rune) {
-		if index >= 0 && index < len(d.directionRows) {
-			d.directions.SetCurrentItem(index)
+		if d.inboxDirectionIndex(index) >= 0 {
+			d.syncInboxDirection(index)
 			d.confirmDirection()
-		} else if index >= 0 && index < len(d.inboxTaskIDs) {
+		} else if index >= 0 && index < len(d.inboxRows) {
 			d.openInboxSelection(index)
 		}
 	})
 	d.inbox.SetChangedFunc(func(index int, _, _ string, _ rune) {
-		if !d.updating && index < len(d.directionRows) {
-			d.directions.SetCurrentItem(index)
+		if d.updating {
+			return
 		}
+		d.taskView = false
+		d.syncInboxDirection(index)
 	})
 }
 
@@ -151,7 +157,7 @@ func (d *Dashboard) captureInboxClick(action tview.MouseAction, event *tcell.Eve
 		return action, event
 	}
 	index := offset + y - top
-	if index >= len(d.inboxMessages) {
+	if index >= len(d.inboxRows) {
 		return action, event
 	}
 	d.inbox.SetCurrentItem(index)
@@ -165,7 +171,28 @@ func (d *Dashboard) SetCommandHandler(handler func(context.Context, control.Requ
 	d.commands = handler
 }
 
+func (d *Dashboard) SetActionLogger(logger *log.Logger) {
+	d.actionLogger = logger
+	d.status.logger = logger
+}
+
+type dashboardStatus struct {
+	*tview.TextView
+	logger *log.Logger
+}
+
+func (s *dashboardStatus) SetText(text string) *tview.TextView {
+	if s.logger != nil && s.GetText(false) != text {
+		s.logger.Printf("status %q", store.RedactText(text))
+	}
+	return s.TextView.SetText(text)
+}
+
 func (d *Dashboard) submit(request control.Request) {
+	d.submitWithResult(request, nil)
+}
+
+func (d *Dashboard) submitWithResult(request control.Request, onResult func(error)) {
 	if d.commands == nil {
 		d.status.SetText("Whirlwind | local supervisor unavailable; decisions remain saved and unchanged")
 		return
@@ -184,6 +211,9 @@ func (d *Dashboard) submit(request control.Request) {
 				d.status.SetText("Whirlwind | command failed: " + tview.Escape(err.Error()))
 			} else {
 				d.status.SetText("Whirlwind | decision saved by supervisor")
+			}
+			if onResult != nil {
+				onResult(err)
 			}
 		})
 	}()

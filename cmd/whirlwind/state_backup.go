@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	stateDatabase         = "whirlwind.db"
+	stateDatabase         = store.LegacyStateDatabaseName // Existing backup format filename.
 	snapshotManifest      = "manifest.sha256"
 	snapshotParityMarker  = "snapshot-parity.state"
 	snapshotFormat        = "whirlwind-sqlite-backup-v1\n"
@@ -66,7 +66,7 @@ func backupSQLite(ctx context.Context, source, stage string) (err error) {
 	if !present {
 		return fmt.Errorf("missing state identity %s", parityStateMarker)
 	}
-	path := filepath.Join(source, stateDatabase)
+	path := store.StateDatabasePath(source)
 	if err := checkSQLiteSource(path); err != nil {
 		return err
 	}

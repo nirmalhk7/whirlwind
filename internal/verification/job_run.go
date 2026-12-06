@@ -52,7 +52,7 @@ func (r *jobRunner) obtainJobResult(ctx context.Context, index int, command JobC
 	if result, exists := r.results[index]; exists {
 		return result, nil
 	}
-	if pending.stage == "" {
+	if !command.ProjectDirectory && pending.stage == "" {
 		stage, err := r.prepareCheckout(ctx)
 		if err != nil {
 			return JobResult{}, err
@@ -60,7 +60,11 @@ func (r *jobRunner) obtainJobResult(ctx context.Context, index int, command JobC
 		pending.stage = stage
 	}
 	reason := r.blockedCommandReason(index, command, pending.byName)
-	result, err := r.command(ctx, pending.stage, index, command, reason, pending.observe)
+	stage := pending.stage
+	if command.ProjectDirectory {
+		stage = r.manifest.Repository
+	}
+	result, err := r.command(ctx, stage, index, command, reason, pending.observe)
 	if err != nil {
 		return result, err
 	}
@@ -148,19 +152,28 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	started := time.Now()
 	run, cancel := context.WithTimeout(ctx, time.Duration(command.TimeoutSeconds)*time.Second)
 	defer cancel()
-	profile, err := r.prepareCommandRuntime(run, stage, command)
+	var profile execution.Profile
+	var err error
 	var quality jobQltyEvidence
-	if isQltyCheckCommand(command.Command) {
-		if r.manifest.Quality == nil {
-			return result, errors.New("verification with Qlty requires frozen external quality configuration")
+	var out, diagnostics capped
+	if command.ProjectDirectory {
+		err = r.root.MkdirAll("runner-home", 0700)
+		if err == nil {
+			result.Runtime, err = executeProjectCheck(run, stage, command, &out, &diagnostics)
+		}
+	} else {
+		profile, err = r.prepareCommandRuntime(run, stage, command)
+		if isQltyCheckCommand(command.Command) {
+			if r.manifest.Quality == nil {
+				return result, errors.New("verification with Qlty requires frozen external quality configuration")
+			}
+			if err == nil {
+				quality, err = r.preflightQlty(run, stage, command, profile)
+			}
 		}
 		if err == nil {
-			quality, err = r.preflightQlty(run, stage, command, profile)
+			profile, err = executeJobProcess(run, stage, command, profile, &out, &diagnostics)
 		}
-	}
-	var out, diagnostics capped
-	if err == nil {
-		profile, err = executeJobProcess(run, stage, command, profile, &out, &diagnostics)
 	}
 	classifyJobCommand(&result, run, err, profile, diagnostics)
 	if _, err := stdout.Write(out.data); err != nil {
@@ -172,14 +185,38 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	if err := errors.Join(stdout.Sync(), stderr.Sync()); err != nil {
 		return result, err
 	}
-	if baselineQlty(result.Result) && result.Status != "error" && result.Status != "timeout" {
+	if !command.ProjectDirectory && baselineQlty(result.Result) && result.Status != "error" && result.Status != "timeout" {
 		r.acceptQltyIdentity(&result, out.data, profile.RuntimeDir, quality)
 	}
 	r.captureCommandEvidence(ctx, stage, index, command, &result, out, diagnostics)
 	result.DurationMS = time.Since(started).Milliseconds()
 	result.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	r.finishCommand(ctx, frozenStage, profile, &result)
+	if !command.ProjectDirectory {
+		r.finishCommand(ctx, frozenStage, profile, &result)
+	}
 	return result, nil
+}
+
+func executeProjectCheck(ctx context.Context, directory string, command JobCommand, stdout, stderr *capped) (RuntimeIdentity, error) {
+	runtime := RuntimeIdentity{Kind: "host", Workspace: directory}
+	args, err := resolveJobCommand(directory, command)
+	if err != nil {
+		return runtime, err
+	}
+	child := process.Command(ctx, args[0], args[1:]...)
+	child.Dir, child.Stdout, child.Stderr = directory, stdout, stderr
+	for key, value := range command.Environment {
+		child.Env = append(child.Env, key+"="+value)
+	}
+	if err := process.Start(child); err != nil {
+		return runtime, err
+	}
+	release, err := process.WaitForDrain(child)
+	if release != nil {
+		release()
+		runtime.CleanupVerified = true
+	}
+	return runtime, err
 }
 
 func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, command JobCommand) (execution.Profile, error) {
@@ -187,10 +224,22 @@ func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, com
 	if err != nil {
 		return profile, err
 	}
+	if r.manifest.NpmDependencies != nil && isNpmJobCommand(command) {
+		if err := r.stageNpmDependencies(ctx, stage); err != nil {
+			return profile, err
+		}
+	}
 	runtimePath := filepath.Join("runtime", command.Name)
 	profile.RuntimeDir = filepath.Join(r.root.Name(), runtimePath)
 	qlty := isQltyCheckCommand(command.Command) && r.manifest.Quality != nil
 	if qlty {
+		if profile.ReadOnly {
+			roots, err := r.prepareQltyCheckCache(ctx, stage)
+			if err != nil {
+				return profile, err
+			}
+			profile.WriteRoots = append(profile.WriteRoots, roots...)
+		}
 		// Before preparing any modes, make sure the job owns both runtime
 		// directory components and neither redirects outside its root.
 		for _, path := range []string{"runtime", runtimePath} {
@@ -232,6 +281,10 @@ func (r *jobRunner) prepareQltyRuntime(ctx context.Context, stage string, profil
 		}
 		frozen.ApprovedRoot = approved.ToolRuntimePath
 		profile.ReadRoots = append(profile.ReadRoots, approved.ToolRuntimePath)
+	} else if seed := r.manifest.SetupQltyTools; seed != nil {
+		if err := r.copySetupQltyTools(ctx, seed, tools); err != nil {
+			return err
+		}
 	} else if _, err := os.Lstat(tools); errors.Is(err, os.ErrNotExist) {
 		return nil // Ordinary project setup may still provision an empty runtime.
 	} else if err != nil {
@@ -356,7 +409,14 @@ func (r *jobRunner) acceptQltyIdentity(result *JobResult, output []byte, runtime
 	result.QualityIdentity = identity
 }
 
+const frozenSourceChanged = "verification command changed frozen source"
+
 func (r *jobRunner) blockedCommandReason(index int, command JobCommand, byName map[string]JobResult) string {
+	for _, result := range byName {
+		if result.FrozenSourceChanged() {
+			return "verification checkout was changed by an earlier command"
+		}
+	}
 	reason := ""
 	if r.started[index] {
 		reason = "interrupted command: effects uncertain; command was not replayed"
@@ -380,9 +440,11 @@ func (r *jobRunner) commandProfile(stage string, command JobCommand) (execution.
 	}
 	if err == nil {
 		profile, err = execution.ForCheck(profile, command.OutputPaths)
-		if err == nil && command.Mode == "autofix" {
-			profile.ReadOnly = false
+		if err == nil {
+			// Commands share only the writable disposable checkout. The native
+			// sandbox still protects its Git metadata and the original repository.
 			profile.WriteRoots = append(profile.WriteRoots, stage)
+			profile.ReadOnly = command.Mode != "autofix"
 		}
 	}
 	return profile, err
@@ -467,10 +529,15 @@ func (r *jobRunner) finishCommand(ctx context.Context, frozenStage string, profi
 	if err := r.validateFrozenCheckout(context.WithoutCancel(ctx), frozenStage); err != nil {
 		result.Passed = false
 		result.Status = "error"
-		result.Error = "verification command changed frozen source"
+		result.Error = frozenSourceChanged
 	}
 }
 
 func requiredJobCommandFailed(command JobCommand, result JobResult) bool {
-	return (command.Required == nil || *command.Required) && (result.Status != "pass" || result.Autofix != nil)
+	return result.FrozenSourceChanged() || (command.Required == nil || *command.Required) && (result.Status != "pass" || result.Autofix != nil)
+}
+
+// FrozenSourceChanged reports a violation of the verification checkout's pinned inputs.
+func (result JobResult) FrozenSourceChanged() bool {
+	return result.Status == "error" && result.Error == frozenSourceChanged
 }

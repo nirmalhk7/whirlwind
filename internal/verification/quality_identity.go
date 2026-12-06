@@ -526,7 +526,7 @@ func copyApprovedQualityTree(ctx context.Context, source, destination, expectedH
 }
 
 func validateQualityCopyPaths(source, destination, expectedHash string) error {
-	if !filepath.IsAbs(source) || !filepath.IsAbs(destination) || qualityPathsOverlap(source, destination) || filepath.Base(source) != "tools" {
+	if !filepath.IsAbs(source) || !filepath.IsAbs(destination) || qualityPathsOverlap(source, destination) {
 		return errors.New("approved Qlty runtime paths must be distinct absolute paths")
 	}
 	before, err := hashQualityTree(source)
@@ -707,7 +707,9 @@ func (copier *qualityTreeCopier) copyFile(ctx context.Context, relative, destina
 	if copier.bytes > qualityRuntimeByteLimit {
 		copyErr = errors.Join(copyErr, errors.New("approved scanner runtime exceeds byte limit"))
 	}
-	return errors.Join(copyErr, input.Close(), output.Close())
+	// The scanner identity includes mode bits. A restrictive launcher umask
+	// must not change them inside the private staging directory.
+	return errors.Join(copyErr, output.Chmod(mode&^0222), input.Close(), output.Close())
 }
 
 type contextReader struct {

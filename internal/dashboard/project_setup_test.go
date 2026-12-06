@@ -81,17 +81,15 @@ func TestCompletedProjectSetupOffersExplicitRecheck(t *testing.T) {
 		"projects":   {record("p", model.Project{ID: "p", Name: "Repository", Status: "approved"})},
 		"operations": {record("setup-3", map[string]any{"kind": "project_setup", "subject": "p", "stage": "complete", "input": map[string]any{"onboarding": true, "phase": "qualify"}})},
 	})
-	d.selectRun(0, "", "", 0)
-	if !strings.Contains(d.detail.GetText(false), "Press r in Runs to explicitly recheck") {
-		t.Fatalf("completed setup lacks visible recheck action: %s", d.detail.GetText(false))
+	if row, _ := d.runs.GetItemText(0); row != "No runs" {
+		t.Fatalf("completed setup still appears in Runs: %q", row)
 	}
 	requests := make(chan control.Request, 1)
 	d.SetCommandHandler(func(_ context.Context, request control.Request) (json.RawMessage, error) {
 		requests <- request
 		return nil, nil
 	})
-	d.focus = 2
-	d.runs.SetCurrentItem(0)
+	d.focus = 0
 	d.input(tcell.NewEventKey(tcell.KeyRune, 'r', tcell.ModNone))
 	select {
 	case request := <-requests:

@@ -26,6 +26,8 @@ type JobManifest struct {
 	ProjectID          string                 `json:"project_id,omitempty"`
 	OperationID        string                 `json:"operation_id,omitempty"`
 	Quality            *model.QualitySnapshot `json:"quality,omitempty"`
+	SetupQltyTools     *SetupQltyTools        `json:"setup_qlty_tools,omitempty"`
+	NpmDependencies    *NpmDependencies       `json:"npm_dependencies,omitempty"`
 	Version            int                    `json:"version"`
 	JobID              string                 `json:"job_id"`
 	PlanID             string                 `json:"plan_id"`
@@ -46,15 +48,16 @@ type JobManifest struct {
 }
 
 type JobCommand struct {
-	Mode           string            `json:"mode,omitempty"`
-	Name           string            `json:"name"`
-	Command        []string          `json:"command"`
-	TimeoutSeconds int               `json:"timeout_seconds"`
-	DependsOn      []string          `json:"depends_on,omitempty"`
-	Required       *bool             `json:"required,omitempty"`
-	OutputPaths    []string          `json:"output_paths,omitempty"`
-	ReportFormat   string            `json:"report_format,omitempty"`
-	Environment    map[string]string `json:"environment,omitempty"`
+	ProjectDirectory bool              `json:"project_directory,omitempty"`
+	Mode             string            `json:"mode,omitempty"`
+	Name             string            `json:"name"`
+	Command          []string          `json:"command"`
+	TimeoutSeconds   int               `json:"timeout_seconds"`
+	DependsOn        []string          `json:"depends_on,omitempty"`
+	Required         *bool             `json:"required,omitempty"`
+	OutputPaths      []string          `json:"output_paths,omitempty"`
+	ReportFormat     string            `json:"report_format,omitempty"`
+	Environment      map[string]string `json:"environment,omitempty"`
 }
 
 type JobResult struct {
@@ -133,11 +136,19 @@ func (m JobManifest) validateDefinition() error {
 	if err := m.validateFrozenQuality(); err != nil {
 		return err
 	}
+	if m.NpmDependencies != nil && (m.OfflineDockerImage != "" || !m.NpmDependencies.valid()) {
+		return errors.New("invalid native verification npm dependency bundle")
+	}
 	if len(m.Commands) == 0 || len(m.Commands) > 128 {
 		return errors.New("verification requires 1 to 128 approved commands")
 	}
 	if err := validateJobCommands(m.Commands); err != nil {
 		return err
+	}
+	for _, command := range m.Commands {
+		if command.ProjectDirectory && (m.Purpose != ProjectSetupPurpose || m.OfflineDockerImage != "" || command.Mode == "autofix") {
+			return errors.New("project-directory execution is only available for native setup checks")
+		}
 	}
 	if m.OfflineDockerImage != "" {
 		return m.validateOfflineDocker()
@@ -152,13 +163,24 @@ func (m JobManifest) validateSnapshotPaths() error {
 	if !gitObject.MatchString(m.CandidateCommit) || !gitObject.MatchString(m.CandidateTree) || !gitObject.MatchString(m.BaseCommit) {
 		return errors.New("verification requires frozen Git object identities")
 	}
-	if !filepath.IsAbs(m.Repository) || !filepath.IsAbs(m.Root) || (m.OfflineDockerImage == "" && !filepath.IsAbs(m.Launcher)) {
+	if !filepath.IsAbs(m.Repository) || !filepath.IsAbs(m.Root) {
 		return errors.New("verification requires absolute repository, staging, and launcher paths")
+	}
+	for _, command := range m.Commands {
+		if !command.ProjectDirectory && m.OfflineDockerImage == "" && !filepath.IsAbs(m.Launcher) {
+			return errors.New("verification requires absolute repository, staging, and launcher paths")
+		}
 	}
 	return nil
 }
 
 func (m JobManifest) validateFrozenQuality() error {
+	if m.SetupQltyTools != nil {
+		seed := m.SetupQltyTools
+		if m.Purpose != ProjectSetupPurpose || m.OfflineDockerImage != "" || m.Quality == nil || m.Quality.Identity != nil || !filepath.IsAbs(seed.Path) || filepath.Clean(seed.Path) != seed.Path || !slices.Contains([]string{"tools", "gitleaks"}, filepath.Base(seed.Path)) || !isSHA256(seed.SHA256) {
+			return errors.New("invalid native project setup Qlty tools bundle")
+		}
+	}
 	if m.Quality == nil {
 		return nil
 	}
@@ -176,7 +198,7 @@ func (m JobManifest) validateFrozenQuality() error {
 
 func hasQltyCheck(commands []JobCommand) bool {
 	for _, command := range commands {
-		if isQltyCheckCommand(command.Command) {
+		if !command.ProjectDirectory && isQltyCheckCommand(command.Command) {
 			return true
 		}
 	}

@@ -1,6 +1,10 @@
 package store
 
-import "context"
+import (
+	"context"
+
+	"whirlwind/internal/model"
+)
 
 // SettingsSource keeps configuration in a human-editable file; SQLite remains the runtime cache.
 type SettingsSource interface {
@@ -14,7 +18,7 @@ func WithoutSettingsSource(ctx context.Context) context.Context {
 }
 func bypassSource(ctx context.Context) bool { v, _ := ctx.Value(sourceBypassKey{}).(bool); return v }
 func ConfigurationKind(kind string) bool {
-	return kind == "settings" || kind == "providers" || kind == "agents"
+	return kind == "settings" || kind == "providers" || kind == "agents" || kind == model.ProjectPolicyResource
 }
 func (s *Store) RefreshSettings(ctx context.Context) error {
 	if s.Source != nil && !bypassSource(ctx) {

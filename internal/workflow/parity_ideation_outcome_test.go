@@ -101,3 +101,28 @@ func TestParityIdeationIgnoresModelCandidatesWithoutRemainingAllowance(t *testin
 		}
 	}
 }
+
+func TestIdeationFinalizersCompleteWhenNoIdeaQualifies(t *testing.T) {
+	e, _, _ := testEngine(t)
+	ctx := context.Background()
+	for _, test := range []struct {
+		name   string
+		finish func(context.Context, string, error) error
+	}{
+		{"scheduled", e.finishIdeationOperation},
+		{"queued", e.finishQueuedIdeation},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			op := model.Operation{Kind: "ideation", Stage: "running", Owner: e.owner}
+			requireWorkflowSuccess(t, e.Store.Put(ctx, "operations", test.name, op, 0))
+			requireWorkflowSuccess(t, test.finish(ctx, test.name, errIncompleteIdeation))
+			record, err := e.Store.Get(ctx, "operations", test.name)
+			requireWorkflowSuccess(t, err)
+			saved, err := store.Decode[model.Operation](record)
+			requireWorkflowSuccess(t, err)
+			if saved.Stage != "complete" || saved.FailureKind != model.IdeationNoQualifyingDirection || saved.FinishedAt == "" {
+				t.Fatalf("empty ideation should finish with a typed outcome: %+v", saved)
+			}
+		})
+	}
+}

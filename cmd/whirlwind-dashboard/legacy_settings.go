@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/store"
@@ -13,7 +12,7 @@ import (
 // expose settings. Read-only access must not recover or write execution state.
 func finishOnlineSnapshot(ctx context.Context, data string, snapshot control.Snapshot) (control.Snapshot, error) {
 	if _, supported := snapshot["settings"]; !supported {
-		reader, err := store.OpenReadOnly(filepath.Join(data, "whirlwind.db"))
+		reader, err := store.OpenReadOnly(store.StateDatabasePath(data))
 		if err != nil {
 			return nil, fmt.Errorf("read legacy supervisor settings: %w", err)
 		}

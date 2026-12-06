@@ -65,6 +65,12 @@ func TestACPCheckMCPAdvertisesAndRunsCommittedID(t *testing.T) {
 	if server["command"] != "node" || len(args) != 2 || args[1] != profile.MCPBroker.ID || strings.Contains(strings.Join(args, " "), profile.MCPBrokerToken) || strings.Contains(strings.Join(args, " "), profile.MCPBroker.SocketPath) {
 		t.Fatalf("guest helper received host credentials or socket authority: %+v", server)
 	}
+	if execution.IsNonoLauncher(profile.Launcher) {
+		environment, ok := server["env"].([]map[string]string)
+		if !ok || len(environment) != 1 || environment[0]["name"] != "OPENSSL_CONF" || environment[0]["value"] != "/dev/null" {
+			t.Fatalf("native MCP process cannot start with a filtered parent environment: %v", server["env"])
+		}
+	}
 	if !strings.Contains(strings.Join(profile.ReadRoots, " "), "mcp-stdio.mjs") {
 		t.Fatalf("guest MCP shim was not granted as a bounded read root: %v", profile.ReadRoots)
 	}

@@ -36,7 +36,7 @@ From a source checkout, run `go mod download` first. Then run these commands fro
 ./bin/whirlwind doctor
 ```
 
-The launcher resolves its install directory or checkout from the executable, so its absolute path or a symlink also works from another working directory. Set `WHIRLWIND_ROOT` to select an install directory or checkout and `WHIRLWIND_DATA_DIR` to select a state directory. The default database is `~/.local/share/whirlwind/parity-v1/whirlwind.db`. `WHIRLWIND_SETTINGS_FILE` selects the authoritative YAML configuration. Keep the install directory or checkout in place while the supervisor runs.
+The launcher resolves its install directory or checkout from the executable, so its absolute path or a symlink also works from another working directory. Set `WHIRLWIND_ROOT` to select an install directory or checkout and `WHIRLWIND_DATA_DIR` to select a state directory. The default database is `~/.whirlwind/index.db`. `WHIRLWIND_SETTINGS_FILE` selects the authoritative YAML configuration. Keep the install directory or checkout in place while the supervisor runs.
 
 If a legacy browser/HTTP instance still owns the data directory, `start` stops with an ownership message. Run `./bin/whirlwind stop` to stop only its registered processes, then start the supervisor. Whirlwind never kills an unrelated process or silently replaces the running instance. `make run` runs the local supervisor in the foreground; `make dev` opens the TUI.
 
@@ -83,9 +83,9 @@ SQLite retains execution records, fenced ownership, pending decisions, mutation 
 ## Configuration and naming
 
 - CLI executable: `bin/whirlwind`; backend-only executable: `go run ./cmd/whirlwind`.
-- State directory: `~/.local/share/whirlwind/parity-v1`, overridden by `WHIRLWIND_DATA_DIR` or by `--data` on the Go supervisor.
-- Database: `whirlwind.db` within the state directory.
-- Project policy is explicitly approved through `whirlwind policy preview` and `whirlwind policy approve`, then kept in Whirlwind state outside the checkout. Existing committed policies are also supported. See [project policy approval](docs/go-backend.md#project-policy-approval).
+- State directory: `~/.whirlwind`, overridden by `WHIRLWIND_DATA_DIR` or by `--data` on the Go supervisor.
+- Database: `index.db` within the state directory. Existing parity state can be reopened in place by selecting its directory with `WHIRLWIND_DATA_DIR`.
+- A project entry with `path`, `id`, `allowed_paths`, and an external `qlty_root` defines policy in the operator's YAML. `blocked_paths` denies a path pattern. `checks` takes commands as whitespace-separated arguments. Whirlwind supplies its mandatory Qlty check when none is listed. Projects also support explicitly approved policies and existing committed policies.
 - GitHub labels: `whirlwind:ready` and `whirlwind:work`.
 
 Whirlwind preserves records when reopening a supported SQLite schema. It adopts compatible unversioned parity-v1 databases and refuses unrecognized layouts or versions. See [state compatibility and rollback](docs/persistence.md#state-compatibility-and-rollback).

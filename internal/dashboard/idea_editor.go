@@ -16,66 +16,59 @@ func (d *Dashboard) ideaRecord(id string) (model.Idea, int, bool) {
 	for _, record := range d.snapshot["ideas"] {
 		if record.ID == id {
 			idea, err := store.Decode[model.Idea](record)
-			return idea, record.Version, err == nil && idea.ProjectID == d.projectID
+			return idea, record.Version, err == nil
 		}
 	}
 	return model.Idea{}, 0, false
 }
 
 func (d *Dashboard) hasCanonicalIdeas() bool {
+	return d.hasIdeasForProject(d.projectID)
+}
+
+func (d *Dashboard) hasIdeasForProject(projectID string) bool {
 	for _, record := range d.snapshot["ideas"] {
-		if _, _, ok := d.ideaRecord(record.ID); ok {
+		if idea, err := store.Decode[model.Idea](record); err == nil && idea.ProjectID == projectID {
 			return true
 		}
 	}
 	return false
 }
 
-func (d *Dashboard) refreshIdeas() map[string]*model.Record {
+func (d *Dashboard) appendInboxIdeas(projectID string, byID map[string]*model.Record) bool {
 	records := d.snapshot["ideas"]
-	if len(records) == 0 {
-		return nil
-	}
-	byID := make(map[string]*model.Record, len(records))
 	canonical := false
-	selected := 0
 	for i := range records {
-		// Retain the first record for an ID, as ideaRecord does.
 		record := byID[records[i].ID]
-		if record == nil {
-			record = &records[i]
-			byID[record.ID] = record
+		if record != &records[i] {
+			continue
 		}
 		idea, err := store.Decode[model.Idea](*record)
-		if err != nil || idea.ProjectID != d.projectID {
+		if err != nil || idea.ProjectID != projectID {
 			continue
 		}
-		if !canonical {
-			canonical = true
-			d.updating = true
-			defer func() { d.updating = false }()
-			d.directions.Clear()
-			d.directionRows = nil
-		}
-		if idea.ArchivedAt != "" {
+		canonical = true
+		if idea.ArchivedAt != "" || idea.DecisionStatus == "complete" {
 			continue
-		}
-		if idea.ID == d.directionID {
-			selected = len(d.directionRows)
 		}
 		d.directionRows = append(d.directionRows, model.Direction{ID: idea.ID, ProjectID: idea.ProjectID, Category: idea.Direction, Title: idea.Title, Description: idea.HowItHelps, Problem: idea.Why, Mechanism: idea.Mechanism, Components: idea.Components, Evidence: idea.Evidence, Status: idea.DecisionStatus})
-		d.directions.AddItem(tview.Escape(fmt.Sprintf("Idea (%s) · %s · %s", idea.Direction, idea.DecisionStatus, idea.Title)), "", 0, nil)
+		label := "Idea (" + tview.Escape(idea.Direction) + ") · " + inboxStatusLabel(idea.DecisionStatus) + " · " + tview.Escape(idea.Title)
+		d.directions.AddItem(d.inboxProjectLabel(idea.ProjectID)+label, "", 0, nil)
 	}
-	if !canonical {
-		return nil
-	}
-	d.selectRefreshedDirection(selected, "No active ideas")
-	return byID
+	return canonical
 }
 
 func ideaDetails(idea model.Idea) string {
+	return ideaProvenance(idea) + "\n\n" + ideaContent(idea)
+}
+
+func ideaContent(idea model.Idea) string {
+	return fmt.Sprintf("What\n%s\n\nWhy\n%s\n\nWhere\n%s\n\nHow it helps\n%s", idea.What, idea.Why, idea.Where, idea.HowItHelps)
+}
+
+func ideaProvenance(idea model.Idea) string {
 	planning := map[string]string{"draft": "Not queued", "approved": "Awaiting Planner", "in_process": "Planner running", "complete": "Planner completed", "error": "Planner error: " + idea.ErrorReason}[idea.DecisionStatus]
-	body := fmt.Sprintf("Idea: %s\nSource run: %s\nDirection: %s\nLifecycle: %s\nPlanning: %s\nLinked plan: %s\n%s\n\nWhat\n%s\n\nWhy\n%s\n\nWhere\n%s\n\nHow it helps\n%s", idea.ID, idea.RunID, idea.Direction, idea.DecisionStatus, planning, idea.PlanID, ideaUniquenessStatus(idea), idea.What, idea.Why, idea.Where, idea.HowItHelps)
+	body := fmt.Sprintf("Idea: %s\nSource run: %s\nDirection: %s\nLifecycle: %s\nPlanning: %s\nLinked plan: %s\n%s", idea.ID, idea.RunID, idea.Direction, idea.DecisionStatus, planning, idea.PlanID, ideaUniquenessStatus(idea))
 	if idea.ArchivedAt != "" {
 		body += "\n\nArchived: " + idea.ArchivedAt + "\nReason: " + idea.ArchiveReason
 	}
@@ -110,7 +103,7 @@ func (d *Dashboard) showIdeaRecord(idea model.Idea, version int) {
 	d.addIdeaDecisionButtons(form, idea, version, original, draft)
 	form.AddButton("Close", d.closeModal)
 	form.SetBorder(true).SetTitle(" Idea ")
-	details := ideaDetails(idea)
+	details := "Project: " + d.ideaProjectName(idea) + "\n" + ideaProvenance(idea)
 	if idea.PlanID != "" {
 		details += "\n\nPlan approval: " + d.ideaPlanApprovalState(idea)
 	}
@@ -119,6 +112,18 @@ func (d *Dashboard) showIdeaRecord(idea model.Idea, version int) {
 	root := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.ideaDetailView, 0, 1, false).AddItem(form, 0, 2, true).AddItem(d.status, 1, 0, false)
 	d.modal = form
 	d.SetRoot(root, true).SetFocus(form)
+}
+
+func (d *Dashboard) ideaProjectName(idea model.Idea) string {
+	if idea.ProjectName != "" {
+		return idea.ProjectName
+	}
+	for _, project := range d.projectRows {
+		if project.ID == idea.ProjectID && project.Name != "" {
+			return project.Name
+		}
+	}
+	return idea.ProjectID
 }
 
 func ideaRecordEditor(idea model.Idea) (*tview.Form, model.IdeaDraft, func() model.IdeaDraft) {
@@ -132,6 +137,8 @@ func ideaRecordEditor(idea model.Idea) (*tview.Form, model.IdeaDraft, func() mod
 		draft = func() model.IdeaDraft {
 			return model.IdeaDraft{What: form.GetFormItem(0).(*tview.TextArea).GetText(), Why: form.GetFormItem(1).(*tview.TextArea).GetText(), Where: form.GetFormItem(2).(*tview.TextArea).GetText(), HowItHelps: form.GetFormItem(3).(*tview.TextArea).GetText()}
 		}
+	} else {
+		form.AddTextView("", ideaContent(idea), 0, 12, false, true)
 	}
 	return form, original, draft
 }

@@ -184,7 +184,7 @@ func TestInboxLabelsAgentQuestionsWithTheirRoles(t *testing.T) {
 				"inbox":           {record("notice", model.Notification{ID: "notice", TaskID: "task", Kind: "question", Message: clarificationMessage})},
 			})
 			d.ForceDraw()
-			if !strings.Contains(screenText(screen), tc.label+" - "+clarificationMessage) {
+			if !strings.Contains(screenText(screen), tc.label+" · "+clarificationMessage) {
 				t.Fatalf("%s message missing from Inbox", tc.label)
 			}
 		})
@@ -217,7 +217,7 @@ func TestInboxLabelsPermissionWithItsAgentRole(t *testing.T) {
 		"inbox":           {record("notice", model.Notification{ID: "notice", TaskID: "task", Kind: "permission", Message: "Tool permission awaits decision: permission"})},
 	})
 	d.ForceDraw()
-	if !strings.Contains(screenText(screen), "Planner - Tool permission awaits decision: permission") {
+	if !strings.Contains(screenText(screen), "Planner · Tool permission awaits decision: permission") {
 		t.Fatal("planner permission missing from Inbox")
 	}
 }
@@ -252,7 +252,7 @@ func TestMissingAttemptDoesNotInventAgentRole(t *testing.T) {
 	})
 	for i := 0; i < d.inbox.GetItemCount(); i++ {
 		label, _ := d.inbox.GetItemText(i)
-		if strings.Contains(label, "Coding -") {
+		if strings.Contains(label, "Coding ·") {
 			t.Fatal("attributed missing attempt to unrelated agent")
 		}
 	}
@@ -285,8 +285,8 @@ func TestMainScreenStartsWithPanelsAndKeepsStatusAtBottom(t *testing.T) {
 	if !strings.Contains(rows[0], "Projects") || !strings.Contains(rows[0], "Inbox") {
 		t.Fatal("panels should start at top")
 	}
-	if !strings.Contains(rows[29], "quit") {
-		t.Fatal("keyboard help missing at bottom")
+	if !strings.Contains(rows[29], "Whirlwind |") {
+		t.Fatal("supervisor status missing from the last row")
 	}
 }
 
@@ -311,7 +311,7 @@ func TestDashboardInspectsSavedPlansAndPendingQuestions(t *testing.T) {
 		"projects":        {record("p", model.Project{ID: "p", Name: "Saved repository"})},
 		"execution_plans": {record("plan", model.ExecutionPlan{ID: "plan", ProjectID: "p", Stage: "plan_approval", PlanVersion: 2, Branch: "delivery/saved", Plan: &model.PlanSpecification{Objective: "Preserve operator choices", AcceptanceCriteria: []string{"Pending question remains answerable"}}})},
 		"questions":       {record("q", model.QuestionSet{TaskID: "plan", Status: "pending", Questions: []model.Question{{Text: "Which directory should receive output?"}}})},
-		"sessions":        {record("a", model.Attempt{Task: "plan", Role: "plan", Provider: "cursor", ResolvedModel: "chosen-model", Status: "paused"})},
+		"sessions":        {record("a", model.Attempt{Task: "plan", Role: "plan", Provider: "cursor", ResolvedModel: "chosen-model", Status: "interrupted"})},
 	}
 	capture := prepareRunTailFixture(t, snapshot)
 	d := New()
@@ -328,9 +328,15 @@ func TestDashboardInspectsSavedPlansAndPendingQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(body)
-	for _, expected := range []string{"Preserve operator choices", "plan_approval", "delivery/saved", "Which directory", "cursor", "chosen-model", "paused"} {
+	for _, expected := range []string{"plan_stage=plan_approval", "branch=delivery/saved", "pending_question_sets=1", "provider=cursor", "model=chosen-model", "status=interrupted"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("saved state missing %q", expected)
+		}
+	}
+	d.selectPlan(0, "", "", 0)
+	for _, expected := range []string{"Preserve operator choices", "Which directory"} {
+		if !strings.Contains(d.detail.GetText(false), expected) {
+			t.Errorf("task inspection missing %q", expected)
 		}
 	}
 }
@@ -343,7 +349,7 @@ func TestInboxUsesRecordedSenderWithoutAttemptHistory(t *testing.T) {
 		"inbox":           {record("notice", model.Notification{TaskID: "task", Kind: "question", Message: "Need clarification", Role: "review"})},
 	})
 	label, _ := d.inbox.GetItemText(0)
-	if label != "time unknown · Reviewer - Need clarification" {
+	if label != "time unknown · question · Reviewer · Need clarification" {
 		t.Fatalf("label = %q", label)
 	}
 }

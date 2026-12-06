@@ -17,6 +17,9 @@ func (d *Dashboard) input(event *tcell.EventKey) *tcell.EventKey {
 		d.Stop()
 		return nil
 	}
+	if d.focus == 3 && (event.Key() == tcell.KeyLeft || event.Key() == tcell.KeyRight) {
+		return nil
+	}
 	if d.focusPanel(event) || d.handlePanelAction(event) {
 		return nil
 	}
@@ -122,10 +125,14 @@ func (d *Dashboard) handleGlobalPanelAction(event *tcell.EventKey) bool {
 }
 
 func (d *Dashboard) handleProjectPanelAction(event *tcell.EventKey) bool {
-	if event.Rune() != 'i' {
+	switch event.Rune() {
+	case 'i':
+		d.startProjectIdeation()
+	case 'r':
+		return d.recheckSelectedProjectSetup()
+	default:
 		return false
 	}
-	d.startProjectIdeation()
 	return true
 }
 
@@ -162,6 +169,11 @@ func (d *Dashboard) handlePlanPanelAction(event *tcell.EventKey) bool {
 
 func (d *Dashboard) handleInboxPanelAction(event *tcell.EventKey) bool {
 	switch event.Rune() {
+	case 'r', 'c', 'p', 'f':
+		if !d.taskView {
+			d.selectInboxPlan(d.inbox.GetCurrentItem())
+		}
+		return false
 	case 'v':
 		d.viewMessage(d.inbox.GetCurrentItem())
 	case 'd':
@@ -189,6 +201,7 @@ func (d *Dashboard) closeModal() {
 	d.ideaDetailView = nil
 	d.planReviewView = nil
 	d.planReviewForm = nil
+	d.planReviewRequest = ""
 	d.planReviewVim = nil
 	d.agentInspection = nil
 	d.directionChoiceFromRationale = false

@@ -26,7 +26,11 @@ func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]stor
 	if err := c.providerValues(doc); err != nil {
 		return nil, err
 	}
-	if err := c.projectValues(doc); err != nil {
+	policies := doc.approvedPolicies()
+	if err := c.projectValues(doc, policies); err != nil {
+		return nil, err
+	}
+	if err := c.projectPolicyValues(policies); err != nil {
 		return nil, err
 	}
 	if err := c.removals(doc); err != nil {

@@ -343,3 +343,26 @@ func supervisorOnline(snapshot control.Snapshot) bool {
 	}
 	return json.Unmarshal(snapshot["supervisor"][0].Data, &status) == nil && status.Online
 }
+
+func TestDashboardRemainsOnlineWhenHistoricalEventExceedsPage(t *testing.T) {
+	ctx := context.Background()
+	data, db := openDashboardFixture(t)
+	if err := db.Put(ctx, "projects", "visible", map[string]string{"name": "Visible project"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(map[string]string{"output": strings.Repeat("x", 600<<10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, `INSERT INTO events(kind,resource_id,data,created_at) VALUES('verification','large',?,'')`, payload); err != nil {
+		t.Fatal(err)
+	}
+	startDashboardFixtureServer(t, data, control.SupervisorDispatcher{DB: db.DB})
+	snapshot, err := loadSnapshot(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !supervisorOnline(snapshot) || len(snapshot["projects"]) != 1 || snapshot["projects"][0].ID != "visible" {
+		t.Fatalf("dashboard did not retain online project state: online=%t projects=%v", supervisorOnline(snapshot), snapshot["projects"])
+	}
+}

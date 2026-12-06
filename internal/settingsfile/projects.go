@@ -1,8 +1,11 @@
 package settingsfile
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -11,31 +14,76 @@ import (
 	"whirlwind/internal/store"
 )
 
-func (c *configurationChanges) projectValues(doc Document) error {
-	previous, err := c.projectHealthBindings()
+type projectSetting struct {
+	VerificationAllowedDomains []string              `json:"verification_allowed_domains,omitempty"`
+	Path                       string                `json:"path"`
+	ID                         string                `json:"id"`
+	Policy                     *projectPolicySetting `json:"policy,omitempty"`
+	Checks                     []string              `json:"checks,omitempty"`
+	Allow                      string                `json:"allowed_paths,omitempty"`
+	Block                      string                `json:"blocked_paths,omitempty"`
+	Root                       string                `json:"qlty_root,omitempty"`
+}
+
+func (p *projectSetting) UnmarshalJSON(data []byte) error {
+	if data[0] != '{' {
+		return json.Unmarshal(data, &p.Path)
+	}
+	type fields projectSetting
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode((*fields)(p)); err != nil {
+		return err
+	}
+	return p.validateMapping()
+}
+
+func (p projectSetting) MarshalJSON() ([]byte, error) {
+	if p.Policy == nil && !p.hasFlatPolicy() {
+		return json.Marshal(p.Path)
+	}
+	type fields projectSetting
+	return json.Marshal(fields(p))
+}
+
+func (c *configurationChanges) projectValues(doc Document, policies map[string]projectPolicySetting) error {
+	previous, err := projectHealthBindings(c.ctx, c.source.store)
 	if err != nil {
 		return err
 	}
 	c.checkoutIDs = make(map[string]string, len(doc.Projects))
 	statuses := make([]model.ProjectStatus, 0, len(doc.Projects))
-	seen := map[string]bool{}
-	for _, path := range doc.Projects {
-		if seen[path] {
-			continue
+	seen := map[string]model.ProjectStatus{}
+	for _, entry := range doc.Projects {
+		status, exists := seen[entry.Path]
+		if !exists {
+			status, err = c.onboardProject(entry, previous[entry.Path], doc.Workers.Ideation.OnRegistrationEnabled())
+			if err != nil {
+				return err
+			}
+			seen[entry.Path] = status
+			statuses = append(statuses, status)
 		}
-		seen[path] = true
-		status, err := c.onboardProject(path, previous[path], doc.Workers.Ideation.OnRegistrationEnabled())
-		if err != nil {
-			return err
+		if entry.Policy != nil && status.ProjectID != "" && entry.ID != status.ProjectID {
+			return fmt.Errorf("projects[%q]: policy approval is for %q, but checkout is registered as %q", entry.Path, entry.ID, status.ProjectID)
 		}
-		statuses = append(statuses, status)
+		if entry.hasFlatPolicy() && status.ProjectID != "" {
+			if _, exists := policies[status.ProjectID]; exists {
+				return fmt.Errorf("projects[%q]: duplicate approval for project %q", entry.Path, status.ProjectID)
+			}
+			approval, err := entry.flatApproval(status.ProjectID)
+			if err != nil {
+				return err
+			}
+			policies[status.ProjectID] = approval
+		}
 	}
 	return c.appendValue("project_status", "configured", statuses)
 }
 
-func (c *configurationChanges) projectHealthBindings() (map[string]model.ProjectStatus, error) {
+func projectHealthBindings(ctx context.Context, s *store.Store) (map[string]model.ProjectStatus, error) {
 	bindings := map[string]model.ProjectStatus{}
-	record, err := c.source.store.Get(c.ctx, "project_status", "configured")
+	record, err := s.Get(ctx, "project_status", "configured")
 	if errors.Is(err, store.ErrNotFound) {
 		return bindings, nil
 	}
@@ -52,7 +100,8 @@ func (c *configurationChanges) projectHealthBindings() (map[string]model.Project
 	return bindings, nil
 }
 
-func (c *configurationChanges) onboardProject(path string, previous model.ProjectStatus, ideate bool) (model.ProjectStatus, error) {
+func (c *configurationChanges) onboardProject(entry projectSetting, previous model.ProjectStatus, ideate bool) (model.ProjectStatus, error) {
+	path := entry.Path
 	status := model.ProjectStatus{Path: path, Status: "ERR"}
 	if !filepath.IsAbs(path) {
 		status.Detail = "Absolute local Git repository path required"
@@ -79,9 +128,12 @@ func (c *configurationChanges) onboardProject(path string, previous model.Projec
 		return status, err
 	}
 	var loaded model.Project
-	if len(registrations) > 0 && registrations[0].project.ManagedPolicy {
+	if len(registrations) > 0 && (registrations[0].project.ManagedPolicy || entry.hasFlatPolicy()) {
 		// A managed policy lives in Whirlwind state, so refresh only Git metadata.
 		loaded.Repo, loaded.RemoteURL, err = projectregistry.Origin(ctx, canonical)
+	} else if entry.hasFlatPolicy() {
+		loaded, err = projectregistry.LoadWithExternalPolicy(ctx, filepath.Base(canonical), canonical)
+		loaded.ID = entry.ID
 	} else {
 		loaded, err = projectregistry.Load(ctx, filepath.Base(canonical), canonical)
 	}

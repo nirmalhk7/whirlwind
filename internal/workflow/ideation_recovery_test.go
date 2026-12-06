@@ -161,3 +161,22 @@ func TestIdeationDeadlineIsNotReportedAsGitHubOutage(t *testing.T) {
 		t.Fatalf("provider timeout mislabeled: %s", got)
 	}
 }
+
+func TestScheduledIdeationDoesNotRetryUnchangedEvidence(t *testing.T) {
+	f := prepareNoveltyTest(t, []string{`{"unique":true}`})
+	ctx := context.Background()
+	requireWorkflowSuccess(t, f.engine.Ideate(ctx, f.project, "2026-11-10"))
+
+	const day = "2026-11-11"
+	requireWorkflowSuccess(t, f.engine.runDailyProject(ctx, f.project, day))
+	row, err := f.engine.Store.Get(ctx, "schedules", f.project.ID+":"+day)
+	requireWorkflowSuccess(t, err)
+	var saved struct {
+		Stage   string `json:"stage"`
+		RetryAt string `json:"retry_at"`
+	}
+	requireWorkflowSuccess(t, json.Unmarshal(row.Data, &saved))
+	if saved.Stage != "incomplete" || saved.RetryAt != "" {
+		t.Fatalf("unchanged evidence should keep the recorded outcome without scheduling a retry: %s", row.Data)
+	}
+}

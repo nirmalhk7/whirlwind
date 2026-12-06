@@ -131,7 +131,7 @@ func TestManagedOfflineVerificationThroughLauncher(t *testing.T) {
 	waitOfflineFixture(t, data, "managed Reviewer evidence boundary", func() bool {
 		record, _ := db.Get(ctx, "execution_plans", task.ID)
 		current, _ := store.Decode[model.ExecutionPlan](record)
-		return current.Stage == "paused" && strings.Contains(current.Error, "Reviewer preparation unavailable")
+		return current.Stage == "paused" && current.ResumeStage == "review" && strings.Contains(current.Error, "seeded")
 	})
 	launcher("stop")
 	if nono := os.Getenv("WHIRLWIND_TEST_SEEDED_NONO"); nono != "" {
@@ -142,7 +142,7 @@ func TestManagedOfflineVerificationThroughLauncher(t *testing.T) {
 	if signature() != initial || git(source, managedFixtureRevParse, "HEAD") != base {
 		t.Fatal("supervisor changed the original checkout")
 	}
-	t.Logf("seeded red=%s repair=%s qualified as green=%s; shipped supervisor reached the Reviewer preparation gate", red, green, green)
+	t.Logf("seeded red=%s repair=%s qualified as green=%s; shipped supervisor reached Reviewer provider admission", red, green, green)
 }
 
 // A stopped supervisor retains the approved queue entry across restart,

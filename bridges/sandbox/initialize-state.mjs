@@ -1,6 +1,17 @@
 // This trusted bootstrap always runs INSIDE the enforced sandbox. Persistent
 // state is untrusted: links planted by a previous process cannot widen writes.
-import { mkdir, copyFile, chmod, stat, lstat } from "node:fs/promises";
+import {
+  mkdir,
+  copyFile,
+  chmod,
+  stat,
+  lstat,
+  mkdtemp,
+  writeFile,
+  rename,
+  rm,
+  unlink,
+} from "node:fs/promises";
 import { join, isAbsolute, relative, dirname } from "node:path";
 import { spawn } from "node:child_process";
 
@@ -12,6 +23,7 @@ function validNativeFile(file, homes, readRoots) {
   return (readRoots ?? []).includes(file.source);
 }
 
+let toolProxyFile;
 try {
   const { homes, readRoots, nativeFiles = [] } = JSON.parse(process.argv[2]);
   const command = process.argv.slice(4);
@@ -21,6 +33,19 @@ try {
     if (existing?.isSymbolicLink())
       throw new Error("Runtime state directory must not be a symbolic link");
     await mkdir(path, { recursive: true, mode: 0o700 });
+  }
+  // Codex launches MCP subprocesses with a filtered environment but keeps HOME.
+  if (process.env.WHIRLWIND_TOOL_PROXY) {
+    const temporaryDirectory = await mkdtemp(join(homes.HOME, ".tool-proxy-"));
+    try {
+      const temporaryFile = join(temporaryDirectory, "url");
+      await writeFile(temporaryFile, process.env.WHIRLWIND_TOOL_PROXY, { mode: 0o600 });
+      const target = join(homes.HOME, ".whirlwind-tool-proxy");
+      await rename(temporaryFile, target);
+      toolProxyFile = target;
+    } finally {
+      await rm(temporaryDirectory, { recursive: true, force: true });
+    }
   }
   for (const file of nativeFiles) {
     const base = homes[file.home];
@@ -77,4 +102,6 @@ try {
 } catch (error) {
   console.error(`Sandbox state initialization failed: ${error.message}`);
   process.exitCode = 1;
+} finally {
+  if (toolProxyFile) await unlink(toolProxyFile).catch(() => {});
 }

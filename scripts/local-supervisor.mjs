@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { createHash, randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
@@ -319,9 +319,17 @@ async function stateEntry(path) {
 async function reportPreParityState(data) {
   const directory = await stateEntry(data);
   if (directory && !directory.isDirectory()) return;
-  if (await stateEntry(join(data, "whirlwind.db"))) return;
+  if (await stateEntry(join(data, "index.db"))) return;
 
-  const previous = join(dirname(data), "whirlwind.db");
+  const oldRoot = join(homedir(), ".local/share/whirlwind");
+  const parity = join(oldRoot, "parity-v1");
+  if ((await stateEntry(join(parity, "whirlwind.db")))?.isFile()) {
+    console.error(
+      `Previous state found at ${parity}. Set WHIRLWIND_DATA_DIR to that directory to use it in place.`,
+    );
+    return;
+  }
+  const previous = join(oldRoot, "whirlwind.db");
   if (!(await stateEntry(previous))?.isFile()) return;
   console.error(
     `Pre-parity database found at ${previous}.\nKeep the old state and use an older Whirlwind build compatible with it to access pending work.\nTo start fresh in ${data}, run ./bin/whirlwind start.`,

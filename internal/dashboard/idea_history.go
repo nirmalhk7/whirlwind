@@ -15,7 +15,7 @@ func (d *Dashboard) showIdeaHistory(archivedOnly bool) {
 	list.SetBorder(true).SetTitle(" Idea history · Enter to inspect · Esc to close ")
 	for _, record := range d.snapshot["ideas"] {
 		idea, version, ok := d.ideaRecord(record.ID)
-		if !ok || (archivedOnly && idea.ArchivedAt == "") {
+		if !ok || idea.ProjectID != d.projectID || (archivedOnly && idea.ArchivedAt == "") {
 			continue
 		}
 		label := idea.DecisionStatus

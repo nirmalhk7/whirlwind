@@ -34,7 +34,7 @@ func TestReviewEvidenceProjectionFitsDefaultContextAndRetainsHostProof(t *testin
 
 	plan := model.PlanSpecification{
 		Objective:                "Return useful result",
-		What:                     "Return true from Result with regression coverage",
+		What:                     "Return true from Result with regression coverage. " + strings.Repeat("Keep the public API stable. ", 260),
 		Why:                      "Consumers currently receive false",
 		Benefit:                  "Consumers receive a usable result",
 		Where:                    []string{reviewEvidenceResultFile, reviewEvidenceRegressionFile},
@@ -52,6 +52,7 @@ func TestReviewEvidenceProjectionFitsDefaultContextAndRetainsHostProof(t *testin
 	plan, err = ParsePlanDocument(planDocument)
 	requireWorkflowSuccess(t, err)
 	task.Plan = &plan
+	task.PlanDocument = &model.PlanDocument{ApprovedHash: localPlanHash(planDocument)}
 	task.PlanVersion = 1
 	task.Worktree = repo
 	task.VerificationID = "verification-review-context"
@@ -73,6 +74,8 @@ func TestReviewEvidenceProjectionFitsDefaultContextAndRetainsHostProof(t *testin
 		reviewEvidenceResult("tracked-files-clean", []string{"git", "diff", "--exit-code"}, "", "tracked-output-artifact"),
 		reviewEvidenceResult("index-clean", []string{"git", "diff", "--cached", "--exit-code"}, "", "index-output-artifact"),
 	}}
+	baseline.Results[0].Diagnostics = "jest baseline diagnostics\n" + strings.Repeat("PASS baseline suite\n", 270)
+	current.Results[0].Diagnostics = "jest candidate diagnostics\n" + strings.Repeat("PASS candidate suite\n", 270)
 	verificationRecord := struct {
 		Provenance model.Provenance    `json:"provenance"`
 		Stage      string              `json:"stage"`
@@ -107,7 +110,7 @@ func TestReviewEvidenceProjectionFitsDefaultContextAndRetainsHostProof(t *testin
 	evidence, err := step.reviewExecutionEvidence()
 	requireWorkflowSuccess(t, err)
 	prompt, err := agents.Render("review.md", map[string]string{
-		"Plan":         jsonText(plan),
+		"Plan":         step.reviewPlanPrompt(),
 		"Requirements": jsonText(plan.Requirements),
 		"Previous":     "[]",
 		"Diff":         reviewFixtureDiff(t, ctx, repo),
@@ -132,7 +135,7 @@ func TestReviewEvidenceProjectionFitsDefaultContextAndRetainsHostProof(t *testin
 		`"exit_code":0`, `"passed":true`, `"output_artifact":"qlty-output-artifact"`,
 		`"execution_id":"execution-qlty-check"`, `"cleanup_verified":true`,
 		`"phase":"red"`, `"phase":"green"`, redArtifact.ID, greenArtifact.ID,
-		"full output retained in host artifact",
+		"full output retained in host artifact", "jest baseline diagnostics", "jest candidate diagnostics", "test-first diagnostics",
 	} {
 		if !strings.Contains(pack.Prompt, required) {
 			t.Errorf("projected review evidence omitted %q", required)
@@ -249,7 +252,7 @@ func reviewTDDCheck(task model.ExecutionPlan, phase string, passed bool, identit
 		exit = 0
 	}
 	return tddCheck{
-		RawResult: &verification.Result{Command: []string{"go", "test", "-json", "./..."}, ExitCode: &exit, Name: "test", Passed: passed, OutputArtifact: artifact},
+		RawResult: &verification.Result{Command: []string{"go", "test", "-json", "./..."}, ExitCode: &exit, Name: "test", Passed: passed, OutputArtifact: artifact, Diagnostics: "test-first diagnostics\n" + strings.Repeat("Assertion details\n", 6800)},
 		Files:     files, Task: task.ID, Unit: "result", PlanVersion: task.PlanVersion, CheckID: "test", Passed: passed,
 		Phase: phase, Snapshot: identity.snapshot, Production: identity.production, Tests: identity.tests, AttemptID: artifact,
 		OutputArtifact: artifact, At: "2026-11-07T00:00:00Z",

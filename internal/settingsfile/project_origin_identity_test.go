@@ -166,7 +166,7 @@ func TestOriginRefreshDoesNotOverwriteConcurrentProjectChanges(t *testing.T) {
 	ctx := store.WithoutSettingsSource(t.Context())
 	projectOriginGit(t, repo, "remote", "add", "origin", fixtureOrigin+".git")
 	changes := &configurationChanges{source: source, ctx: ctx, checkoutIDs: map[string]string{}}
-	status, err := changes.onboardProject(repo, binding, false)
+	status, err := changes.onboardProject(projectSetting{Path: repo}, binding, false)
 	if err != nil || status.Status != "OK" {
 		t.Fatalf("stage metadata update: %+v %v", status, err)
 	}

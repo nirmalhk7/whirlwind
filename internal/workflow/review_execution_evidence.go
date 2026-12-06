@@ -45,9 +45,15 @@ func (step *taskStep) reviewExecutionEvidence() (string, error) {
 
 func compactReviewReport(report verification.Report) verification.Report {
 	for i := range report.Results {
-		report.Results[i].Output = reviewOutputExcerpt(report.Results[i].Output)
+		report.Results[i] = compactReviewResult(report.Results[i])
 	}
 	return report
+}
+
+func compactReviewResult(result verification.Result) verification.Result {
+	result.Output = reviewOutputExcerpt(result.Output)
+	result.Diagnostics = reviewOutputExcerpt(result.Diagnostics)
+	return result
 }
 
 func reviewOutputExcerpt(output string) string {
@@ -68,5 +74,9 @@ func (step *taskStep) reviewTDDPhase(check tddCheck) (map[string]any, error) {
 		return nil, fmt.Errorf("TDD execution log unavailable: %w", err)
 	}
 	check.Files = nil
+	if check.RawResult != nil {
+		result := compactReviewResult(*check.RawResult)
+		check.RawResult = &result
+	}
 	return map[string]any{"phase": check, "artifact": artifact, "output_excerpt": reviewOutputExcerpt(store.RedactText(string(output)))}, nil
 }

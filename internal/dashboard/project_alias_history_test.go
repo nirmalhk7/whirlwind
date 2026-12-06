@@ -21,15 +21,16 @@ func TestCheckoutAliasKeepsSelectionAndRunHistory(t *testing.T) {
 		},
 		"operations": {
 			record(aliasFixturePriorSetup, model.Operation{Subject: "old", Kind: "project_setup", Stage: "failed", StartedAt: "2026-11-24T09:00:00Z"}),
-			record("current-run", model.Operation{Subject: "hosted", Kind: "ideation", Stage: "complete", StartedAt: "2026-11-24T10:00:00Z"}),
+			record("current-run", model.Operation{Subject: "hosted", Kind: "ideation", Stage: "running", StartedAt: "2026-11-24T10:00:00Z"}),
 		},
 		"sessions": {
-			record("prior-session", model.Attempt{ProjectID: "old", Role: "ideate", StartedAt: "2026-11-24T08:00:00Z"}),
+			record("prior-session", model.Attempt{ProjectID: "old", Role: "ideate", Status: "interrupted", StartedAt: "2026-11-24T08:00:00Z"}),
 		},
 	}
 	d.Present(snapshot)
 	d.projects.SetCurrentItem(1)
 	d.selectProject(1, "", "", 0)
+	d.runs.SetCurrentItem(1)
 	if d.projectID != "old" || d.runID != aliasFixturePriorSetup {
 		t.Fatalf("fixture selection wrong: project=%s run=%s", d.projectID, d.runID)
 	}

@@ -11,6 +11,31 @@ import (
 
 const detailsLogType = "stype=run/details"
 
+func TestRunLogDetailsRestartReadsLegacySnapshot(t *testing.T) {
+	s, databasePath, path := persistedLogFixture(t)
+	ctx := context.Background()
+	if err := s.Put(ctx, "sessions", persistedRunID, model.Attempt{Status: "running"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	legacy := "2026-01-01T00:00:00Z run=" + persistedRunID + " stype=run/details " +
+		"data={\"run\":{\"status\":\"running\"},\"questions\":[]}\n"
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restarted.Close() }()
+	if _, err := restarted.Capture(ctx, persistedRunID, "output", persistedText, []byte("new output"), 100, false); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(body), legacy) || strings.Count(string(body), detailsLogType) != 1 || !strings.Contains(string(body), "new output") {
+		t.Fatalf("restart failed to reuse legacy details: %q %v", body, err)
+	}
+}
+
 func TestRunLogDetailsReplayDoesNotDuplicateContext(t *testing.T) {
 	s, databasePath, path := persistedLogFixture(t)
 	ctx := context.Background()

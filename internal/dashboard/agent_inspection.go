@@ -194,6 +194,9 @@ func (d *Dashboard) writeAgentAttemptOutcomes(text *strings.Builder, names map[s
 	}
 	seen := map[string]bool{}
 	for _, row := range d.runRows {
+		if d.checkoutProjectID(row.projectID) != d.projectID {
+			continue
+		}
 		attempt := row.attempt
 		if row.operation != nil || attempt.Provider == "" || seen[attempt.Provider] {
 			continue

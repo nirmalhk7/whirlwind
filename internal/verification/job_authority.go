@@ -1,6 +1,10 @@
 package verification
 
-import "errors"
+import (
+	"errors"
+
+	"whirlwind/internal/model"
+)
 
 const ProjectSetupPurpose = "project_setup"
 
@@ -18,7 +22,7 @@ func (m JobManifest) validateAuthority() error {
 	case OnboardingSmokePurpose:
 		return m.validateOnboardingSmoke()
 	case ProjectSetupPurpose:
-		if !jobIdentifier.MatchString(m.ProjectID) || !jobIdentifier.MatchString(m.OperationID) || m.OperationID != m.JobID || m.PlanID != "" || m.PlanVersion != 0 || m.PlanHash != "" {
+		if !model.ValidProjectID(m.ProjectID) || !jobIdentifier.MatchString(m.OperationID) || m.OperationID != m.JobID || m.PlanID != "" || m.PlanVersion != 0 || m.PlanHash != "" {
 			return errors.New("project setup requires project and operation identity without plan approval")
 		}
 	default:

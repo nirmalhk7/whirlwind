@@ -255,6 +255,14 @@ func ForCommand(p Profile, command []string) (Profile, error) {
 		return p, err
 	}
 	p.ReadRoots = append(slices.Clone(p.ReadRoots), target)
+	// npm loads its bundled CLI and dependencies beside bin/npm-cli.js.
+	// Grant the npm package itself, leaving sibling global packages outside the sandbox.
+	if filepath.Base(target) == "npm-cli.js" && filepath.Base(filepath.Dir(target)) == "bin" {
+		packageRoot := filepath.Dir(filepath.Dir(target))
+		if filepath.Base(packageRoot) == "npm" && !slices.Contains(p.ReadRoots, packageRoot) {
+			p.ReadRoots = append(p.ReadRoots, packageRoot)
+		}
+	}
 	b, _ := json.Marshal(append([]string{target}, command[1:]...))
 	sum := sha256.Sum256(b)
 	p.CommandHash = hex.EncodeToString(sum[:])

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -44,6 +45,100 @@ func TestPlanReviewShowsExactContentAndDecisionControlsAtSmallSizes(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+func TestPlanReviewShowsRejectedDecisionWithoutClosing(t *testing.T) {
+	d := New()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	d.SetScreen(screen)
+	screen.SetSize(100, 24)
+	plan := model.ExecutionPlan{ID: dashboardPlanOne, ProjectID: dashboardProjectOne, PlanDocument: &model.PlanDocument{Path: dashboardReviewPlanPath, Hash: dashboardHashOne}}
+	d.Present(control.Snapshot{
+		"projects":        {record(dashboardProjectOne, model.Project{ID: dashboardProjectOne})},
+		"execution_plans": {record(dashboardPlanOne, plan)},
+	})
+	d.SetCommandHandler(func(_ context.Context, request control.Request) (json.RawMessage, error) {
+		if request.Operation != dashboardPlanReviewOp {
+			t.Errorf("unexpected request: %+v", request)
+		}
+		return nil, errors.New("revision feedback is required")
+	})
+	d.showPlanReview(plan, exactPlanContent, dashboardHashOne, 1)
+	done := make(chan error, 1)
+	go func() { done <- d.Run() }()
+	defer func() { d.Stop(); <-done }()
+	var x, y int
+	d.QueueUpdateDraw(func() { x, y, _, _ = d.planReviewForm.GetButton(2).GetRect() })
+	screen.InjectMouse(x, y, tcell.Button1, tcell.ModNone)
+	screen.InjectMouse(x, y, tcell.ButtonNone, tcell.ModNone)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		text := readDashboardScreenText(d, screen)
+		if strings.Contains(text, "revision feedback is required") {
+			if !strings.Contains(text, exactPlanContent) || !strings.Contains(text, "Request changes") {
+				t.Fatal("supervisor error dismissed the plan review instead of leaving it available for correction")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("mouse click did not show the supervisor's decision error")
+}
+
+func TestPlanReviewApprovalSurvivesBackgroundRunSelection(t *testing.T) {
+	d := New()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	d.SetScreen(screen)
+	screen.SetSize(100, 24)
+	plan := model.ExecutionPlan{ID: dashboardPlanOne, ProjectID: dashboardProjectOne, PlanDocument: &model.PlanDocument{Path: dashboardReviewPlanPath, Hash: dashboardHashOne}}
+	other := model.ExecutionPlan{ID: "other-plan", ProjectID: plan.ProjectID, PlanDocument: &model.PlanDocument{Hash: "other-hash"}}
+	snapshot := control.Snapshot{
+		"projects":        {record(plan.ProjectID, model.Project{ID: plan.ProjectID})},
+		"execution_plans": {record(plan.ID, plan), record(other.ID, other)},
+	}
+	d.Present(snapshot)
+	loading := make(chan struct{})
+	release := make(chan struct{})
+	requests := make(chan control.Request, 1)
+	d.SetCommandHandler(func(ctx context.Context, request control.Request) (json.RawMessage, error) {
+		if request.Operation == "inspect.plan" {
+			close(loading)
+			select {
+			case <-release:
+				return json.Marshal(map[string]string{"hash": dashboardHashOne, "content": exactPlanContent})
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		requests <- request
+		return nil, nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- d.Run() }()
+	defer func() { d.Stop(); <-done }()
+	d.QueueUpdateDraw(d.reviewPlanForm)
+	select {
+	case <-loading:
+	case <-time.After(time.Second):
+		t.Fatal("dashboard did not request the selected plan")
+	}
+	snapshot["sessions"] = []model.Record{record("other-run", model.Attempt{Task: other.ID, ProjectID: other.ProjectID, Role: "plan"})}
+	d.QueueUpdateDraw(func() { d.Present(snapshot) })
+	close(release)
+	deadline := time.Now().Add(time.Second)
+	for !readPlanReviewControlState(d).hasForm {
+		if time.Now().After(deadline) {
+			t.Fatal("background Runs refresh dismissed the pending plan inspection")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	d.QueueUpdateDraw(func() { d.Present(snapshot) })
+	screen.InjectKey(tcell.KeyTab, 0, tcell.ModNone)
+	screen.InjectKey(tcell.KeyEnter, 0, tcell.ModNone)
+	request := receivePlanReviewRequest(t, requests)
+	if request.PlanID != plan.ID || request.ExpectedVersion != 1 || request.ContentHash != dashboardHashOne {
+		t.Fatalf("refresh retargeted the approval: %+v", request)
 	}
 }
 

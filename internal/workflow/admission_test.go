@@ -159,3 +159,29 @@ func TestPrelaunchFailureReleasesReservationWithoutInventingSpend(t *testing.T) 
 		t.Fatalf("unstarted reservation stranded: %+v", report)
 	}
 }
+
+func TestCodingDispatchesWithoutQuotaConfiguration(t *testing.T) {
+	h := newRetryHarness(t)
+	ctx := t.Context()
+	h.project.Policy.Budget = &model.BudgetPolicy{MaxAttempts: 4, MaxRuntimeSeconds: 60, VerificationAttempts: 1, VerificationRuntimeSeconds: 10}
+	record, err := h.engine.Store.Get(ctx, "settings", "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.engine.Store.Put(ctx, "settings", "global", DefaultSettings(), record.Version); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(context.Context, provider.Input, provider.Hooks) (provider.Output, error) {
+			return provider.Output{Text: "Coding result"}, nil
+		})
+	}
+
+	out, err := h.run(ctx)
+	if err != nil {
+		t.Fatalf("Coding without quota settings: %v", err)
+	}
+	if out.Text != "Coding result" {
+		t.Fatalf("unexpected Coding result: %q", out.Text)
+	}
+}

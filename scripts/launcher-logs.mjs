@@ -1,8 +1,12 @@
 import { once } from "node:events";
-import { open } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { localConfiguration } from "./local-supervisor.mjs";
+import { verificationLogPaths } from "./launcher-verification-logs.mjs";
+import { logFormatter } from "./launcher-log-format.mjs";
 
 const prefixLimit = 4 * 1024;
 
@@ -10,12 +14,12 @@ async function write(chunk) {
   if (!process.stdout.write(chunk)) await once(process.stdout, "drain");
 }
 
-async function readLog(path, state, render) {
+async function readLog(path, state, render, flush) {
   let file;
   try {
-    file = await open(path, "r");
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (error.code === "ENOENT") return false;
+    if (["ENOENT", "ELOOP"].includes(error.code)) return false;
     throw error;
   }
   try {
@@ -30,6 +34,7 @@ async function readLog(path, state, render) {
       const { bytesRead } = await file.read(current, 0, current.length, 0);
       if (bytesRead !== current.length || !current.equals(state.prefix)) offset = 0;
     }
+    if (offset === 0) await flush(path, state);
     const buffer = Buffer.alloc(64 * 1024);
     while (offset < stat.size) {
       const { bytesRead } = await file.read(
@@ -42,7 +47,7 @@ async function readLog(path, state, render) {
       if (offset < prefix.length) {
         buffer.copy(prefix, offset, 0, Math.min(bytesRead, prefix.length - offset));
       }
-      await render(path, buffer.subarray(0, bytesRead));
+      await render(path, state, buffer.subarray(0, bytesRead));
       offset += bytesRead;
     }
     state.identity = identity;
@@ -54,20 +59,69 @@ async function readLog(path, state, render) {
   }
 }
 
-export async function logs({ follow = false } = {}) {
+export async function logDirectoryEntries(path) {
+  try {
+    if (!(await lstat(path)).isDirectory()) return [];
+    return (await readdir(path, { withFileTypes: true })).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+async function logPaths(config, reportReadError) {
+  const paths = [config.log, join(config.data, "dashboard.log")];
+  for (const directory of ["launcher", "run-logs"]) {
+    const root = join(config.data, directory);
+    for (const entry of await logDirectoryEntries(root)) {
+      if (entry.isFile() && entry.name.endsWith(".log")) paths.push(join(root, entry.name));
+    }
+  }
+  return [
+    ...paths,
+    ...(await verificationLogPaths(config.data, logDirectoryEntries, reportReadError)),
+  ];
+}
+
+export async function logs({ follow = false, raw = false } = {}) {
   const config = await localConfiguration();
-  const paths = [config.log, join(config.data, "launcher", "whirlwind.log")];
-  const positions = paths.map(() => ({ offset: 0 }));
+  const positions = new Map();
+  const format = logFormatter(process.stdout);
+  const errors = new Map();
+  const reportReadError = (path, error) => {
+    if (error === undefined) {
+      errors.delete(path);
+    } else if (errors.get(path) !== error.message) {
+      console.error(`Cannot read ${relative(config.data, path)}: ${error.message}`);
+      errors.set(path, error.message);
+    }
+  };
   const controller = new AbortController();
   const stop = () => controller.abort();
   let lastPath = "",
     found = false;
-  const render = async (path, chunk) => {
+  const renderRaw = async (path, _state, chunk) => {
     if (lastPath !== path) {
       await write(`\n==> ${relative(config.data, path)} <==\n`);
       lastPath = path;
     }
     await write(chunk);
+  };
+  const render = raw
+    ? renderRaw
+    : async (path, state, chunk) => {
+        const lines = (state.pending + state.decoder.write(chunk)).split("\n");
+        state.pending = lines.pop();
+        if (lines.length)
+          await write(lines.map((line) => format(relative(config.data, path), line)).join(""));
+      };
+  const flush = async (path, state) => {
+    if (raw) return;
+    const line = state.pending + state.decoder.end();
+    state.pending = "";
+    if (line) await write(format(relative(config.data, path), line));
   };
   if (follow) {
     process.on("SIGINT", stop);
@@ -75,8 +129,19 @@ export async function logs({ follow = false } = {}) {
   }
   try {
     do {
-      for (const [index, path] of paths.entries())
-        found = (await readLog(path, positions[index], render)) || found;
+      for (const path of await logPaths(config, reportReadError)) {
+        if (!positions.has(path)) {
+          positions.set(path, { offset: 0, pending: "", decoder: new StringDecoder("utf8") });
+        }
+        try {
+          const state = positions.get(path);
+          found = (await readLog(path, state, render, flush)) || found;
+          if (!follow) await flush(path, state);
+          reportReadError(path);
+        } catch (error) {
+          reportReadError(path, error);
+        }
+      }
       if (!follow || controller.signal.aborted) break;
       try {
         await delay(200, undefined, { signal: controller.signal });
@@ -84,6 +149,7 @@ export async function logs({ follow = false } = {}) {
         if (error.name !== "AbortError") throw error;
       }
     } while (!controller.signal.aborted);
+    for (const [path, state] of positions) await flush(path, state);
     if (!follow && !found) console.error(`No Whirlwind logs found in ${config.data}.`);
     return 0;
   } finally {

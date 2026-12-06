@@ -67,6 +67,13 @@ func TestSeededHumanWorkflowThroughPTY(t *testing.T) {
 		t.Fatalf("seeded terminal failed: %v\n%s\nrequests:\n%s", err, output, requests)
 	}
 	t.Logf("%s", output)
+	actions, err := os.ReadFile(filepath.Join(data, "dashboard.log"))
+	mustSeedTerminal(t, err)
+	for _, want := range []string{"plan.review", `action="approve"`, "failed", "version conflict", "succeeded"} {
+		if !strings.Contains(string(actions), want) {
+			t.Errorf("dashboard log omitted %q", want)
+		}
+	}
 	assertSeededTerminalDecisions(t, s, data, hash)
 	assertTerminalQueueCommands(t, s, data)
 }
@@ -92,6 +99,28 @@ func assertTerminalQueueCommands(t *testing.T, s *store.Store, data string) {
 		}
 	}
 	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureDraftPlan, 3)
+}
+
+func TestInboxMarqueeThroughPTY(t *testing.T) {
+	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
+		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for seeded PTY acceptance")
+	}
+	data := t.TempDir()
+	s := openSeededTerminalStore(t, data)
+	w := workflow.New(s, nil, data)
+	w.PlansRoot = filepath.Join(data, "plans")
+	seedTerminalWorkflow(t, s, w, data)
+	mustSeedTerminal(t, s.Put(context.Background(), "inbox", "marquee-fixture", model.Notification{
+		TaskID: fixtureDraftPlan, Role: "code", Kind: "error", FirstAt: terminalFixtureRunStart,
+		Message: "Marquee fixture " + strings.Repeat("ledger ", 9) + "MARQUEE-END",
+	}, 0))
+	startSeededTerminalControl(t, s, w, data)
+	python, err := exec.LookPath("python3")
+	mustSeedTerminal(t, err)
+	output, err := exec.Command(python, "../../scripts/dashboard-seeded-pty.py", data, "marquee").CombinedOutput()
+	if err != nil {
+		t.Fatalf("seeded marquee terminal failed: %v\n%s", err, output)
+	}
 }
 
 func startSeededTerminalControl(t *testing.T, s *store.Store, w *workflow.Engine, data string) {
@@ -182,7 +211,7 @@ type terminalJournalEntry struct {
 
 func openSeededTerminalStore(t *testing.T, data string) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(data, "whirlwind.db"))
+	s, err := store.Open(store.StateDatabasePath(data))
 	mustSeedTerminal(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 	return s
@@ -203,6 +232,8 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	project := model.Project{ID: fixtureProject, Name: "Terminal Fixture", Path: repo, PolicyHash: hash, Policy: repoPolicy}
 	save("projects", project.ID, project)
 	save("operations", "seeded-ideation", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "complete", StartedAt: terminalFixtureRunStart})
+	save("operations", "fixture-failed-run", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "failed", StartedAt: "2026-01-01T10:01:00Z", Error: "fixture ideation failed"})
+	save("operations", "fixture-no-ideas", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "failed", StartedAt: "2026-01-01T10:02:00Z", FailureKind: model.IdeationNoQualifyingDirection})
 	save("providers", terminalFixtureProvider, model.Provider{ID: terminalFixtureProvider, Kind: "acp", Command: []string{"/usr/bin/true"}})
 	for _, role := range model.AgentRoles() {
 		save("agents", role, model.AgentConfig{Role: role, Chain: []model.AgentChoice{{Provider: terminalFixtureProvider, Model: "fixture-model"}}})

@@ -132,9 +132,6 @@ func (e *Engine) checkPlanApprovalReadiness(ctx context.Context, project model.P
 		}
 	}
 	if ideaID != "" {
-		if err := validatePairCapacity(e.settings(ctx), project); err != nil {
-			return err
-		}
 		if err := validatePlanCommandReferences(project.Policy, plan); err != nil {
 			return err
 		}

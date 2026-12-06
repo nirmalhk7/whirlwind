@@ -126,6 +126,7 @@ func (e *Engine) finishQueuedIdeation(ctx context.Context, id string, failure er
 	if failure != nil {
 		op.Stage, op.Error = "failed", failure.Error()
 		if errors.Is(failure, errIncompleteIdeation) {
+			op.Stage = "complete"
 			op.FailureKind = model.IdeationNoQualifyingDirection
 		}
 		var accepted int

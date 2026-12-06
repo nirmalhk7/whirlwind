@@ -42,7 +42,12 @@ func TestTerminalTailKeysInRealPTY(t *testing.T) {
 		return
 	}
 	path := filepath.Join(t.TempDir(), "run.log")
-	if err := os.WriteFile(path, []byte("SAVED_LOG_LINE\n"), 0600); err != nil {
+	const saved = "2026-01-01T10:00:00Z run=fixture seq=1 stype=session/update " +
+		"data={\"params\":{\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"read-1\",\"status\":\"completed\",\"_meta\":{\"text\":\"YAML_PAYLOAD_MARKER\"},\"rawOutput\":\"RAW_OUTPUT_MARKER\"}}}\n" +
+		"2026-01-01T10:00:00Z run=fixture stype=run/details " +
+		"data={\"run\":{\"status\":\"cancelled\",\"role\":\"code\",\"plan_id\":\"plan-1\"},\"task\":{\"stage\":\"paused\",\"plan_version\":3,\"plan_document\":{\"content\":\"FULL_PLAN_MARKER\"}},\"questions\":[]}\n" +
+		"2026-01-01T10:00:00Z run=fixture seq=2 stype=prompt message=\"SAVED_LOG_LINE\"\n"
+	if err := os.WriteFile(path, []byte(saved), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)

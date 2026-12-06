@@ -16,6 +16,7 @@ ESCAPE = b"\x1b"
 DOWN = b"\x1bOB"
 F6 = b"\x1b[17~"
 TIMEOUT = 12
+TERMINAL_COLUMNS = 150
 
 
 def checked_wait(session, predicate, description):
@@ -32,11 +33,11 @@ TERMINAL_TOKEN = re.compile(
 
 
 def terminal_text(output):
-    """Reconstruct visible ASCII text from tcell's positioned redraws."""
-    rows, columns = 32, 112
+    """Reconstruct visible text from tcell's positioned redraws."""
+    rows, columns = 32, TERMINAL_COLUMNS
     screen = [[" "] * columns for _ in range(rows)]
     row, col = 0, 0
-    for token in TERMINAL_TOKEN.findall(output.decode("ascii", errors="replace")):
+    for token in TERMINAL_TOKEN.findall(output.decode("utf-8", errors="replace")):
         if token.startswith("\x1b["):
             params, action = token[2:-1], token[-1]
             if action in "Hf":
@@ -129,6 +130,34 @@ def idea(session):
     step(session, b"v", b"Saved idea and provenance")
 
 
+def find_inbox_row(session, title, status=None):
+    lines = terminal_text(session.output).splitlines()
+    if "Inbox" not in lines[0] or "Projects" not in lines[0]:
+        return None
+    for index, line in enumerate(lines[1:]):
+        # tcell can render a middle dot using the VT100 graphics character set.
+        fields = line.replace(" o ", " · ")
+        if title in fields and (status is None or f" · {status} · " in fields):
+            return fields.index(title) + 1, index + 2
+    return None
+
+
+def inbox_row_click(session, title, status=None):
+    def find():
+        return find_inbox_row(session, title, status)
+
+    def rendered():
+        if find() is None:
+            return False
+        # A moved row can appear twice in a partially received redraw.
+        offset = len(session.output)
+        return session.read_available(0.15) and offset == len(session.output)
+
+    checked_wait(session, rendered, f"Inbox row {title!r}")
+    column, row = find()
+    return f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m".encode("ascii")
+
+
 def select_plan(session, offset, title, *, expected_title=None, keep_open=False):
     step(session, b"t", b"Enter to inspect")
     if expected_title is not None:
@@ -160,8 +189,18 @@ def initial_session(session, data):
         close_modal(session)
     finally:
         (data / "block-snapshot-release").touch()
-    send(session, b"\t\t\t")
-    idea(session)
+    see(session, b"fixture-failed-run")
+    if any(run in terminal_text(session.output) for run in ("seeded-ideation", "fixture-no-ideas")):
+        raise AssertionError("successful or no-ideas ideation is visible in Runs")
+    send(session, b"\t\t")
+    step(session, ENTER, b"Run error: fixture ideation failed")
+    close_modal(session)
+    send(session, b"\t")
+    step(
+        session,
+        inbox_row_click(session, "Draft export idea", "draft"),
+        b"Saved idea and provenance",
+    )
     decision(
         session,
         data,
@@ -179,18 +218,43 @@ def initial_session(session, data):
     see(session, b"sandbox recovery status unverified")
     idea(session)
     decision(session, data, "idea.approve", 1, b"\t" * 5 + ENTER)
-    see(session, b"approved")
-    step(session, DOWN + b"v", b"Cancel planning")
-    decision(session, data, "planner.cancel", 1, ENTER)
-    see(session, b"decision saved by supervisor")
+    checked_wait(
+        session,
+        lambda: find_inbox_row(session, "Draft advanced elsewhere", "approved") is not None,
+        "draft approval reflected in Inbox",
+    )
+    step(
+        session, inbox_row_click(session, "Active planning idea", "in_process"), b"Cancel planning"
+    )
+    decision(session, data, "planner.cancel", 1, b"\t" + ENTER)
+    checked_wait(
+        session,
+        lambda: find_inbox_row(session, "Active planning idea", "error") is not None,
+        "planning cancellation reflected in Inbox",
+    )
 
-    step(session, DOWN + b"v", b"Decline fixture proposal")
+    step(
+        session,
+        inbox_row_click(session, "Decline fixture proposal", "draft"),
+        b"Saved idea and provenance",
+    )
     step(session, b"\t" * 6 + ENTER, b"Reason")
     decision(session, data, "idea.archive", 1, b"Outside this smoke test\t" + ENTER)
     see(session, b"decision saved by supervisor")
+    checked_wait(
+        session,
+        lambda: "Decline fixture proposal" not in terminal_text(session.output),
+        "archived idea removed from Inbox",
+    )
 
-    select_plan(session, 1, b"State: plan_approval")
-    open_plan_review(session, b"Verify fixture output")
+    see(session, b"Awaiting approval")
+    step(
+        session,
+        inbox_row_click(session, "Verify fixture output", "Awaiting approval"),
+        b"Plan review",
+    )
+    see(session, b"Request changes")
+    see(session, b"Verify fixture output")
     see(session, b"whirlwind-plan-", send(session, F6 + b"v"), raw=True)
     decision(
         session,
@@ -251,7 +315,12 @@ def reopened_session(session, data):
     select_plan(session, 4, b"Reject fixture plan")
     open_plan_review(session, b"Reject fixture plan")
     decision(session, data, "plan.review", 2, b"\t" * 3 + ENTER)
-    see(session, b"decision saved by supervisor")
+    checked_wait(
+        session,
+        lambda: "Inbox" in terminal_text(session.output).splitlines()[0]
+        and "Reject fixture plan" not in terminal_text(session.output),
+        "rejected plan removed from Inbox",
+    )
     quit_session(session)
 
 
@@ -286,11 +355,26 @@ def fixture_environment(data):
     return env
 
 
+def marquee_session(session):
+    see(session, b"Marquee fixture")
+    if "MARQUEE-END" in terminal_text(session.output):
+        raise AssertionError("fixture title fits before marquee scrolls")
+    see(session, b"MARQUEE-END")
+    quit_session(session)
+
+
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
+    if sys.argv[2:] == ["marquee"]:
+        session = PTYSession(env, columns=TERMINAL_COLUMNS)
+        try:
+            marquee_session(session)
+        finally:
+            session.close()
+        return
     for drive in (initial_session, reopened_session):
-        session = PTYSession(env)
+        session = PTYSession(env, columns=TERMINAL_COLUMNS)
         try:
             drive(session, data)
         finally:

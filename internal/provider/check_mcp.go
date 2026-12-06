@@ -172,7 +172,11 @@ func (s *providerSession) configureCheckMCP(profile *execution.Profile, resource
 	profile.ReadRoots = append(profile.ReadRoots, script)
 	profile.MCPBroker = &execution.MCPBroker{ID: checkMCPBrokerID, SocketPath: resources.socket, Host: "whirlwind-mcp.openshell.internal", Path: "/mcp"}
 	profile.MCPBrokerToken = resources.token
-	s.checkServers = []any{map[string]any{"name": "whirlwind_checks", "command": "node", "args": []string{script, checkMCPBrokerID}, "env": []any{}}}
+	environment := []map[string]string{}
+	if execution.IsNonoLauncher(profile.Launcher) {
+		environment = append(environment, map[string]string{"name": "OPENSSL_CONF", "value": "/dev/null"})
+	}
+	s.checkServers = []any{map[string]any{"name": "whirlwind_checks", "command": "node", "args": []string{script, checkMCPBrokerID}, "env": environment}}
 	return nil
 }
 

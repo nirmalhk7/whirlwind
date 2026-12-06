@@ -116,7 +116,7 @@ func scheduledRetryAllowed(data []byte, recovered bool) bool {
 
 func (e *Engine) runDailyAttempt(ctx context.Context, p model.Project, day, key string) error {
 	if err := e.Ideate(ctx, p, day); err != nil {
-		if errors.Is(err, ErrProjectPaused) || errors.Is(err, context.Canceled) {
+		if errors.Is(err, errIncompleteIdeation) || errors.Is(err, ErrProjectPaused) || errors.Is(err, context.Canceled) {
 			return nil
 		}
 		var setup *setupFailure

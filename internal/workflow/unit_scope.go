@@ -35,7 +35,7 @@ func validateUnitPath(p model.Policy, path string) error {
 	if _, err := filepath.Match(path, "scope-probe"); err != nil {
 		return fmt.Errorf("invalid glob: %w", err)
 	}
-	if !policy.AllowedPath(p, path) || !unitScopeContained(p, path) {
+	if !policy.AllowedPath(p, path) || !unitScopeContained(p, path) || overlapsBlockedScope(p, path) {
 		return fmt.Errorf("scope exceeds project policy")
 	}
 	return nil
@@ -53,4 +53,9 @@ func unitScopeContained(p model.Policy, path string) bool {
 		}
 	}
 	return false
+}
+
+// A wildcard write grant must stay outside every blocked subtree.
+func overlapsBlockedScope(p model.Policy, path string) bool {
+	return strings.ContainsAny(path, "*?[") && len(p.BlockedPaths) > 0 && scopesOverlap([]string{path}, p.BlockedPaths)
 }

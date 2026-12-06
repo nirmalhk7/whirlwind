@@ -7,7 +7,7 @@ import (
 	"whirlwind/internal/store"
 )
 
-func (doc *Document) apply(change store.Change) error {
+func (doc *Document) apply(change store.Change, bindings map[string]model.ProjectStatus) error {
 	data, err := json.Marshal(change.Value)
 	if err != nil {
 		return err
@@ -25,6 +25,8 @@ func (doc *Document) apply(change store.Change) error {
 		if err = json.Unmarshal(data, &value); err == nil {
 			doc.setProvider(project(value))
 		}
+	case model.ProjectPolicyResource:
+		err = doc.storeApprovedPolicy(change.ID, data, bindings)
 	}
 	return err
 }

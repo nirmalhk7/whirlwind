@@ -1,5 +1,7 @@
 package model
 
+const ProjectPolicyResource = "project_policy_documents"
+
 type Project struct {
 	OfflineQualification *OfflineDockerQualification `json:"offline_qualification,omitempty"`
 	Status               string                      `json:"status,omitempty"`
@@ -25,6 +27,7 @@ type OfflineDockerQualification struct {
 }
 
 type ProjectPolicyDocument struct {
-	ProjectID string `json:"project_id"`
-	Content   string `json:"content"`
+	ProjectID      string `json:"project_id"`
+	Content        string `json:"content"`
+	ApprovedSHA256 string `json:"approved_sha256,omitempty"`
 }

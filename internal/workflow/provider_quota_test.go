@@ -146,3 +146,39 @@ func TestQuotaRefreshUsesEngineStandaloneRegistry(t *testing.T) {
 		t.Fatalf("quota refresh registry=%q, want engine registry %q", reader.supervisorDir, want)
 	}
 }
+
+type freshQuotaSnapshotAdapter struct{ recoveredQuotaAdapter }
+
+func (freshQuotaSnapshotAdapter) ReadQuotaSnapshot(context.Context, string) (*model.QuotaSnapshot, error) {
+	used := 25.0
+	return &model.QuotaSnapshot{ObservedAt: time.Now().UTC().Format(time.RFC3339Nano), Windows: []model.QuotaWindow{{UsedPercent: &used}}}, nil
+}
+
+func TestConfiguredCodexACPAdmitsCodingUsingFreshQuota(t *testing.T) {
+	e, task, cwd := testEngine(t)
+	ctx := t.Context()
+	source := model.Provider{ID: "codex-acp", Kind: "acp", ACPProfile: "codex", Available: true, Quota: "unknown", Capabilities: []string{"code"}}
+	if err := e.Store.Put(ctx, "providers", source.ID, source, 0); err != nil {
+		t.Fatal(err)
+	}
+	record, err := e.Store.Get(ctx, "settings", "global")
+	requireWorkflowSuccess(t, err)
+	settings := e.settings(ctx)
+	settings.Admission.Pools[source.ID] = model.QuotaReserve{MinRemainingPercent: 10, MaxAgeSeconds: 900}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "settings", "global", settings, record.Version))
+	putFixtureAgent(t, e.Store, "code", model.AgentConfig{Role: "code", Chain: []model.AgentChoice{{Provider: source.ID, Model: "fixture"}}})
+	e.Adapter = func(model.Provider) provider.Adapter { return freshQuotaSnapshotAdapter{} }
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	out, err := e.agent(ctx, project, task, provider.Input{CWD: cwd, Role: "code", Prompt: "work"})
+	if err != nil || out.Text != "recovered" {
+		t.Fatalf("Codex ACP did not admit Coding with 75%% remaining: %+v %v", out, err)
+	}
+	saved, err := e.Store.Get(ctx, "quota_snapshots", source.ID)
+	requireWorkflowSuccess(t, err)
+	snapshot, err := store.Decode[model.QuotaSnapshot](saved)
+	requireWorkflowSuccess(t, err)
+	if len(snapshot.Windows) != 1 || snapshot.Windows[0].UsedPercent == nil || *snapshot.Windows[0].UsedPercent != 25 {
+		t.Fatalf("expected a fresh saved quota reading: %+v", snapshot)
+	}
+}

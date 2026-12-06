@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"whirlwind/internal/control"
@@ -15,7 +16,9 @@ type localCommandExecutor struct {
 	shutdown context.CancelFunc
 }
 
-func (e localCommandExecutor) Execute(ctx context.Context, request control.Request) (any, error) {
+func (e localCommandExecutor) Execute(ctx context.Context, request control.Request) (_ any, err error) {
+	trace := control.TraceCommand(log.Default(), request)
+	defer func() { trace(err) }()
 	if request.Operation == "supervisor.stop" {
 		if e.shutdown == nil {
 			return nil, errors.New("supervisor shutdown unavailable")

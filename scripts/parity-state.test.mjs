@@ -8,10 +8,7 @@ test("parity launcher isolates new supervisor state without changing explicit ov
   const previous = process.env.WHIRLWIND_DATA_DIR;
   try {
     delete process.env.WHIRLWIND_DATA_DIR;
-    assert.equal(
-      (await localConfiguration()).data,
-      join(homedir(), ".local/share/whirlwind/parity-v1"),
-    );
+    assert.equal((await localConfiguration()).data, join(homedir(), ".whirlwind"));
     process.env.WHIRLWIND_DATA_DIR = "/tmp/whirlwind-explicit-state";
     assert.equal((await localConfiguration()).data, "/tmp/whirlwind-explicit-state");
   } finally {

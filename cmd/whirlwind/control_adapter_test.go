@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +18,34 @@ import (
 	"whirlwind/internal/store"
 	"whirlwind/internal/workflow"
 )
+
+func TestSupervisorLogsDecisionStartAndServerRejection(t *testing.T) {
+	var logOutput bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logOutput)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	database, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	executor := localCommandExecutor{api: httpapi.New(database, nil, "")}
+	_, err = executor.Execute(t.Context(), control.Request{
+		Operation: "plan.review", PlanID: "test-plan", RequestID: "review-1",
+		Payload: json.RawMessage(`{"action":"approve","feedback":"private feedback"}`),
+	})
+	if err == nil {
+		t.Fatal("invalid approval unexpectedly succeeded")
+	}
+	for _, want := range []string{"started", "failed", "plan.review", "test-plan", "review-1", "approve", err.Error()} {
+		if !strings.Contains(logOutput.String(), want) {
+			t.Errorf("missing %q from command log: %q", want, logOutput.String())
+		}
+	}
+	if strings.Contains(logOutput.String(), "private feedback") {
+		t.Fatal("command log copied the request payload")
+	}
+}
 
 func TestFinalizationInspectionForwardsDiffOffset(t *testing.T) {
 	database, err := store.Open(filepath.Join(t.TempDir(), "state.db"))

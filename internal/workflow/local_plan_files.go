@@ -21,7 +21,8 @@ func localPlanHash(content string) string {
 }
 
 func (e *Engine) localPlanLocation(task model.ExecutionPlan) (string, string, error) {
-	if !localPlanID(task.ProjectID) || !localPlanID(task.ID) || task.PlanVersion < 1 {
+	projectID := task.ProjectID
+	if !(localPlanID(projectID) || model.ValidProjectID(projectID)) || !localPlanID(task.ID) || task.PlanVersion < 1 {
 		return "", "", errors.New("local plans require safe task/project IDs and a positive version")
 	}
 	root := e.PlansRoot

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,9 +62,17 @@ func TestPreparedDefaultConfigurationRunsActualGitleaks(t *testing.T) {
 	manifest.Quality = &snapshot
 	argv := []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}
 	manifest.Commands = []JobCommand{{Name: "quality", Mode: "autofix", Command: argv, ReportFormat: "sarif", TimeoutSeconds: 60}}
-	seedNativeQltyTools(t, manifest, "")
+	manifest.Commands = append(manifest.Commands, JobCommand{Name: "quality-confirmation", Mode: "verify", Command: []string{"qlty", "check", "--all", "--no-fix", "--no-progress", "--sarif"}, ReportFormat: "sarif", TimeoutSeconds: 60})
+	tools := provisionNativeQltyTools(t, manifest, "")
+	scanner := filepath.Join(tools, "gitleaks", nativeGitleaksPackage, "gitleaks")
+	requireVerificationSuccess(t, os.Chmod(scanner, 0755))
+	restricted := filepath.Join(t.TempDir(), "verification-with-private-umask")
+	requireVerificationSuccess(t, os.WriteFile(restricted, []byte("#!/bin/sh\numask 077\nexec "+strconv.Quote(binary)+"\n"), 0700))
+	binary = restricted
+	manifest.SetupQltyTools, err = FreezeSetupQltyTools(tools)
+	requireVerificationSuccess(t, err)
 	report, err = RunLocalJob(context.Background(), binary, manifest, nil)
-	if err != nil || report.Passed || len(report.Results) != 1 || report.Results[0].Status != "fail" {
+	if err != nil || report.Passed || len(report.Results) != 2 || report.Results[0].Status != "fail" || report.Results[1].Status != "fail" {
 		failNativeQltyJob(t, manifest, "default scanners did not report intentional canaries", report, err)
 	}
 	output, _, err := ReadJobStreams(manifest.Root, 0)
@@ -74,6 +83,10 @@ func TestPreparedDefaultConfigurationRunsActualGitleaks(t *testing.T) {
 	manifest.JobID, manifest.OperationID = "candidate", "candidate"
 	manifest.Root = filepath.Join(root, "jobs", manifest.JobID)
 	manifest.Quality = &qualifiedSnapshot
+	manifest.SetupQltyTools = nil
+	manifest.Commands = manifest.Commands[:1]
+	manifest.Commands[0].Mode = "verify"
+	manifest.Commands[0].Command = []string{"qlty", "check", "--all", "--no-fix", "--no-progress", "--sarif"}
 	candidateReport, candidateErr := RunLocalJob(context.Background(), binary, manifest, nil)
 	if candidateErr != nil || candidateReport.Passed || len(candidateReport.Results) != 1 || candidateReport.Results[0].Status != "fail" ||
 		!model.SameQualityIdentity(report.QualityIdentity, candidateReport.QualityIdentity) {
@@ -94,6 +107,15 @@ func TestPreparedDefaultConfigurationRunsActualGitleaks(t *testing.T) {
 // without inherited credentials. The verifier subsequently runs the actual
 // scan offline and freezes its observed plugin catalog and runtime identity.
 func seedNativeQltyTools(t *testing.T, manifest JobManifest, localTool string) {
+	t.Helper()
+	tools := provisionNativeQltyTools(t, manifest, localTool)
+	digest, err := hashQualityTree(tools)
+	requireVerificationSuccess(t, err)
+	target := filepath.Join(manifest.Root, "runtime", manifest.Commands[0].Name, "home", ".qlty", "cache", "tools")
+	requireVerificationSuccess(t, copyApprovedQualityTree(t.Context(), tools, target, digest))
+}
+
+func provisionNativeQltyTools(t *testing.T, manifest JobManifest, localTool string) string {
 	t.Helper()
 	home, repo := t.TempDir(), t.TempDir()
 	tools := filepath.Join(home, ".qlty", "cache", "tools")
@@ -137,10 +159,7 @@ func seedNativeQltyTools(t *testing.T, manifest JobManifest, localTool string) {
 	if hash != nativeGitleaksDarwinARM64 {
 		t.Fatalf("Gitleaks does not match the official macOS ARM64 release: %s", hash)
 	}
-	digest, err := hashQualityTree(tools)
-	requireVerificationSuccess(t, err)
-	target := filepath.Join(manifest.Root, "runtime", manifest.Commands[0].Name, "home", ".qlty", "cache", "tools")
-	requireVerificationSuccess(t, copyApprovedQualityTree(t.Context(), tools, target, digest))
+	return tools
 }
 
 func failNativeQltyJob(t *testing.T, manifest JobManifest, reason string, report JobReport, err error) {

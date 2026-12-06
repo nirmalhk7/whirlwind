@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,7 +51,20 @@ func TestProjectSetupRunsHumanCommandsBeforeReadiness(t *testing.T) {
 			if failing {
 				command = "/usr/bin/false"
 			}
-			configuration := "checks:\n  - name: first\n    command: [" + command + "]\n    timeout_seconds: 10\n  - name: later\n    command: [/usr/bin/true]\n    timeout_seconds: 10\nallowed_paths: ['**']\nrisk_rules:\n  - level: low\n    paths: ['**']\n"
+			input := filepath.Join(t.TempDir(), "operator-input")
+			requireWorkflowSuccess(t, os.WriteFile(input, []byte("local"), 0600))
+			configuration := fmt.Sprintf(`checks:
+  - name: first
+    command: [%q]
+    timeout_seconds: 10
+  - name: later
+    command: [/bin/sh, -c, 'test . -ef "$1" && cat "$2" > setup-output', check, %q, %q]
+    timeout_seconds: 10
+allowed_paths: ['**']
+risk_rules:
+  - level: low
+    paths: ['**']
+`, command, repository, input)
 			commitSetupFixturePolicy(t, repository, configuration)
 			project, err := e.Project(context.Background(), "p")
 			requireWorkflowSuccess(t, err)
@@ -64,6 +78,11 @@ func TestProjectSetupRunsHumanCommandsBeforeReadiness(t *testing.T) {
 			runner.dispatchProjectSetup(context.Background())
 			e.background.Wait()
 			version := assertHumanSetupOutcome(t, e, id, failing)
+			output, err := os.ReadFile(filepath.Join(repository, "setup-output"))
+			requireWorkflowSuccess(t, err)
+			if string(output) != "local" {
+				t.Fatalf("project check output = %q, want local", output)
+			}
 			requireWorkflowSuccess(t, runner.runProjectSetup(context.Background(), id))
 			again, err := e.Store.Get(context.Background(), "operations", id)
 			requireWorkflowSuccess(t, err)

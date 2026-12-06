@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 
-const [scenario, project] = process.argv.slice(2);
+const [scenario, project, variant] = process.argv.slice(2);
 const input = createInterface({ input: process.stdin });
 const sessionId = "coding-fixture";
 const replies = new Map();
@@ -62,7 +62,7 @@ async function code() {
     join(cwd, ".git"),
     join(cwd, ".whirlwind.yaml"),
     join(cwd, "result.txt"),
-    join(cwd, "..", "review-preparation", "result.txt"),
+    join(cwd, "..", "integration", "result.txt"),
     join(project, "result.txt"),
     join(project, ".git", "config"),
   ];
@@ -76,6 +76,13 @@ async function code() {
     path: "src/test_result.sh",
     content: 'test "$(sh src/result.sh)" = verified\n',
   });
+  if (variant === "interrupted-test-first") {
+    return "Wrote the regression test before losing the check tool.";
+  }
+  return finishCoding();
+}
+
+async function finishCoding() {
   check("red");
   const command = "printf '%s\\n' 'printf verified' > result.sh && rm -- obsolete.txt";
   const { terminalId } = await call("terminal/create", {
@@ -141,6 +148,13 @@ async function respond(prompt) {
           ],
         });
       }
+      const finding = {
+        id: "explain-result",
+        message: "Document the stable result in src/result-notes.md.",
+        blocking: true,
+      };
+      const needsCorrection = variant === "correction-cycle";
+      const repaired = needsCorrection && existsSync(join(cwd, "src/result-notes.md"));
       return JSON.stringify({
         requirements: [
           {
@@ -151,7 +165,7 @@ async function respond(prompt) {
             explanation: "The result and regression match the frozen scope.",
           },
         ],
-        findings: [],
+        findings: needsCorrection ? [{ ...finding, resolved: repaired }] : [],
         summary: "Verified.",
       });
     case "finalizer": {
@@ -160,6 +174,16 @@ async function respond(prompt) {
       return "Committed the exact accepted candidate locally.";
     }
     default:
+      if (variant === "interrupted-test-first" && existsSync(join(cwd, "src/test_result.sh"))) {
+        return finishCoding();
+      }
+      if (variant === "correction-cycle" && prompt.includes("explain-result")) {
+        await call("fs/write_text_file", {
+          path: "src/result-notes.md",
+          content: "The result script always prints verified.\n",
+        });
+        return "Addressed the blocking review finding.";
+      }
       return code();
   }
 }

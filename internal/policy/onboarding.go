@@ -57,7 +57,7 @@ func readEmptyDraft(path string, loadErr error) ([]byte, error) {
 }
 
 func emptyDraft(draft model.Policy) bool {
-	selectors := len(draft.Checks)+len(draft.AllowedPaths)+len(draft.RiskRules)+len(draft.Commands)+len(draft.Providers) == 0
+	selectors := len(draft.Checks)+len(draft.AllowedPaths)+len(draft.BlockedPaths)+len(draft.RiskRules)+len(draft.Commands)+len(draft.Providers) == 0
 	budgets := draft.RunTimeoutSeconds == 0 && draft.GlobalSlots == 0 && draft.ProjectSlots == 0
 	return selectors && budgets && draft.Embeddings == nil
 }

@@ -2,7 +2,7 @@ package dashboard
 
 func (d *Dashboard) chooseDirection() {
 	if len(d.directionRows) == 0 {
-		d.status.SetText("Whirlwind | no directions awaiting approval for this project")
+		d.status.SetText("Whirlwind | no directions awaiting approval")
 		return
 	}
 	d.modal = d.directions

@@ -38,7 +38,7 @@ func TestSelectedRunHighlightsBothLinesAfterScrolling(t *testing.T) {
 	screen := dashboardScreen(t, d)
 	snapshot := control.Snapshot{}
 	for i := 0; i < 20; i++ {
-		snapshot["sessions"] = append(snapshot["sessions"], record(store.ID(), model.Attempt{Role: "ideate", Model: "model"}))
+		snapshot["sessions"] = append(snapshot["sessions"], record(store.ID(), model.Attempt{Role: "ideate", Model: "model", Status: "running"}))
 	}
 	d.Present(snapshot)
 	d.runs.SetCurrentItem(19)
@@ -117,18 +117,14 @@ func TestAllKeyboardInstructionsCanOpenAndClose(t *testing.T) {
 	}
 }
 
-func TestFooterKeepsKeyboardHelpAfterStatusUpdates(t *testing.T) {
+func TestStatusUpdateStaysOnLastRow(t *testing.T) {
 	d := New()
 	screen := dashboardScreen(t, d)
 	d.status.SetText(d.supervisorStatus(control.Snapshot{"supervisor": {record("local", map[string]bool{"online": true})}}))
 	d.ForceDraw()
 	rows := strings.Split(strings.TrimSuffix(screenText(screen), "\n"), "\n")
-	_, statusRow, _, _ := d.status.GetRect()
-	footer := strings.Join(rows[statusRow:], "\n")
-	for _, want := range []string{"connected", "Tab", "quit", "v/click rationale", "logs", "retry failed", "plan review"} {
-		if !strings.Contains(footer, want) {
-			t.Errorf("footer missing %s: %s", want, footer)
-		}
+	if last := rows[len(rows)-1]; !strings.Contains(last, "local supervisor connected") {
+		t.Errorf("last row missing updated status: %s", last)
 	}
 }
 
@@ -182,7 +178,7 @@ func seedSavedRunLogs(t *testing.T) control.Snapshot {
 	ctx := context.Background()
 	snapshot := control.Snapshot{}
 	for _, id := range []string{"first", "second"} {
-		attempt := model.Attempt{AttemptID: id, Role: "ideate", Model: id, StartedAt: "2026-11-09T10:00:00Z"}
+		attempt := model.Attempt{AttemptID: id, Role: "ideate", Model: id, Status: "failed", StartedAt: "2026-11-09T10:00:00Z"}
 		if err := database.Put(ctx, "sessions", id, attempt, 0); err != nil {
 			t.Fatal(err)
 		}

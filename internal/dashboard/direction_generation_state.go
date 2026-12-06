@@ -20,7 +20,7 @@ func directionGenerationState(records, inbox []model.Record, projects []model.Pr
 		state.current = &state.generations[0]
 	}
 	paused, pauseRecord, ok := latestPausedIdeation(inbox, projects, projectID)
-	if pauseIsNewer(ok, pauseRecord, state.current) {
+	if pauseIsNewer(ok, pauseRecord, state.current) && savedIdeationPauseReason(paused.Message) != "Discovery deferred while selected tasks are running" {
 		state.paused = &paused
 		setPausedGenerationMarker(&state, paused)
 		return state, nil
@@ -40,6 +40,9 @@ func setPausedGenerationMarker(state *directionGenerationView, paused model.Noti
 		state.marker = "Latest generation incomplete · 0/4 categories recorded · no new directions"
 	case state.current == nil:
 		state.marker = "Latest ideation paused · proposal count unknown"
+		if reason := savedIdeationPauseReason(paused.Message); reason != "" {
+			state.marker = "Latest ideation paused · " + reason
+		}
 	case state.current.legacy:
 		state.marker = "Legacy directions · generation unknown · latest attempt paused"
 	case !state.current.complete:
@@ -47,6 +50,11 @@ func setPausedGenerationMarker(state *directionGenerationView, paused model.Noti
 	default:
 		state.marker = "Latest attempt paused · showing last saved complete generation"
 	}
+}
+
+func savedIdeationPauseReason(message string) string {
+	_, reason, _ := strings.Cut(message, "; retry or update the Ideation ACP queue: ")
+	return strings.Join(strings.Fields(reason), " ")
 }
 
 func currentGenerationMarker(current *directionGeneration, count int) string {

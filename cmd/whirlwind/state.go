@@ -30,7 +30,7 @@ func (c config) openState() (s *store.Store, lock *os.File, err error) {
 			_ = lock.Close()
 		}
 	}()
-	s, err = store.Open(filepath.Join(c.data, "whirlwind.db"))
+	s, err = store.Open(store.StateDatabasePath(c.data))
 	if err != nil {
 		return nil, lock, err
 	}
@@ -55,6 +55,9 @@ func (c config) initialize(ctx context.Context, s *store.Store) error {
 		return err
 	}
 	if err := s.RecoverInterrupted(ctx, "startup"); err != nil {
+		return err
+	}
+	if err := c.releaseStoppedRunnerSlots(ctx, s); err != nil {
 		return err
 	}
 	_ = s.Notify(ctx, "", "startup", "Whirlwind started; interrupted sessions require fresh lease before resumption")

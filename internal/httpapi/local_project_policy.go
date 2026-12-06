@@ -55,6 +55,9 @@ func (s *Server) savePolicyApproval(ctx context.Context, preview localPolicyPrev
 	if err != nil {
 		return err
 	}
+	if s.Store.Source != nil {
+		document.ApprovedSHA256 = preview.Hash
+	}
 	if err := s.Store.Put(ctx, policy.ManagedPolicyResource, project.ID, document, version); err != nil {
 		return err
 	}

@@ -8,6 +8,8 @@ import (
 	"sort"
 
 	"golang.org/x/sys/unix"
+
+	"whirlwind/internal/store"
 )
 
 type stateUsage struct {
@@ -106,7 +108,8 @@ func measureStateEntry(ctx context.Context, parent *os.File, name string, usage 
 
 func stateRetentionReason(name string) string {
 	switch name {
-	case stateDatabase, stateDatabase + "-wal", stateDatabase + "-shm", stateDatabase + "-journal":
+	case stateDatabase, stateDatabase + "-wal", stateDatabase + "-shm", stateDatabase + "-journal",
+		store.StateDatabaseName, store.StateDatabaseName + "-wal", store.StateDatabaseName + "-shm", store.StateDatabaseName + "-journal":
 		return "SQLite state and journals can contain active work, approvals, budget records, and evidence."
 	case parityStateMarker, inspectionOnlyMarker, snapshotParityMarker, snapshotManifest, recoveryReportName:
 		return "State identity, backup integrity, or startup guard."

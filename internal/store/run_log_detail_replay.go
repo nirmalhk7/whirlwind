@@ -5,14 +5,28 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
+
+	"whirlwind/internal/runlog"
 )
+
+// RunLogDetailsSummary reads a saved details payload in either format.
+func RunLogDetailsSummary(payload string) (string, bool) {
+	if legacy, ok := strings.CutPrefix(payload, "data="); ok {
+		if !json.Valid([]byte(legacy)) {
+			return "", false
+		}
+		return runlog.FormatDetails([]byte(legacy)), true
+	}
+	return payload, runlog.ValidDetails([]byte(payload))
+}
 
 func persistedRunLogDetails(line []byte) ([]byte, bool) {
 	prefix, fields, ok := bytes.Cut(line, []byte(" stype="))
 	if !ok || bytes.Contains(prefix, []byte(" seq=")) {
 		return nil, false
 	}
-	body, ok := bytes.CutPrefix(fields, []byte("run/details data="))
+	body, ok := bytes.CutPrefix(fields, []byte("run/details "))
 	return bytes.TrimSuffix(body, []byte("\n")), ok
 }
 
@@ -25,10 +39,14 @@ func (writer *runLogReplayWriter) nextLine() ([]byte, error) {
 		if details && err == io.EOF {
 			return nil, writer.repairDetailsTail(start)
 		}
-		if !details || !json.Valid(body) {
+		if !details {
 			return line, err
 		}
-		writer.state.detailsHash = runLogDetailsHash(body)
+		summary, ok := RunLogDetailsSummary(string(body))
+		if !ok {
+			return line, err
+		}
+		writer.state.detailsHash = runLogDetailsHash([]byte(summary))
 		writer.state.detailsDirty = true
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"os"
 	"time"
 
-	"whirlwind/internal/model"
 	"whirlwind/internal/runlog"
 )
 
@@ -59,15 +58,19 @@ func (state *persistedRunLog) append(ctx context.Context, writer io.Writer, deta
 }
 
 func (state *persistedRunLog) appendDetails(writer io.Writer, body []byte) error {
-	if len(body) == 0 || runLogDetailsHash(body) == state.detailsHash {
+	if len(body) == 0 {
 		return nil
 	}
-	event := model.AttemptEvent{AttemptID: state.feed.id, Kind: "run/details", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	var detailsWriter runlog.Writer
-	if err := detailsWriter.Write(writer, runlog.Record{Event: event, Body: body}); err != nil {
+	payload := runlog.FormatDetails(body)
+	hash := runLogDetailsHash([]byte(payload))
+	if hash == state.detailsHash {
+		return nil
+	}
+	timestamp := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := fmt.Fprintf(writer, "%s run=%s stype=run/details %s\n", timestamp, state.feed.id, payload); err != nil {
 		return err
 	}
-	state.detailsHash, state.detailsDirty = runLogDetailsHash(body), true
+	state.detailsHash, state.detailsDirty = hash, true
 	return nil
 }
 

@@ -27,6 +27,18 @@ func Root(ctx context.Context, path string) (string, error) {
 }
 
 func Load(ctx context.Context, name, inputPath string) (model.Project, error) {
+	return load(ctx, name, inputPath, localProjectPolicy)
+}
+
+// LoadWithExternalPolicy reads Git metadata for a checkout whose rules come
+// from the operator's settings.
+func LoadWithExternalPolicy(ctx context.Context, name, inputPath string) (model.Project, error) {
+	return load(ctx, name, inputPath, func(string) (model.Policy, string, error) {
+		return model.Policy{}, "", nil
+	})
+}
+
+func load(ctx context.Context, name, inputPath string, readPolicy func(string) (model.Policy, string, error)) (model.Project, error) {
 	if strings.TrimSpace(name) == "" {
 		return model.Project{}, errors.New("project name is required")
 	}
@@ -39,7 +51,7 @@ func Load(ctx context.Context, name, inputPath string) (model.Project, error) {
 		return model.Project{}, err
 	}
 	branch := repositoryBranch(ctx, path)
-	rules, policyHash, err := localProjectPolicy(path)
+	rules, policyHash, err := readPolicy(path)
 	if err != nil {
 		return model.Project{}, err
 	}

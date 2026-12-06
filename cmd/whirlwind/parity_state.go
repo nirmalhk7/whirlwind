@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"whirlwind/internal/store"
 )
 
 const (
@@ -54,7 +56,7 @@ func inspectParityState(directory string) (bool, error) {
 	if !os.IsNotExist(err) {
 		return false, err
 	}
-	if _, err := os.Lstat(filepath.Join(directory, "whirlwind.db")); err == nil {
+	if _, err := os.Lstat(store.StateDatabasePath(directory)); err == nil {
 		return false, fmt.Errorf("state directory predates parity-v1; select a fresh directory such as %s; existing database remains untouched", filepath.Join(directory, "parity-v1"))
 	} else if !os.IsNotExist(err) {
 		return false, err

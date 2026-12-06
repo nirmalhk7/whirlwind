@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,6 +39,34 @@ func TestCodexQuotaReadDoesNotStartInference(t *testing.T) {
 	remaining, err := execution.ReadStandaloneRuntimes(filepath.Join(dataDir, "supervisor", "standalone"))
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("quota metadata runtime was not verified and removed: %+v %v", remaining, err)
+	}
+}
+
+func TestCodexACPReadsQuotaWithoutLaunchingACPOrInference(t *testing.T) {
+	fixture := installProtocolOpenShell(t)
+	fixture.EnableCommandExecution()
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = app-server ] || exit 8\nexec %q -test.run=^TestQuotaReaderProcess$ -- quota-reader\n", exe)
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(native), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	adapter := ProcessAdapter{Provider: model.Provider{
+		ID: "coding", Kind: "acp", ACPProfile: "codex", QuotaPool: "shared-codex",
+		Command: []string{filepath.Join(dir, "missing-acp-command")},
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	snapshot, err := adapter.ReadQuotaSnapshotWithSupervisorDir(ctx, t.TempDir(), filepath.Join(dir, "standalone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Pool != "shared-codex" || len(snapshot.Windows) != 1 || snapshot.Windows[0].UsedPercent == nil || *snapshot.Windows[0].UsedPercent != 27 {
+		t.Fatalf("unexpected native quota for the configured ACP pool: %+v", snapshot)
 	}
 }
 

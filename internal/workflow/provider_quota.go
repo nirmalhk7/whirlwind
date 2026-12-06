@@ -33,7 +33,7 @@ func (a *agentRun) refreshBlockedQuota(record model.Record) (model.Provider, err
 	if err != nil {
 		return p, err
 	}
-	if p.Kind != "codex" || !p.Available {
+	if !provider.SupportsCodexQuota(p) || !p.Available {
 		return p, nil
 	}
 	adapter := a.Adapter(p)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/github"
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -14,6 +15,20 @@ import (
 )
 
 type reviewSnapshot struct{ Commit, Prompt string }
+
+type reviewerPreparation struct {
+	PlanID       string            `json:"plan_id"`
+	PlanVersion  int               `json:"plan_version"`
+	DocumentHash string            `json:"document_hash"`
+	Base         string            `json:"base"`
+	AttemptID    string            `json:"attempt_id"`
+	Checklist    []preparationItem `json:"checklist"`
+}
+
+type preparationItem struct {
+	RequirementID string `json:"requirement_id"`
+	Inspection    string `json:"inspection"`
+}
 
 func (step *taskStep) review() (bool, error) {
 	if err := step.verifyReviewReadiness(); err != nil {
@@ -87,7 +102,7 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 		}
 	}
 	previous := step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))
-	base := step.task.Base + "...HEAD"
+	base := step.task.Base + "..." + commit
 	intro := ""
 	if prior := step.reusableReview(previous, commit); prior != nil {
 		base = prior.Head + ".." + commit
@@ -101,25 +116,51 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 	if err != nil {
 		return reviewSnapshot{}, err
 	}
-	prompt, err := agents.Render("review.md", map[string]string{"Plan": jsonText(step.task.Plan), "Requirements": jsonText(step.task.Plan.Requirements), "Previous": previous, "Diff": intro + diff, "Evidence": evidence, "Source": jsonText(step.task.Issue)})
-	if err != nil {
-		return reviewSnapshot{}, err
-	}
 	preparation, err := step.approvedReviewerPreparation()
 	if err != nil {
 		return reviewSnapshot{}, err
 	}
-	return reviewSnapshot{commit, prompt + preparation}, nil
+	values := map[string]string{"Plan": step.reviewPlanPrompt(), "Requirements": jsonText(step.task.Plan.Requirements), "Previous": previous, "Diff": intro + diff, "Evidence": evidence, "Source": jsonText(step.task.Issue)}
+	prompt, err := agents.Render("review.md", values)
+	if err != nil {
+		return reviewSnapshot{}, err
+	}
+	allowance := step.project.Policy.ContextInputTokens
+	if allowance <= 0 {
+		allowance = ctxengine.DefaultInputAllowance
+	}
+	// Leave room for role instructions, the handoff, and context pack metadata.
+	const contextOverhead = 2048
+	if len(diff) > 0 && len(prompt)+len(preparation)+contextOverhead > allowance {
+		values["Diff"] = intro + "Read the diff in this read-only worktree before judging the candidate. Run: git diff " + base + "\n"
+		prompt, err = agents.Render("review.md", values)
+	}
+	return reviewSnapshot{commit, prompt + preparation}, err
 }
 
+func (step *taskStep) reviewPlanPrompt() string {
+	plan := step.task.Plan
+	if localPlanApproved(step.task) && localPlanHash(plan.Specification) == step.task.PlanDocument.ApprovedHash {
+		// The approved Markdown already contains the plan fields. Keep its
+		// complete text and let the host validate approval metadata.
+		return plan.Specification
+	}
+	return jsonText(plan)
+}
+
+// Older runs can supply a previously published checklist. The frozen requirements
+// and candidate evidence are sufficient for new reviews.
 func (step *taskStep) approvedReviewerPreparation() (string, error) {
 	if step.task.IdeaID == "" {
 		return "", nil
 	}
 	key := fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)
 	row, err := step.Store.Get(step.ctx, "review_preparations", key)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
 	if err != nil {
-		return "", fmt.Errorf("missing preparation: Reviewer preparation unavailable: %w", err)
+		return "", err
 	}
 	prepared, err := store.Decode[reviewerPreparation](row)
 	if err != nil {

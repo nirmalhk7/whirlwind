@@ -56,8 +56,10 @@ func (e *Engine) pauseUnchangedIdeation(ctx context.Context, project model.Proje
 		return err
 	}
 	err := fmt.Errorf("%w: no new evidence-backed directions; missing categories: %s", errIncompleteIdeation, strings.Join(directionCategories, ", "))
-	notice := e.Store.Notify(ctx, "", "ideation_paused", fmt.Sprintf("%s: %v", project.Name, err))
-	return errors.Join(err, notice)
+	if noticeErr := e.Store.Notify(ctx, "", "ideation_paused", fmt.Sprintf("%s: %v", project.Name, err)); noticeErr != nil {
+		return noticeErr
+	}
+	return err
 }
 
 func (e *Engine) pauseFailedIdeation(ctx context.Context, project model.Project, day string, failure error) error {

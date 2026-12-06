@@ -198,7 +198,12 @@ func validateDetailedPlan(plan model.PlanSpecification) error {
 		if len(inventory.commands) == 0 {
 			prefix = "none configured:"
 		}
-		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(inventory.value)), prefix) || strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(inventory.value), prefix)) == "" {
+		value := strings.TrimSpace(inventory.value)
+		firstLine, _, _ := strings.Cut(value, "\n")
+		if item := planDocumentList.FindStringSubmatch(firstLine); item != nil {
+			value = strings.TrimSpace(item[1])
+		}
+		if !strings.HasPrefix(strings.ToLower(value), prefix) || strings.TrimSpace(value[len(prefix):]) == "" {
 			return fmt.Errorf("planner must document %s using %q with committed configuration evidence", inventory.label, prefix)
 		}
 	}

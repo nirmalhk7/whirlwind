@@ -118,7 +118,7 @@ func (r *codingCheckRun) persist(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.entry.Task, r.entry.Unit, r.entry.PlanVersion = a.task.ID, a.input.UnitID, a.task.PlanVersion
+	r.entry.Task, r.entry.Unit, r.entry.PlanVersion = a.task.ID, a.codingEvidenceUnit(), a.task.PlanVersion
 	r.entry.CheckID, r.entry.Passed, r.entry.Phase = r.check.Name, r.qualifiedPass(), r.phase
 	r.entry.AttemptID, r.entry.OutputArtifact, r.entry.At = a.id, artifact.ID, time.Now().UTC().Format(time.RFC3339Nano)
 	return a.Store.Put(ctx, "tdd_checks", store.ID(), r.entry, 0)
@@ -127,7 +127,7 @@ func (r *codingCheckRun) persist(ctx context.Context) error {
 func (r *codingCheckRun) determinePhase(ctx context.Context) (string, error) {
 	a := r.attempt
 	// Only structured assertion failures, never crashes/timeouts, establish a red phase.
-	originRecord, err := a.Store.Get(ctx, "tdd_origins", codingOriginKey(a.task, a.input.UnitID))
+	originRecord, err := a.Store.Get(ctx, "tdd_origins", codingOriginKey(a.task, a.codingEvidenceUnit()))
 	if err != nil {
 		return "", err
 	}
@@ -193,21 +193,25 @@ func (r *codingCheckRun) advanceOrigin(ctx context.Context, version int) error {
 		if json.Unmarshal(rows[i].Data, &prior) != nil || !r.matchesRed(prior) {
 			continue
 		}
-		return a.Store.Put(ctx, "tdd_origins", codingOriginKey(a.task, a.input.UnitID), codingOrigin{Production: r.entry.Production, Tests: r.entry.Tests}, version)
+		return a.Store.Put(ctx, "tdd_origins", codingOriginKey(a.task, a.codingEvidenceUnit()), codingOrigin{Production: r.entry.Production, Tests: r.entry.Tests}, version)
 	}
 	return nil
 }
 
 func (r *codingCheckRun) matchesRed(prior tddCheck) bool {
 	a := r.attempt
-	sameUnit := prior.Task == a.task.ID && prior.PlanVersion == a.task.PlanVersion && prior.Unit == a.input.UnitID
+	sameUnit := prior.Task == a.task.ID && prior.PlanVersion == a.task.PlanVersion && prior.Unit == a.codingEvidenceUnit()
 	sameCheck := prior.CheckID == r.check.Name && prior.Phase == "red"
 	implemented := prior.Tests == r.entry.Tests && prior.Production != r.entry.Production
 	return sameUnit && sameCheck && implemented
 }
 
 func (r *codingCheckRun) output() provider.CheckResult {
-	output := string(store.Prefix([]byte(r.result.Output), 4096))
+	output := r.result.Output
+	if r.check.Environment["JEST_JUNIT_OUTPUT_DIR"] != "" && r.result.Diagnostics != "" {
+		output = r.result.Diagnostics
+	}
+	output = string(store.Prefix([]byte(output), 4096))
 	if r.entry.BaselineAccepted {
 		output += "\nBaseline comparison: preexisting failures remain visible; no new or worsened findings. Raw exit status retained."
 	}
@@ -233,6 +237,15 @@ func tddPhase(origin codingOrigin, production, tests string, result verification
 	}
 	return "green"
 }
+func (a *agentRun) codingEvidenceUnit() string {
+	// An integrated repair of a single unit can continue that unit's original TDD check.
+	if a.input.UnitID == "" && a.task.Stage == "repair" && a.task.IdeaID != "" &&
+		a.task.Plan != nil && len(a.task.Plan.Units) == 1 {
+		return a.task.Plan.Units[0].ID
+	}
+	return a.input.UnitID
+}
+
 func codingOriginKey(t model.ExecutionPlan, unit string) string {
 	return fmt.Sprintf("%s:%d:%s", t.ID, t.PlanVersion, unit)
 }

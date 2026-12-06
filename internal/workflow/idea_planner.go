@@ -234,14 +234,18 @@ func (step *taskStep) prepareIdeaPlannerWorkspace() (ideaPlannerWorkspace, error
 }
 
 func (step *taskStep) ideaPlannerInput(idea model.Idea, workspace ideaPlannerWorkspace) (provider.Input, func(), error) {
-	var checkNames []string
+	type plannerCheck struct {
+		Name    string   `json:"name"`
+		Command []string `json:"command"`
+	}
+	checks := make([]plannerCheck, 0, len(step.project.Policy.Checks))
 	for _, check := range step.project.Policy.Checks {
-		checkNames = append(checkNames, check.Name)
+		checks = append(checks, plannerCheck{Name: check.Name, Command: check.Command})
 	}
 	prompt, err := agents.Render("idea-plan.md", map[string]string{
 		"OutputPath": jsonText(filepath.Join(workspace.output, "plan.md")),
 		"Idea":       jsonText(idea), "Selection": jsonText(step.task.Selection),
-		"Checks": jsonText(checkNames), "Diagnostic": jsonText(step.task.PlannerRetryDiagnostic),
+		"Checks": jsonText(checks), "Diagnostic": jsonText(step.task.PlannerRetryDiagnostic),
 		"Retry": step.task.PlannerRetryDiagnostic,
 	})
 	if err != nil {

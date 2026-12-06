@@ -26,7 +26,7 @@ const help = `Usage: whirlwind <command>
   state backup NEW_DIRECTORY
   state restore BACKUP_DIRECTORY NEW_DIRECTORY
   state storage Show disk usage and preview retention
-  logs [--follow] Print all logs; optionally follow new output
+  logs [--follow] [--raw] Show structured logs, with optional live updates or raw output
   onboard [--json] [--smoke ID --approve FINGERPRINT --image IMAGE@sha256:DIGEST] PROJECT
   policy preview PROJECT FILE
   policy approve PROJECT FILE VERSION HASH
@@ -60,6 +60,11 @@ export async function runCLI(args) {
   const inspectRequested = args[0] === "inspect";
   const traceRequested = args[0] === "trace";
   const evidenceRequested = args[0] === "evidence";
+  const logFlags = args.slice(1);
+  const logsRequested =
+    args[0] === "logs" &&
+    new Set(logFlags).size === logFlags.length &&
+    logFlags.every((flag) => flag === "--follow" || flag === "--raw");
   const valid =
     policyRequested ||
     onboardRequested ||
@@ -69,9 +74,9 @@ export async function runCLI(args) {
     inspectRequested ||
     args[0] === "state" ||
     evidenceRequested ||
+    logsRequested ||
     (args.length === 1 &&
-      ["dashboard", "start", "status", "stop", "restart", "doctor", "logs"].includes(args[0])) ||
-    (args.length === 2 && args[0] === "logs" && args[1] === "--follow");
+      ["dashboard", "start", "status", "stop", "restart", "doctor"].includes(args[0]));
   if (!helpRequested && !valid) console.error(help);
   if (helpRequested || !valid) return helpRequested ? 0 : 1;
   if (!["darwin", "linux"].includes(process.platform))
@@ -94,7 +99,7 @@ export async function runCLI(args) {
     stop: stopSupervisor,
     restart: restartSupervisor,
     doctor,
-    logs: () => logs({ follow: args[1] === "--follow" }),
+    logs: () => logs({ follow: logFlags.includes("--follow"), raw: logFlags.includes("--raw") }),
   };
   return commands[args[0]]();
 }

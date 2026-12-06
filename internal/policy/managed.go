@@ -16,7 +16,7 @@ import (
 	"whirlwind/internal/model"
 )
 
-const ManagedPolicyResource = "project_policy_documents"
+const ManagedPolicyResource = model.ProjectPolicyResource
 const MaxManagedPolicyBytes = 64 << 10
 
 // ParseManagedPolicy validates the exact text shown to the operator. Its

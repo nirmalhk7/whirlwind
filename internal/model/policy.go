@@ -31,21 +31,23 @@ type Embeddings struct {
 }
 
 type Policy struct {
-	OfflineDockerImage string         `json:"offline_docker_image,omitempty" yaml:"offline_docker_image"`
-	ProjectMemory      bool           `json:"project_memory,omitempty" yaml:"project_memory"`
-	Quality            *QualityPolicy `json:"quality,omitempty" yaml:"quality"`
-	AdaptiveRouting    bool           `json:"adaptive_routing,omitempty" yaml:"adaptive_routing"`
-	Sandbox            *SandboxPolicy `json:"sandbox,omitempty" yaml:"sandbox"`
-	ContextInputTokens int            `json:"context_input_tokens,omitempty" yaml:"context_input_tokens"`
-	ParallelUnits      bool           `json:"parallel_units,omitempty" yaml:"parallel_units"`
-	Budget             *BudgetPolicy  `json:"budget,omitempty" yaml:"budget"`
-	RunTimeoutSeconds  int            `json:"run_timeout_seconds,omitempty" yaml:"run_timeout_seconds"`
-	Checks             []Check        `json:"checks" yaml:"checks"`
-	RiskRules          []RiskRule     `json:"risk_rules" yaml:"risk_rules"`
-	AllowedPaths       []string       `json:"allowed_paths" yaml:"allowed_paths"`
-	Commands           [][]string     `json:"commands" yaml:"commands"`
-	Providers          []string       `json:"providers" yaml:"providers"`
-	GlobalSlots        int            `json:"global_slots" yaml:"global_slots"`
-	ProjectSlots       int            `json:"project_slots" yaml:"project_slots"`
-	Embeddings         *Embeddings    `json:"embeddings,omitempty" yaml:"embeddings"`
+	VerificationAllowedDomains []string       `json:"verification_allowed_domains,omitempty" yaml:"verification_allowed_domains,omitempty"`
+	OfflineDockerImage         string         `json:"offline_docker_image,omitempty" yaml:"offline_docker_image"`
+	ProjectMemory              bool           `json:"project_memory,omitempty" yaml:"project_memory"`
+	Quality                    *QualityPolicy `json:"quality,omitempty" yaml:"quality"`
+	AdaptiveRouting            bool           `json:"adaptive_routing,omitempty" yaml:"adaptive_routing"`
+	Sandbox                    *SandboxPolicy `json:"sandbox,omitempty" yaml:"sandbox"`
+	ContextInputTokens         int            `json:"context_input_tokens,omitempty" yaml:"context_input_tokens"`
+	ParallelUnits              bool           `json:"parallel_units,omitempty" yaml:"parallel_units"`
+	Budget                     *BudgetPolicy  `json:"budget,omitempty" yaml:"budget"`
+	RunTimeoutSeconds          int            `json:"run_timeout_seconds,omitempty" yaml:"run_timeout_seconds"`
+	Checks                     []Check        `json:"checks" yaml:"checks"`
+	RiskRules                  []RiskRule     `json:"risk_rules" yaml:"risk_rules"`
+	AllowedPaths               []string       `json:"allowed_paths" yaml:"allowed_paths"`
+	BlockedPaths               []string       `json:"blocked_paths,omitempty" yaml:"blocked_paths,omitempty"`
+	Commands                   [][]string     `json:"commands" yaml:"commands"`
+	Providers                  []string       `json:"providers" yaml:"providers"`
+	GlobalSlots                int            `json:"global_slots" yaml:"global_slots"`
+	ProjectSlots               int            `json:"project_slots" yaml:"project_slots"`
+	Embeddings                 *Embeddings    `json:"embeddings,omitempty" yaml:"embeddings"`
 }

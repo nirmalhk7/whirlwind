@@ -1,20 +1,7 @@
 package workflow
 
-import (
-	"errors"
-)
-
 func (step *taskStep) coding() (bool, error) {
-	var err error
-	if step.task.Plan == nil {
-		return true, errors.New("plan required")
-	}
-	if step.task.IdeaID != "" {
-		err = step.codeWithPreparation()
-	} else {
-		err = step.code(step.ctx, step.project, &step.task)
-	}
-	if err != nil {
+	if err := step.code(step.ctx, step.project, &step.task); err != nil {
 		return true, err
 	}
 	if step.task.Stage == "coding" {

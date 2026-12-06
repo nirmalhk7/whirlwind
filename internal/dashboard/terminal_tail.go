@@ -80,9 +80,17 @@ func execTerminalTail(ctx context.Context, path string) error {
 	command := exec.CommandContext(ctx, "tail", "-n", "+1", "-f", path)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
+	var output *terminalLogWriter
+	if _, err := unix.IoctlGetTermios(int(os.Stdout.Fd()), tailGetTermios); err == nil {
+		output = &terminalLogWriter{out: os.Stdout, color: terminalLogColor()}
+		command.Stdout = output
+	}
 	err := command.Run()
 	if tailExitSignal(err) == syscall.SIGINT {
-		return nil
+		err = nil
+	}
+	if output != nil {
+		err = errors.Join(err, output.flush())
 	}
 	return err
 }

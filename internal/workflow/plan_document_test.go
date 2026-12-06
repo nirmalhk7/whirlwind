@@ -65,6 +65,39 @@ func TestPlanDocumentPreservesRequirementsAndVerificationCommands(t *testing.T) 
 	}
 }
 
+func TestIdeaPlannerAcceptsMarkdownListInventories(t *testing.T) {
+	plan := model.PlanSpecification{
+		Objective: "Extend browser coverage", What: "Add a keyboard scenario.", Why: "Keyboard input lacks coverage.",
+		Benefit: "Catch keyboard regressions.", Where: []string{"e2e/workspace.spec.ts"},
+		Scope: []string{"Exercise boundary editing."}, Exclusions: []string{"Leave runtime behavior unchanged."},
+		Steps: []string{"Add a keyboard scenario."}, AcceptanceCriteria: []string{"Save the boundary using the keyboard."},
+		Requirements:           []model.Requirement{{ID: "keyboard", Outcome: "Keyboard operations save the boundary.", EvidenceMethod: "Run the browser scenario."}},
+		Units:                  []model.Unit{{ID: "main", Objective: "Add the keyboard scenario.", AllowedPaths: []string{"e2e/workspace.spec.ts"}}},
+		RepositoryTestCommands: [][]string{{"npm", "test"}}, RepositoryBuildCommands: [][]string{{"npm", "run", "build"}},
+		RepositoryTestInventory:  "- Configured: package.json declares npm test.\n- None configured: package.json has no separate browser command.",
+		RepositoryBuildInventory: "- Configured: package.json declares npm run build.",
+	}
+	step := taskStep{project: model.Project{Policy: model.Policy{
+		AllowedPaths: []string{"e2e/**"},
+		Checks: []model.Check{
+			{Name: "test", Command: []string{"npm", "test"}},
+			{Name: "build", Command: []string{"npm", "run", "build"}},
+		},
+	}}}
+	document := RenderPlanDocument(plan)
+	parsed, err := step.parseIdeaPlannerDocument(document)
+	if err != nil {
+		t.Fatalf("Planner rejected bulleted command inventories: %v", err)
+	}
+	if RenderPlanDocument(parsed) != document {
+		t.Fatal("Planner changed the original Markdown or dropped inventory notes")
+	}
+	unauthorized := strings.Replace(document, `["npm","test"]`, `["npm","run","test:e2e"]`, 1)
+	if _, err := step.parseIdeaPlannerDocument(unauthorized); err == nil || !strings.Contains(err.Error(), "verification configuration") {
+		t.Fatalf("bulleted inventory authorized an unapproved command: %v", err)
+	}
+}
+
 func TestPlanDocumentManualEditsBecomeAuthoritative(t *testing.T) {
 	document := "# Improve retries\n\n## What\n\nExpose retry failures.\n\n## Why\n\nFailures are hidden.\n\n## Benefit\n\nLess debugging time.\n\n## Where\n\n- `internal/ci/retry.go`\n- internal/ci/retry_test.go\n\n## Acceptance criteria\n\n- [ ] Retry failure remains visible.\n\n## Implementation\n\nTest failure first, then update retry rendering.\n"
 	edited := strings.ReplaceAll(document, "retry.go", "history.go")

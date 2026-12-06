@@ -21,14 +21,7 @@ import (
 func TestCodingUnsupportedVerifierSandboxPausesApprovedPlan(t *testing.T) {
 	e, plan := approvedCodingPairFixture(t)
 	t.Setenv("WHIRLWIND_VERIFY_BIN", "/usr/bin/true")
-	e.Adapter = func(model.Provider) provider.Adapter {
-		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, hooks provider.Hooks) (provider.Output, error) {
-			if input.Purpose == "review_preparation" {
-				return provider.Output{Text: codingFixtureChecklist}, nil
-			}
-			return fakeAgent{}.Run(ctx, input, hooks)
-		})
-	}
+	e.Adapter = func(model.Provider) provider.Adapter { return fakeAgent{} }
 	e.dispatch(context.Background())
 	e.background.Wait()
 	saved, _ := localStoredTask(t, e, plan.ID)
@@ -36,8 +29,6 @@ func TestCodingUnsupportedVerifierSandboxPausesApprovedPlan(t *testing.T) {
 		t.Fatalf("unsupported verifier sandbox did not pause the approved candidate: stage=%s resume=%s error=%q", saved.Stage, saved.ResumeStage, saved.Error)
 	}
 }
-
-const codingFixtureChecklist = `{"checklist":[{"requirement_id":"REQ-RESULT","inspection":"Inspect result.txt and the configured check evidence."}]}`
 
 func TestCodingMissingVerifierIsAnActionableSetupError(t *testing.T) {
 	if runtime.GOOS != "darwin" {
@@ -62,10 +53,7 @@ func TestCodingCompetingSupervisorsClaimOnlyOneApprovedRun(t *testing.T) {
 	defer cancel()
 	started := make(chan struct{}, 2)
 	e.Adapter = func(model.Provider) provider.Adapter {
-		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {
-			if input.Role == "review" {
-				return provider.Output{Text: codingFixtureChecklist}, nil
-			}
+		return connectionAdapterFunc(func(ctx context.Context, _ provider.Input, _ provider.Hooks) (provider.Output, error) {
 			started <- struct{}{}
 			<-ctx.Done()
 			return provider.Output{}, ctx.Err()
@@ -94,9 +82,6 @@ func TestCodingClarificationPausesDispatchAndResumesFrozenVersion(t *testing.T) 
 	calls := 0
 	e.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, hooks provider.Hooks) (provider.Output, error) {
-			if input.Role == "review" {
-				return provider.Output{Text: codingFixtureChecklist}, nil
-			}
 			calls++
 			if calls == 1 {
 				_, err := hooks.Questions(ctx, []model.Question{{ID: "format", Text: "What output format should the result use?"}})

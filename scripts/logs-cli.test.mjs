@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,11 +26,118 @@ test("logs prints full supervisor and launcher history without a running supervi
   const history = Array.from({ length: 250 }, (_, i) => `supervisor entry ${i}\n`).join("");
   await writeFile(join(data, "whirlwind-supervisor.log"), history);
   await writeFile(join(data, "launcher/whirlwind.log"), "legacy launcher output\n");
-  const { stdout } = await run("logs");
+  const { stdout } = await run("logs", "--raw");
   assert.ok(stdout.includes(history), "complete history was truncated or changed");
   assert.match(stdout, /legacy launcher output/);
   assert.match(stdout, /whirlwind-supervisor\.log/);
   assert.match(stdout, /launcher\/whirlwind\.log/);
+});
+
+test("logs renders supervisor, session and verification logs as structured records", async (t) => {
+  const { data, run } = await fixture(t);
+  const stamp = "2026-01-01T10:00:00Z";
+  const inputs = {
+    "whirlwind-supervisor.log": "2026/01/01 10:00:00 startup complete\n",
+    "dashboard.log":
+      '{"time":"2026-01-01T10:00:00Z","level":"ERROR","msg":"cannot open","operation":"plan.review"}\n',
+    "run-logs/attempt.log":
+      `${stamp} run=attempt seq=2 stype=session/update message="Hello 👋"\n` +
+      `${stamp} run=attempt stype=run/details data=${JSON.stringify({
+        run: {
+          status: "cancelled",
+          role: "code",
+          provider: "cursor",
+          model: "auto",
+          resolved_model: "actual-model",
+          plan_id: "plan-1",
+          error: "provider exited",
+        },
+        task: {
+          stage: "paused",
+          plan_version: 3,
+          plan_document: { content: "FULL_PLAN_MARKER".repeat(2000) },
+        },
+        questions: [{ questions: [{ prompt: "QUESTION_BODY_MARKER" }] }],
+      })}`,
+    "verification/check/events.jsonl": '{"type":"command_finished","index":3}\n',
+    "verification/check/streams/001.stderr": "command diagnostics\n",
+  };
+  for (const [path, content] of Object.entries(inputs)) {
+    await mkdir(dirname(join(data, path)), { recursive: true });
+    await writeFile(join(data, path), content);
+  }
+  const { stdout } = await run("logs");
+  const lines = stdout.trimEnd().split("\n");
+  assert.equal(lines.length, 6);
+  assert.ok(
+    lines.includes(
+      'source="whirlwind-supervisor.log" time="2026/01/01 10:00:00" message="startup complete"',
+    ),
+  );
+  assert.ok(
+    lines.some(
+      (line) =>
+        line.startsWith(
+          `source="dashboard.log" time="${stamp}" level=ERROR message="cannot open"`,
+        ) && line.includes("plan.review"),
+    ),
+  );
+  assert.ok(
+    lines.includes(
+      `source="run-logs/attempt.log" time="${stamp}" run=attempt seq=2 stype=session/update message="Hello \u{1f44b}"`,
+    ),
+  );
+  const details = lines[3];
+  assert.match(
+    details,
+    /stype=run\/details status=cancelled role=code provider=cursor model=actual-model plan_id=plan-1 plan_version=3 plan_stage=paused pending_question_sets=1 error="provider exited"$/,
+  );
+  assert.doesNotMatch(stdout, /FULL_PLAN_MARKER|QUESTION_BODY_MARKER/);
+  assert.ok(
+    lines.some((line) =>
+      line.startsWith('source="verification/check/events.jsonl" event=command_finished data='),
+    ),
+  );
+  assert.ok(
+    lines.includes(
+      'source="verification/check/streams/001.stderr" stream=stderr message="command diagnostics"',
+    ),
+  );
+  assert.doesNotMatch(stdout, /\x1b/);
+});
+
+test("logs colors fields when enabled and honors NO_COLOR", async (t) => {
+  const { data, env } = await fixture(t);
+  await writeFile(join(data, "dashboard.log"), '{"level":"ERROR","msg":"cannot open"}\n');
+  const colorEnv = { ...env, FORCE_COLOR: "1" };
+  delete colorEnv.NO_COLOR;
+  const colored = await exec(entry, ["logs"], { env: colorEnv });
+  assert.match(colored.stdout, /\x1b\[[0-9;]+mlevel=ERROR\x1b\[0m/);
+  const plain = await exec(entry, ["logs"], { env: { ...colorEnv, NO_COLOR: "1" } });
+  assert.match(plain.stdout, /level=ERROR message="cannot open"/);
+  assert.doesNotMatch(plain.stdout, /\x1b/);
+});
+
+test("session tool updates show status without dumping ACP tool data", async (t) => {
+  const { data, run } = await fixture(t);
+  await mkdir(join(data, "run-logs"));
+  const update = {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "read-1",
+    status: "completed",
+    _meta: { result: "providers:\n  YAML_PAYLOAD_MARKER" },
+    rawOutput: { body: "RAW_OUTPUT_MARKER" },
+  };
+  await writeFile(
+    join(data, "run-logs/attempt.log"),
+    `2026-01-01T10:00:00Z run=attempt seq=3 stype=session/update data=${JSON.stringify({ params: { update } })}\n`,
+  );
+  const { stdout } = await run("logs");
+  assert.match(
+    stdout,
+    /stype=session\/update update=tool_call_update tool_call_id=read-1 status=completed/,
+  );
+  assert.doesNotMatch(stdout, /YAML_PAYLOAD_MARKER|RAW_OUTPUT_MARKER/);
 });
 
 test("logs reports an empty log history and rejects unknown options", async (t) => {
@@ -41,8 +148,53 @@ test("logs reports an empty log history and rejects unknown options", async (t) 
   await assert.rejects(run("logs", "--typo"), (error) => error.code === 1);
 });
 
-function follow(t, env) {
-  const child = spawn(entry, ["logs", "--follow"], {
+test("logs includes retained run, dashboard and verification streams", async (t) => {
+  const { data, run } = await fixture(t);
+  const paths = [
+    "dashboard.log",
+    "run-logs/attempt.log",
+    "verification/check/events.jsonl",
+    "verification/check/streams/000.stdout",
+    "project_setup/setup/streams/000.stderr",
+  ];
+  for (const path of paths) {
+    await mkdir(dirname(join(data, path)), { recursive: true });
+    await writeFile(join(data, path), `entry from ${path}\n`);
+  }
+  await writeFile(join(data, "run-logs/attempt.log.details"), "internal metadata\n");
+  await symlink(join(data, "run-logs/attempt.log.details"), join(data, "run-logs/link.log"));
+  const { stdout } = await run("logs", "--raw");
+  for (const path of paths) {
+    assert.ok(stdout.includes(`==> ${path} <==\nentry from ${path}\n`), `missing ${path}`);
+  }
+  assert.doesNotMatch(stdout, /internal metadata/);
+});
+
+test("logs discovers external verification streams from the selected state database", async (t) => {
+  const { data, run } = await fixture(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const root = join(data, "custom-quality/jobs/job");
+  await mkdir(join(root, "streams"), { recursive: true });
+  await writeFile(join(root, "streams/000.stdout"), "external job output\n");
+  const db = new DatabaseSync(join(data, "index.db"));
+  try {
+    db.exec("CREATE TABLE resources (kind TEXT, data TEXT)");
+    db.prepare("INSERT INTO resources VALUES (?, ?)").run(
+      "operations",
+      JSON.stringify({ kind: "project_setup", input: { manifest: { root, job_id: "job" } } }),
+    );
+  } finally {
+    db.close();
+  }
+  const { stdout } = await run("logs", "--raw");
+  assert.match(
+    stdout,
+    /==> custom-quality\/jobs\/job\/streams\/000.stdout <==\nexternal job output/,
+  );
+});
+
+function follow(t, env, ...flags) {
+  const child = spawn(entry, ["logs", "--follow", ...flags], {
     env,
     cwd: tmpdir(),
     stdio: ["ignore", "pipe", "pipe"],
@@ -78,7 +230,7 @@ test("logs --follow prints history and follows every log without duplicating ent
   const supervisor = join(data, "whirlwind-supervisor.log");
   const launcher = join(data, "launcher/whirlwind.log");
   await writeFile(supervisor, "historical entry\n");
-  const stream = follow(t, env);
+  const stream = follow(t, env, "--raw");
   await stream.waitFor("historical entry");
   await appendFile(supervisor, "new supervisor entry\n");
   await stream.waitFor("new supervisor entry");
@@ -107,7 +259,7 @@ test("logs --follow reads from the beginning when the same inode refills between
   const historical = `old record: ${"a".repeat(55)}\n`;
   await writeFile(supervisor, historical);
   const before = await stat(supervisor);
-  const stream = follow(t, env);
+  const stream = follow(t, env, "--raw");
   await stream.waitFor(historical);
 
   const replacement = `first replacement record\n${"b".repeat(128)}\nlast replacement record\n`;
@@ -130,8 +282,39 @@ test("logs --follow reads from the beginning when the same inode refills between
 
 test("logs --follow waits for the first log file to be created", async (t) => {
   const { data, env } = await fixture(t);
-  const stream = follow(t, env);
+  const stream = follow(t, env, "--raw");
   await new Promise((resolve) => setTimeout(resolve, 100));
   await writeFile(join(data, "whirlwind-supervisor.log"), "first available log\n");
   await stream.waitFor("first available log");
+});
+
+test("logs --follow discovers new run and verification logs and follows appends", async (t) => {
+  const { data, env } = await fixture(t);
+  await writeFile(join(data, "whirlwind-supervisor.log"), "ready\n");
+  const stream = follow(t, env, "--raw");
+  await stream.waitFor("ready\n");
+  const paths = ["run-logs/new.log", "verification/new/streams/001.stderr"];
+  for (const path of paths) {
+    await mkdir(dirname(join(data, path)), { recursive: true });
+    await writeFile(join(data, path), `new: ${path}\n`);
+    await stream.waitFor(`new: ${path}\n`);
+    await appendFile(join(data, path), `appended: ${path}\n`);
+    await stream.waitFor(`appended: ${path}\n`);
+  }
+  assert.equal(stream.output().split("new: run-logs/new.log").length - 1, 1);
+});
+
+test("structured follow joins split records and UTF-8 before rendering", async (t) => {
+  const { data, env } = await fixture(t);
+  const path = join(data, "whirlwind-supervisor.log");
+  await writeFile(path, "ready\n");
+  const stream = follow(t, env);
+  await stream.waitFor('message="ready"');
+  const record = Buffer.from("partial \u{1f44b}\n");
+  await appendFile(path, record.subarray(0, 9));
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.doesNotMatch(stream.output(), /partial/);
+  await appendFile(path, record.subarray(9));
+  await stream.waitFor('message="partial \u{1f44b}"');
+  assert.equal(stream.output().match(/partial/g)?.length, 1);
 });

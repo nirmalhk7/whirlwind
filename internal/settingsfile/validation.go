@@ -3,6 +3,7 @@ package settingsfile
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -12,6 +13,14 @@ import (
 )
 
 func validateWorkers(s workflow.Settings) error {
+	if s.QltyTools != "" && (!filepath.IsAbs(s.QltyTools) || filepath.Base(s.QltyTools) != "tools") {
+		return errors.New("workers.qlty_tools must be an absolute path to a Qlty tools directory")
+	}
+	for project, bundle := range s.NpmDependencies {
+		if !filepath.IsAbs(project) || !filepath.IsAbs(bundle) {
+			return errors.New("workers.npm_dependencies requires absolute project and bundle paths")
+		}
+	}
 	capacity := s.GlobalSlots >= 1 && s.GlobalSlots <= 32 && s.ProjectSlots >= 1 && s.ProjectSlots <= 32
 	interval := s.ReconciliationSeconds >= 30 && s.ReconciliationSeconds <= 86400
 	if !capacity || !interval {

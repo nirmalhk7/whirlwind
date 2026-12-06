@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/rivo/tview"
@@ -49,11 +50,11 @@ func (d *Dashboard) Present(snapshot control.Snapshot) {
 		d.projects.SetCurrentItem(selected)
 	}
 	d.updating = false
-	ideas := d.refreshDirections()
+	ideas, directionNotices := d.refreshDirections()
 	d.refreshPlans()
 	d.refreshRuns()
 	d.refreshAgentInspection()
-	d.refreshCurrentInbox(ideas)
+	d.refreshInbox(ideas, directionNotices)
 	d.showProjectHealth()
 }
 
@@ -74,29 +75,56 @@ func (d *Dashboard) selectProject(index int, _, _ string, _ rune) {
 		return
 	}
 	d.taskView = false
-	d.projectID, d.directionID, d.planID, d.runID = d.projectRows[index].ID, "", "", ""
-	ideas := d.refreshDirections()
+	d.projectID, d.planID = d.projectRows[index].ID, ""
 	d.refreshPlans()
-	d.refreshRuns()
-	d.refreshCurrentInbox(ideas)
 	d.showProjectHealth()
 }
 
-func (d *Dashboard) refreshDirections() map[string]*model.Record {
-	if ideas := d.refreshIdeas(); ideas != nil {
-		return ideas
-	}
-	state, err := directionGenerationState(d.snapshot["directions"], d.snapshot["inbox"], d.projectRows, d.projectID)
-	if err != nil {
-		d.detail.SetText("Cannot read direction state: " + err.Error())
-		return nil
+type directionInboxNotice struct {
+	projectID string
+	label     string
+	message   string
+}
+
+func (d *Dashboard) refreshDirections() (map[string]*model.Record, []directionInboxNotice) {
+	records := d.snapshot["ideas"]
+	ideas := make(map[string]*model.Record, len(records))
+	for i := range records {
+		if ideas[records[i].ID] == nil {
+			ideas[records[i].ID] = &records[i]
+		}
 	}
 	d.updating = true
 	d.directions.Clear()
 	d.directionRows = nil
-	d.selectRefreshedDirection(d.appendDirectionRows(state), "No current directions")
+	var notices []directionInboxNotice
+	projects := d.projectRows
+	if len(projects) == 0 {
+		// Older snapshots can have proposals without a project record.
+		projects = []model.Project{{}}
+	}
+	for _, project := range projects {
+		if d.appendInboxIdeas(project.ID, ideas) {
+			continue
+		}
+		state, err := directionGenerationState(d.snapshot["directions"], d.snapshot["inbox"], d.projectRows, project.ID)
+		if err != nil {
+			d.detail.SetText("Cannot read direction state: " + err.Error())
+			continue
+		}
+		d.appendDirectionRows(state)
+		if state.marker != "" {
+			message := state.marker
+			if state.paused != nil {
+				message = state.paused.Message
+			}
+			notices = append(notices, directionInboxNotice{projectID: project.ID, label: state.marker, message: message})
+		}
+	}
+	selected := slices.IndexFunc(d.directionRows, func(direction model.Direction) bool { return direction.ID == d.directionID })
+	d.selectRefreshedDirection(max(0, selected), "No current directions")
 	d.updating = false
-	return nil
+	return ideas, notices
 }
 
 func (d *Dashboard) selectRefreshedDirection(selected int, emptyLabel string) {
@@ -109,23 +137,18 @@ func (d *Dashboard) selectRefreshedDirection(selected int, emptyLabel string) {
 	d.directions.SetCurrentItem(selected)
 }
 
-func (d *Dashboard) appendDirectionRows(state directionGenerationView) int {
+func (d *Dashboard) appendDirectionRows(state directionGenerationView) {
 	if state.current == nil {
-		return 0
+		return
 	}
-	selected := 0
 	for _, entry := range state.current.entries {
 		direction := entry.direction
 		if !isCurrentProposal(direction) {
 			continue
 		}
-		if direction.ID == d.directionID {
-			selected = len(d.directionRows)
-		}
 		d.directionRows = append(d.directionRows, direction)
-		d.directions.AddItem(tview.Escape(directionLabel(direction, state.current.legacy)), "", 0, nil)
+		d.directions.AddItem(d.inboxProjectLabel(direction.ProjectID)+tview.Escape(directionLabel(direction, state.current.legacy)), "", 0, nil)
 	}
-	return selected
 }
 
 func isCurrentProposal(direction model.Direction) bool {
@@ -147,30 +170,6 @@ func directionLabel(direction model.Direction, legacy bool) string {
 	return label
 }
 
-func (d *Dashboard) refreshCurrentInbox(ideas map[string]*model.Record) {
-	d.refreshInbox(ideas)
-	if ideas != nil {
-		return
-	}
-	state, err := directionGenerationState(d.snapshot["directions"], d.snapshot["inbox"], d.projectRows, d.projectID)
-	if err != nil || state.marker == "" {
-		return
-	}
-	if d.inbox.GetItemCount() == 1 {
-		first, _ := d.inbox.GetItemText(0)
-		if first == "No inbox items" {
-			d.inbox.RemoveItem(0)
-		}
-	}
-	d.inbox.AddItem(state.marker, "", 0, nil)
-	d.inboxTaskIDs = append(d.inboxTaskIDs, "")
-	message := state.marker
-	if state.paused != nil {
-		message = state.paused.Message
-	}
-	d.inboxMessages = append(d.inboxMessages, message)
-}
-
 func (d *Dashboard) selectDirection(index int, _, _ string, _ rune) {
 	if d.updating || index < 0 || index >= len(d.directionRows) {
 		return
@@ -189,7 +188,7 @@ func (d *Dashboard) refreshPlans() {
 	d.planRows = nil
 	selected := 0
 	for _, plan := range plans {
-		if plan.ProjectID != d.projectID {
+		if d.checkoutProjectID(plan.ProjectID) != d.projectID {
 			continue
 		}
 		if plan.ID == d.planID {

@@ -79,6 +79,13 @@ func TestPlannerInventoryMustMatchConfiguredCommandLists(t *testing.T) {
 	if _, err := decodePlan(string(encoded)); err == nil || !strings.Contains(err.Error(), "repository test command inventory") {
 		t.Fatalf("configured tests with a false absence statement accepted: %v", err)
 	}
+	for _, inventory := range []string{"Configured:", "- Configured:\n- None configured: no browser check."} {
+		plan.RepositoryTestInventory = inventory
+		encoded, _ = json.Marshal(plan)
+		if _, err := decodePlan(string(encoded)); err == nil || !strings.Contains(err.Error(), "repository test command inventory") {
+			t.Errorf("configured tests with no inventory evidence accepted (%q): %v", inventory, err)
+		}
+	}
 }
 
 func TestPlannerRejectsRequirementWithoutEvidenceMethod(t *testing.T) {

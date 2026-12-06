@@ -38,7 +38,7 @@ func TestRunLogDetailsScopeAndRedactPendingQuestions(t *testing.T) {
 			t.Errorf("run details disclosed %q", secret)
 		}
 	}
-	if !strings.Contains(string(body), "[redacted]") {
-		t.Fatal("secret question was not redacted")
+	if !strings.Contains(string(body), "pending_question_sets=1") || strings.Contains(string(body), "pending_question_sets=2") {
+		t.Fatal("pending question count lost the selected run's scope")
 	}
 }
