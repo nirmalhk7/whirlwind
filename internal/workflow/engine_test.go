@@ -138,6 +138,9 @@ func testEngine(t *testing.T) (*Engine, model.ExecutionPlan, string) {
 	}
 	engine.Adapter = func(model.Provider) provider.Adapter { return fakeAgent{9} }
 	engine.codingCheckRunner = cleanCodingQltyScan
+	// Tests that invoke an agent directly need the same pinned base that
+	// prepareWorkspace supplies for a dispatched Coding task.
+	task.Base = submissionGit(t, repo, "rev-parse", "HEAD")
 	return engine, task, repo
 }
 

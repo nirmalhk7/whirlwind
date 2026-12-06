@@ -53,10 +53,11 @@ func (e *Engine) validateRolePush(ctx context.Context, work RoleWork) error {
 		return errors.New("role work requires a project and current record version")
 	}
 	if work.IdeaID != "" {
-		if _, err := e.dispatchProject(ctx, work.ProjectID); err != nil {
+		if err := e.validateQueuedIdea(ctx, work); err != nil {
 			return err
 		}
-		return e.validateQueuedIdea(ctx, work)
+		_, err := e.dispatchProject(ctx, work.ProjectID)
+		return err
 	}
 	_, _, err := e.queuedRolePlan(ctx, work)
 	return err

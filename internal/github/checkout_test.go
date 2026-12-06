@@ -8,7 +8,10 @@ import (
 
 func TestCheckoutRootRequiresWorkingTreeRoot(t *testing.T) {
 	ctx := t.Context()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	repo := filepath.Join(dir, "repo")
 	worktree := filepath.Join(dir, "linked")
 	bare := filepath.Join(dir, "bare")
