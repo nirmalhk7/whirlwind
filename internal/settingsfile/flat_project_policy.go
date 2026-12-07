@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -13,7 +14,7 @@ import (
 )
 
 func (p projectSetting) hasFlatPolicy() bool {
-	return p.Root != "" || p.Allow != "" || p.Block != "" || p.Checks != nil || len(p.VerificationAllowedDomains) > 0
+	return p.Root != "" || p.Allow != "" || p.Block != "" || p.Checks != nil || p.PreCoding != nil || p.PostCoding != nil || len(p.VerificationAllowedDomains) > 0
 }
 
 func (p projectSetting) validateMapping() error {
@@ -23,6 +24,9 @@ func (p projectSetting) validateMapping() error {
 	if !p.hasFlatPolicy() {
 		if p.Policy == nil {
 			return errors.New("projects mapping requires project policy")
+		}
+		if !model.ValidProjectID(p.ID) {
+			return errors.New("inline project policy requires a valid id")
 		}
 		return nil
 	}
@@ -48,18 +52,28 @@ func (p projectSetting) flatApproval(id string) (projectPolicySetting, error) {
 	if p.Block != "" {
 		rules.BlockedPaths = []string{p.Block}
 	}
-	hasQlty := false
-	for i, command := range p.Checks {
-		argv := strings.Fields(command)
-		if len(argv) == 0 || strings.ContainsAny(command, "'\"\\`|&;<>\r\n") {
-			return projectPolicySetting{}, fmt.Errorf("projects[%q]: check %d must be a whitespace-separated command and arguments", p.Path, i+1)
+	var err error
+	rules.Checks, err = p.flatCommands("check", p.Checks)
+	if err != nil {
+		return projectPolicySetting{}, err
+	}
+	if len(p.PreCoding)+len(p.PostCoding) > 0 {
+		before, err := p.flatCommands("pre_coding", p.PreCoding)
+		if err != nil {
+			return projectPolicySetting{}, err
 		}
-		check := model.Check{Name: fmt.Sprintf("check-%d", i+1), Command: argv}
-		if len(argv) > 1 && filepath.Base(argv[0]) == "qlty" && argv[1] == "check" {
-			check.ReportFormat = "sarif"
+		after, err := p.flatCommands("post_coding", p.PostCoding)
+		if err != nil {
+			return projectPolicySetting{}, err
+		}
+		rules.CodingHooks = &model.AgentHookChecks{Before: before, After: after}
+	}
+	hasQlty := false
+	for i, check := range rules.Checks {
+		if len(check.Command) > 1 && filepath.Base(check.Command[0]) == "qlty" && check.Command[1] == "check" {
+			rules.Checks[i].ReportFormat = "sarif"
 			hasQlty = true
 		}
-		rules.Checks = append(rules.Checks, check)
 	}
 	if !hasQlty {
 		rules.Checks = append([]model.Check{{
@@ -75,4 +89,33 @@ func (p projectSetting) flatApproval(id string) (projectPolicySetting, error) {
 		return projectPolicySetting{}, fmt.Errorf("projects[%q]: %w", p.Path, err)
 	}
 	return projectPolicySetting{Content: string(content), ApprovedSHA256: hash}, nil
+}
+
+var flatEnvironmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func (p projectSetting) flatCommands(label string, commands []string) ([]model.Check, error) {
+	var checks []model.Check
+	for i, command := range commands {
+		check := model.Check{Name: fmt.Sprintf("%s-%d", label, i+1)}
+		argv := strings.Fields(command)
+		// Keep the executable as argv[0] so the sandbox can resolve its
+		// runtime dependencies and validate the explicit environment separately.
+		for len(argv) > 0 {
+			name, value, assignment := strings.Cut(argv[0], "=")
+			if !assignment || !flatEnvironmentName.MatchString(name) {
+				break
+			}
+			if check.Environment == nil {
+				check.Environment = make(map[string]string)
+			}
+			check.Environment[name] = value
+			argv = argv[1:]
+		}
+		if len(argv) == 0 || strings.ContainsAny(command, "'\"\\`|&;<>\r\n") {
+			return nil, fmt.Errorf("projects[%q]: %s %d must be a whitespace-separated command and arguments", p.Path, label, i+1)
+		}
+		check.Command = argv
+		checks = append(checks, check)
+	}
+	return checks, nil
 }

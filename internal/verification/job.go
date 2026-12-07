@@ -149,6 +149,9 @@ func (m JobManifest) validateDefinition() error {
 		if command.ProjectDirectory && (m.Purpose != ProjectSetupPurpose || m.OfflineDockerImage != "" || command.Mode == "autofix") {
 			return errors.New("project-directory execution is only available for native setup checks")
 		}
+		if m.isQltySetupInstall(command) && (m.Quality == nil || m.OfflineDockerImage != "") {
+			return errors.New("Qlty setup installation requires frozen native scanner configuration")
+		}
 	}
 	if m.OfflineDockerImage != "" {
 		return m.validateOfflineDocker()

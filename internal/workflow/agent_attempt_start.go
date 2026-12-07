@@ -144,6 +144,12 @@ func (a *agentRun) failedAttemptChanges(ctx context.Context, attemptID string, f
 }
 
 func (a *agentRun) prepareAttemptResume(chosen model.Provider) error {
+	if a.input.Purpose == repairTDDEvidencePurpose {
+		// Replaying evidence starts at the current snapshot, not in a
+		// conversation that may have checked different files.
+		a.input.SessionID, a.resumeSource = "", ""
+		return nil
+	}
 	saved, err := a.findResumeSession(a.ctx, a.task.ID, a.input.Role, chosen.ID, a.input.CWD, a.task.PlanVersion, a.input.Model, provider.ExecutionProvider(chosen, a.input.Thinking).Kind, thinkingKey(a.input.Thinking), a.input.Purpose, a.input.UnitID, a.input.ExecutionProfile)
 	if err != nil {
 		return fmt.Errorf("%w: session lookup: %w", store.ErrPersistence, err)

@@ -32,6 +32,9 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 	if _, err := e.Project(ctx, p.ID); err != nil {
 		return err
 	}
+	if err := e.Store.CheckIdeationDraftLimit(ctx, p.ID); err != nil {
+		return err
+	}
 	if err := e.CheckIdeationPrerequisites(ctx, p); err != nil {
 		return err
 	}
@@ -77,7 +80,7 @@ func (e *Engine) IdeateWhenAvailable(ctx context.Context, p model.Project, day s
 
 func (e *Engine) previousDirections(ctx context.Context, project string, terms ...string) ([]model.Direction, error) {
 	historyBudget, _ := discoveryHistoryBudgets(e.settings(ctx).Ideation)
-	return e.searchPreviousDirections(ctx, project, strings.Join(terms, " "), historyBudget)
+	return e.searchPreviousDirections(ctx, model.ProposalQuery{ProjectID: project, Terms: strings.Join(terms, " ")}, historyBudget)
 }
 
 func discoveryHistoryBudgets(settings IdeationSchedule) (int, int) {
@@ -108,16 +111,13 @@ func discoveryHistoryBudgets(settings IdeationSchedule) (int, int) {
 	return historyBudget, planBudget
 }
 
-func (e *Engine) searchPreviousDirections(ctx context.Context, project, terms string, perRequest int) ([]model.Direction, error) {
+func (e *Engine) searchPreviousDirections(ctx context.Context, query model.ProposalQuery, perRequest int) ([]model.Direction, error) {
 	settings := e.settings(ctx).Ideation
 	limit := settings.HistoryRecordLimit
 	if limit <= 0 || limit > 12 {
 		limit = 12
 	}
-	query := model.ProposalQuery{ProjectID: project, Limit: limit}
-	if strings.TrimSpace(terms) != "" {
-		query.Terms = terms
-	}
+	query.Limit = limit
 	proposals, err := e.Store.SearchProposals(ctx, query)
 	if err != nil {
 		return nil, err

@@ -97,8 +97,8 @@ func TestInboxOrdersAcrossProjectsAndKeepsTheSelectedPlan(t *testing.T) {
 	d.Present(snapshot)
 	d.ForceDraw()
 	frame := screenText(screen)
-	planLine := "Long Project · " + time.Date(2026, 12, 5, 13, 3, 10, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · Awaiting approval · Plan · Newest plan"
-	ideaLine := "A            · " + time.Date(2026, 12, 5, 13, 2, 0, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · draft · Idea (expand) · Old idea"
+	planLine := "Long Project · " + time.Date(2026, 12, 5, 13, 3, 10, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · Awaiting approval · PL · Newest plan"
+	ideaLine := "A            · " + time.Date(2026, 12, 5, 13, 2, 0, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · draft · ID (expand) · Old idea"
 	if p, i := strings.Index(frame, planLine), strings.Index(frame, ideaLine); p < 0 || i < p {
 		t.Errorf("Inbox rows not ordered or aligned: %q", inboxLabels(d))
 	}

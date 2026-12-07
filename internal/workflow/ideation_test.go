@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -145,6 +147,79 @@ func TestIdeationRepairsOnlyMissingCategoriesAndPreservesAcceptedCandidates(t *t
 	}
 }
 
+func TestIdeationPromptsWithAllCurrentDraftTitlesOnly(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
+	ctx := t.Context()
+	seedDraftIdeas(t, f.engine.Store, f.project.ID, 5)
+	other := model.Project{ID: "other-project", Name: "Other", Path: t.TempDir()}
+	requireWorkflowSuccess(t, f.engine.Store.Put(ctx, "projects", other.ID, other, 0))
+	seedDraftIdeas(t, f.engine.Store, other.ID, 1)
+
+	archivedID := f.project.ID + "-draft-3"
+	approvedID := f.project.ID + "-draft-4"
+	for _, id := range []string{archivedID, approvedID} {
+		record, err := f.engine.Store.Get(ctx, "ideas", id)
+		requireWorkflowSuccess(t, err)
+		idea, err := store.Decode[model.Idea](record)
+		requireWorkflowSuccess(t, err)
+		if id == archivedID {
+			idea.ArchivedAt = "2026-12-01T00:00:00Z"
+		} else {
+			idea.DecisionStatus = "approved"
+		}
+		requireWorkflowSuccess(t, f.engine.Store.Put(ctx, "ideas", id, idea, record.Version))
+	}
+
+	var prompts []string
+	f.engine.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(ctx context.Context, in provider.Input, hooks provider.Hooks) (provider.Output, error) {
+			input := in.Prompt
+			files, err := filepath.Glob(filepath.Join(in.CWD, "ideation-input-*.md"))
+			requireWorkflowSuccess(t, err)
+			for _, file := range files {
+				if strings.Contains(in.Prompt, filepath.Base(file)) {
+					data, err := os.ReadFile(file)
+					requireWorkflowSuccess(t, err)
+					input = string(data)
+					break
+				}
+			}
+			prompts = append(prompts, input)
+			return f.fixture.Run(ctx, in, hooks)
+		})
+	}
+	f.fixture.batches = [][]model.Direction{f.fixture.batch[:1], f.fixture.batch[1:]}
+	requireWorkflowSuccess(t, f.engine.Ideate(ctx, f.project, "2026-12-06"))
+	if len(prompts) != 2 {
+		t.Fatalf("expected generation and repair prompts, got %d", len(prompts))
+	}
+	for n, prompt := range prompts {
+		_, section, ok := strings.Cut(prompt, "Current draft idea titles (project backlog):\n")
+		if !ok {
+			t.Errorf("attempt %d missing draft title section", n+1)
+			continue
+		}
+		titlesJSON, _, _ := strings.Cut(section, "\n")
+		var titles []string
+		requireWorkflowSuccess(t, json.Unmarshal([]byte(titlesJSON), &titles))
+		want := []string{f.project.ID + "-draft-0", f.project.ID + "-draft-1", f.project.ID + "-draft-2"}
+		if !reflect.DeepEqual(titles, want) {
+			t.Errorf("attempt %d draft titles = %q, want %q", n+1, titles, want)
+		}
+		if !strings.Contains(prompt, "Do not generate ideas similar to the current draft idea titles") {
+			t.Errorf("attempt %d missing instruction to avoid similar drafts", n+1)
+		}
+		for _, title := range want {
+			if strings.Contains(prompt, "Earlier issue "+title) || strings.Contains(prompt, "Existing draft "+title) {
+				t.Errorf("attempt %d contains details for draft %q", n+1, title)
+			}
+		}
+		if !strings.Contains(prompt, f.historical.Title) {
+			t.Errorf("attempt %d missing prior non-draft history", n+1)
+		}
+	}
+}
+
 type ideationFixture struct {
 	batch             []model.Direction
 	batches           [][]model.Direction
@@ -233,6 +308,36 @@ func TestIdeationLaterRunSkipsRepeatsAndKeepsDistinctDraft(t *testing.T) {
 	err = f.engine.Store.DB.QueryRow("SELECT count(*) FROM idea_candidates WHERE status='rejected' AND reason LIKE 'exact fingerprint%'").Scan(&rejected)
 	if err != nil || rejected == 0 {
 		t.Fatalf("missing durable duplicate rejection: %d, %v", rejected, err)
+	}
+}
+
+func TestUnchangedIdeationRunsAgainWithoutPostingRepeatIdeas(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
+	ctx := t.Context()
+	requireWorkflowSuccess(t, f.engine.Ideate(ctx, f.project, "2026-10-12"))
+	// Use the snapshot after the original ideas have entered project history.
+	_, _, snapshot, _, err := f.engine.prepareDiscovery(WithFreshDiscovery(ctx, true), f.project)
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, f.engine.saveDiscoverySnapshot(ctx, f.project.ID, snapshot))
+	before, err := f.engine.Store.List(ctx, "inbox")
+	requireWorkflowSuccess(t, err)
+	calls := f.fixture.generations
+
+	if err := f.engine.Ideate(ctx, f.project, "2026-10-13"); !errors.Is(err, errIncompleteIdeation) {
+		t.Fatalf("repeat-only batch should produce no new ideas: %v", err)
+	}
+	if f.fixture.generations <= calls {
+		t.Error("unchanged snapshot skipped the Ideation agent")
+	}
+	ideas, err := f.engine.Store.List(ctx, "ideas")
+	requireWorkflowSuccess(t, err)
+	if len(ideas) != 4 {
+		t.Errorf("repeat-only batch added drafts: got %d ideas, want the original four", len(ideas))
+	}
+	after, err := f.engine.Store.List(ctx, "inbox")
+	requireWorkflowSuccess(t, err)
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("repeat-only batch changed Inbox: got %d records, previously %d", len(after), len(before))
 	}
 }
 

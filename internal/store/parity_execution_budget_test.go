@@ -46,3 +46,27 @@ func TestParityExecutionContinuesBeyondWholePlanAttemptAndRuntimeCeilings(t *tes
 		t.Fatalf("unbounded loop lost usage accounting: %+v %v", usage, err)
 	}
 }
+
+func TestCanonicalCodingReservesTheConfiguredAttemptRuntime(t *testing.T) {
+	s := openTest(t)
+	ctx := t.Context()
+	if err := s.Put(ctx, "ideas", "i", parityIdea(t, s), 0); err != nil {
+		t.Fatal(err)
+	}
+	plan := model.ExecutionPlan{ID: "plan", IdeaID: "i", ProjectID: "p", IdeationRunID: "source", Stage: "coding"}
+	if err := s.Put(ctx, "execution_plans", plan.ID, plan, 0); err != nil {
+		t.Fatal(err)
+	}
+	request := model.BudgetReservation{AttemptID: "coder", TaskID: plan.ID, Owner: "supervisor", Role: "code", RuntimeSeconds: 720, Pool: "provider", PoolConcurrency: 1}
+	if err := s.ReserveBudget(ctx, request, model.BudgetPolicy{}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := s.Get(ctx, "budget_reservations", request.AttemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := Decode[model.BudgetReservation](record)
+	if err != nil || reservation.RuntimeSeconds != 720 {
+		t.Fatalf("reserved runtime %d, want 720: %v", reservation.RuntimeSeconds, err)
+	}
+}

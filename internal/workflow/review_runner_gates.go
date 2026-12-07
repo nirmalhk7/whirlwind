@@ -55,11 +55,9 @@ func completeRunnerStreams(manifest verification.JobManifest, raw verification.J
 		if result.Autofix != nil || result.Status == "error" || result.Status == "timeout" || !owned || !result.Runtime.CleanupVerified {
 			return report, errors.New("runner report contains incomplete execution or pending source fixes")
 		}
-		value := result.Result
-		var err error
-		value.Output, value.Diagnostics, err = verification.ReadJobStreams(manifest.Root, index)
+		value, err := verification.ReadJobResultEvidence(manifest, index, result)
 		if err != nil {
-			return report, fmt.Errorf("runner command streams unavailable: %w", err)
+			return report, fmt.Errorf("runner command evidence unavailable: %w", err)
 		}
 		if verification.IsQltyHeadDiffCommand(value.Command) {
 			if err := verification.ValidateQltyResult(value); err != nil {

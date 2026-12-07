@@ -109,7 +109,8 @@ func (report JobReport) validateCommandResults(m JobManifest) (bool, *model.Qual
 		if err := validateJobResult(m, index, result); err != nil {
 			return false, nil, err
 		}
-		if !m.Commands[index].ProjectDirectory && baselineQlty(result.Result) {
+		if !m.Commands[index].ProjectDirectory && baselineQlty(result.Result) ||
+			m.isQltySetupInstall(m.Commands[index]) && result.Status == "pass" {
 			if err := validateJobQltyIdentity(m.Quality, result); err != nil {
 				return false, nil, fmt.Errorf("Qlty check %q: %w", result.Name, err)
 			}

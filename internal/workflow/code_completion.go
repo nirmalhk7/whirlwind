@@ -16,7 +16,12 @@ func (e *Engine) finishCode(ctx context.Context, p model.Project, t *model.Execu
 	t.Handoff.Branch = t.Branch
 	t.Handoff.NextAction = "verify full implementation"
 	if err := e.requireTDDEvidence(ctx, *t); err != nil {
-		return err
+		if !errors.Is(err, errMissingTDDEvidence) {
+			return err
+		}
+		t.Stage, t.Error, t.ChecksPassed = "repair", err.Error(), false
+		t.Handoff.NextAction = "Refresh the regression evidence on the existing candidate."
+		return e.progress(ctx, t)
 	}
 	if err := e.verify(ctx, p, t); err != nil {
 		if errors.Is(err, store.ErrPersistence) || errors.Is(err, verification.ErrJobSetup) || errors.Is(err, execution.ErrSandbox) {

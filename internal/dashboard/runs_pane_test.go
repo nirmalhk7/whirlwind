@@ -3,6 +3,7 @@ package dashboard
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
@@ -14,6 +15,26 @@ import (
 const (
 	runsFixtureReviewModel = "review-model"
 )
+
+func TestRunsShowLocalTimestampBeforeRunID(t *testing.T) {
+	d := New()
+	d.Present(control.Snapshot{
+		"operations": {record("idea-run", model.Operation{Kind: "ideation", Subject: "p", Stage: "failed", StartedAt: "2026-11-08T09:00:00Z"})},
+		"sessions":   {record("code-run", model.Attempt{AttemptID: "code-run", Role: "code", Provider: "codex", Status: "running", Model: "live-model", StartedAt: "2026-11-08T10:00:00Z"})},
+	})
+	for i, expected := range []struct {
+		hour int
+		id   string
+	}{
+		{10, "code-run"}, {9, "idea-run"},
+	} {
+		_, details := d.runs.GetItemText(i)
+		want := time.Date(2026, 11, 8, expected.hour, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · " + expected.id
+		if !strings.HasPrefix(details, want) {
+			t.Errorf("row %d details = %q, want prefix %q", i, details, want)
+		}
+	}
+}
 
 func runList(d *Dashboard) *tview.List {
 	d.focus = 2
@@ -52,7 +73,7 @@ func TestRunsReplacePlansAndShowNewestAgentHistory(t *testing.T) {
 	if list.GetItemCount() != 4 {
 		t.Fatalf("want four runs across both projects after hiding successes, got %d", list.GetItemCount())
 	}
-	if first, _ := list.GetItemText(0); !strings.Contains(first, "Other Repo") || !strings.Contains(first, "plan") {
+	if first, _ := list.GetItemText(0); !strings.Contains(first, "Other Repo") || !strings.HasPrefix(first, "PL ·") {
 		t.Errorf("newest run from the other project missing: %s", first)
 	}
 	assertNewestRunRows(t, list)
@@ -78,7 +99,7 @@ func TestRunsReplacePlansAndShowNewestAgentHistory(t *testing.T) {
 
 func assertNewestRunRows(t *testing.T, list *tview.List) {
 	t.Helper()
-	for i, want := range []string{"ideate", "review"} {
+	for i, want := range []string{"ID ·", "RE ·"} {
 		primary, secondary := list.GetItemText(i + 1)
 		if !strings.Contains(primary, want) {
 			t.Errorf("row %d: %q", i, primary)
@@ -86,6 +107,54 @@ func assertNewestRunRows(t *testing.T, list *tview.List) {
 		for _, field := range []string{[]string{"live-model", runsFixtureReviewModel}[i], "2026-11-08"} {
 			if !strings.Contains(secondary, field) {
 				t.Errorf("run row missing %q: %s", field, secondary)
+			}
+		}
+	}
+}
+
+func TestRunsRenderWhiteDetailsAndBoldStatusColors(t *testing.T) {
+	d := New()
+	screen := tcell.NewSimulationScreen("UTF-8")
+	d.SetScreen(screen)
+	t.Cleanup(screen.Fini)
+	screen.SetSize(200, 40)
+	d.Present(control.Snapshot{
+		"projects": {record("p", model.Project{ID: "p"})},
+		"sessions": {record("coding", model.Attempt{
+			ProjectID: "p", Role: "code", ProviderName: "Codex", Model: "test-model",
+			Status: "running", StartedAt: "2026-11-08T10:00:00Z",
+		})},
+		"operations": {record("failed-idea", model.Operation{
+			Kind: "ideation", Subject: "p", Stage: "failed", StartedAt: "2026-11-08T09:00:00Z",
+		})},
+	})
+	for _, selected := range []int{0, 1} {
+		d.runs.SetCurrentItem(selected)
+		d.ForceDraw()
+		x, y, _, _ := d.runs.GetInnerRect()
+		for _, run := range []struct {
+			row    int
+			prefix string
+			status string
+			color  tcell.Color
+		}{
+			{0, "CD · Codex · ", "running", tcell.ColorGreen},
+			{1, "ID · ", "failed", tcell.ColorRed},
+		} {
+			top := y + 2*run.row
+			for i, want := range run.status {
+				char, _, style, _ := screen.GetContent(x+len([]rune(run.prefix))+i, top)
+				foreground, _, attributes := style.Decompose()
+				if char != want || foreground != run.color || attributes&tcell.AttrBold == 0 {
+					t.Errorf("selection %d: %s cell %d = %q, color %v, attributes %v", selected, run.status, i, char, foreground, attributes)
+				}
+			}
+			_, _, primary, _ := screen.GetContent(x, top)
+			_, _, details, _ := screen.GetContent(x, top+1)
+			_, primaryBackground, _ := primary.Decompose()
+			foreground, background, _ := details.Decompose()
+			if foreground != tcell.ColorWhite || background == tcell.ColorWhite || background != primaryBackground {
+				t.Errorf("selection %d: %s details need white text and the row's contrasting background, got %v on %v (primary %v)", selected, run.status, foreground, background, primaryBackground)
 			}
 		}
 	}
@@ -103,7 +172,7 @@ func TestRunSelectionSurvivesRefreshAndNewerRuns(t *testing.T) {
 	snapshot["sessions"] = append(snapshot["sessions"], record("newest", model.Attempt{AttemptID: "newest", ProjectID: "p", Role: "plan", Status: "running", StartedAt: "2026-11-08T11:00:00Z"}))
 	d.Present(snapshot)
 	primary, _ := list.GetItemText(list.GetCurrentItem())
-	if !strings.Contains(primary, "code") {
+	if !strings.HasPrefix(primary, "CD ·") {
 		t.Fatalf("refresh changed selected run: %q", primary)
 	}
 }
@@ -207,5 +276,27 @@ func TestPlannerRunStatusReportsPublicationRatherThanProviderExit(t *testing.T) 
 	row, _ = present()
 	if row != "No runs" {
 		t.Fatalf("successful publication should disappear from Runs: %q", row)
+	}
+}
+
+func TestRunsShowsOnlySupportedRunTypes(t *testing.T) {
+	d := New()
+	known := map[string]string{"ideate": "ID", "plan": "PL", "code": "CD", "review": "RE", "finalizer": "FZ"}
+	var sessions []model.Record
+	for role := range known {
+		sessions = append(sessions, record(role, model.Attempt{Role: role, Status: "failed"}))
+	}
+	sessions = append(sessions, record("other", model.Attempt{Role: "other", Status: "failed"}))
+	d.Present(control.Snapshot{"sessions": sessions})
+	for index, row := range d.runRows {
+		label, _ := d.runs.GetItemText(index)
+		want, ok := known[row.id]
+		if !ok || !strings.HasPrefix(label, want+" ·") {
+			t.Fatalf("unexpected run type for %q: %q", row.id, label)
+		}
+		delete(known, row.id)
+	}
+	if len(known) != 0 {
+		t.Fatalf("Runs omitted types: %v", known)
 	}
 }

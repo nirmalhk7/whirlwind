@@ -14,7 +14,7 @@ import (
 var errIncompleteIdeation = errors.New("ideation incomplete")
 
 func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, day string) error {
-	prompt, previous, snapshot, unchanged, err := e.prepareDiscovery(ctx, p)
+	prompt, previous, snapshot, _, err := e.prepareDiscovery(WithFreshDiscovery(ctx, true), p)
 	if err != nil {
 		if errors.Is(err, errIdeationHistoryBudget) {
 			return e.pauseFailedIdeation(ctx, p, day, err)
@@ -24,11 +24,11 @@ func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, d
 	if err := e.validateIdeationRunIdentity(ctx, p, snapshot.Commit); err != nil {
 		return err
 	}
-	if unchanged {
-		return e.pauseUnchangedIdeation(ctx, p, day)
-	}
 	directions, err := e.generateDirections(ctx, p, prompt, previous, snapshot)
 	if err != nil && len(directions) == 0 {
+		if errors.Is(err, store.ErrIdeationDraftLimit) {
+			return err
+		}
 		return e.pauseFailedIdeation(ctx, p, day, err)
 	}
 	for n := range directions {
@@ -40,7 +40,7 @@ func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, d
 		d.ProjectID = p.ID
 		d.Day = day
 	}
-	saveErr := e.saveGeneratedDirections(ctx, p, day, directions, snapshot)
+	saveErr := e.saveGeneratedDirections(ctx, p, day, directions, snapshot, errors.Is(err, store.ErrIdeationDraftLimit))
 	if err != nil {
 		// An interruption remains a run error even when useful ideas survived.
 		if errors.Is(saveErr, errIncompleteIdeation) {
@@ -51,17 +51,6 @@ func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, d
 	return saveErr
 }
 
-func (e *Engine) pauseUnchangedIdeation(ctx context.Context, project model.Project, day string) error {
-	if err := e.Store.SaveDirectionsForSlot(ctx, project.ID, day, ideationScheduleSlot(ctx, day), nil); err != nil {
-		return err
-	}
-	err := fmt.Errorf("%w: no new evidence-backed directions; missing categories: %s", errIncompleteIdeation, strings.Join(directionCategories, ", "))
-	if noticeErr := e.Store.Notify(ctx, "", "ideation_paused", fmt.Sprintf("%s: %v", project.Name, err)); noticeErr != nil {
-		return noticeErr
-	}
-	return err
-}
-
 func (e *Engine) pauseFailedIdeation(ctx context.Context, project model.Project, day string, failure error) error {
 	if err := e.Store.SaveDirectionsForSlot(ctx, project.ID, day, ideationScheduleSlot(ctx, day), nil); err != nil {
 		return errors.Join(failure, err)
@@ -70,11 +59,11 @@ func (e *Engine) pauseFailedIdeation(ctx context.Context, project model.Project,
 	return errors.Join(failure, e.Store.Notify(ctx, "", "ideation_paused", message))
 }
 
-func (e *Engine) saveGeneratedDirections(ctx context.Context, p model.Project, day string, directions []model.Direction, snapshot discoverySnapshot) error {
+func (e *Engine) saveGeneratedDirections(ctx context.Context, p model.Project, day string, directions []model.Direction, snapshot discoverySnapshot, atDraftLimit bool) error {
 	if err := e.Store.SaveDirectionsForSlot(ctx, p.ID, day, ideationScheduleSlot(ctx, day), directions); err != nil {
 		return err
 	}
-	if err := e.notifyGeneratedDirections(ctx, p, directions); err != nil {
+	if err := e.notifyGeneratedDirections(ctx, p, directions, atDraftLimit); err != nil {
 		return err
 	}
 	if err := e.saveDiscoverySnapshot(ctx, p.ID, snapshot); err != nil {
@@ -86,20 +75,23 @@ func (e *Engine) saveGeneratedDirections(ctx context.Context, p model.Project, d
 	return validateCompleteDirections(directions)
 }
 
-func (e *Engine) notifyGeneratedDirections(ctx context.Context, project model.Project, directions []model.Direction) error {
-	if len(directions) > 0 {
-		message := fmt.Sprintf("%s: %d evidence-backed ideas await your selection", project.Name, len(directions))
-		if missing := missingDirectionCategories(directions); len(missing) > 0 {
-			noun := "ideas"
-			if len(directions) == 1 {
-				noun = "idea"
-			}
+func (e *Engine) notifyGeneratedDirections(ctx context.Context, project model.Project, directions []model.Direction, atDraftLimit bool) error {
+	if len(directions) == 0 {
+		return nil
+	}
+	message := fmt.Sprintf("%s: %d evidence-backed ideas await your selection", project.Name, len(directions))
+	if missing := missingDirectionCategories(directions); len(missing) > 0 {
+		noun := "ideas"
+		if len(directions) == 1 {
+			noun = "idea"
+		}
+		if atDraftLimit {
+			message = fmt.Sprintf("%s: Ideation saved %d new %s before reaching the draft limit.", project.Name, len(directions), noun)
+		} else {
 			message = fmt.Sprintf("%s: partial ideation saved %d evidence-backed %s; no qualifying idea for %s", project.Name, len(directions), noun, strings.Join(missing, ", "))
 		}
-		return e.Store.Notify(ctx, "", "ideas_ready", message)
 	}
-	message := fmt.Sprintf("%s: ideation incomplete; no worthwhile new direction for categories: %s", project.Name, strings.Join(directionCategories, ", "))
-	return e.Store.Notify(ctx, "", "ideation_paused", message)
+	return e.Store.Notify(ctx, "", "ideas_ready", message)
 }
 
 // IdeateWhenAvailable queues a manual run behind active generation for this project.
@@ -155,6 +147,9 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 	var rejected error
 	var repeated bool
 	for attempt := 0; attempt < maxAttempts && len(missingDirectionCategories(accepted)) != 0; attempt++ {
+		if err := e.Store.CheckIdeationDraftLimit(ctx, request.project.ID); err != nil {
+			return accepted, err
+		}
 		request.accepted = accepted
 		request.attempt = attempt
 		if err := e.reserveRepairCandidates(ctx, &request); err != nil {
@@ -171,6 +166,9 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 			return accepted, err
 		}
 		published, err := e.publishDirectionCandidates(ctx, request, directions)
+		if errors.Is(err, store.ErrIdeationDraftLimit) {
+			return published, err
+		}
 		if err != nil {
 			return accepted, err
 		}

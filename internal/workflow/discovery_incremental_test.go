@@ -57,16 +57,12 @@ func TestZeroCandidatesAreIncompleteAfterBoundedGenerationRepairs(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	notified := false
 	for _, row := range rows {
-		notice, decodeErr := store.Decode[model.Notification](row)
-		if decodeErr != nil {
-			t.Fatal(decodeErr)
+		notice, err := store.Decode[model.Notification](row)
+		requireWorkflowSuccess(t, err)
+		if notice.Kind == "ideation_paused" || notice.Kind == "ideas_ready" {
+			t.Errorf("empty result added an Ideation Inbox item: %+v", notice)
 		}
-		notified = notified || notice.Kind == "ideation_paused"
-	}
-	if !notified {
-		t.Fatal("empty incomplete run did not notify the human")
 	}
 }
 

@@ -346,7 +346,16 @@ func TestLocalPlanPolicyInvalidationRemainsApprovableAfterFailureHandler(t *test
 	if err := e.ReviewLocalPlan(ctx, task.ID, version, "approve", view.Hash, ""); err != nil {
 		t.Fatal(err)
 	}
-	approved, _ := localStoredTask(t, e, task.ID)
+	approved, taskVersion := localStoredTask(t, e, task.ID)
+	oldWorkspace := t.TempDir()
+	artifact := filepath.Join(oldWorkspace, "previous-attempt.txt")
+	if err := os.WriteFile(artifact, []byte("previous attempt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	approved.Worktree, approved.Branch, approved.Base = oldWorkspace, "old-candidate", "old-base"
+	if err := e.Store.Put(ctx, "execution_plans", task.ID, approved, taskVersion); err != nil {
+		t.Fatal(err)
+	}
 	project, err := e.Project(ctx, task.ProjectID)
 	if err != nil {
 		t.Fatal(err)
@@ -374,6 +383,15 @@ func TestLocalPlanPolicyInvalidationRemainsApprovableAfterFailureHandler(t *test
 	}
 	if err := e.ReviewLocalPlan(ctx, task.ID, version, "approve", view.Hash, ""); err != nil {
 		t.Fatalf("edited approval cannot recover: %v", err)
+	}
+	reapproved, _ := localStoredTask(t, e, task.ID)
+	if reapproved.PlanVersion <= approved.PlanVersion || reapproved.Worktree != "" ||
+		reapproved.Branch != "" || reapproved.Base != "" {
+		t.Fatalf("fresh approval inherited the prior workspace: version=%d path=%q branch=%q base=%q",
+			reapproved.PlanVersion, reapproved.Worktree, reapproved.Branch, reapproved.Base)
+	}
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("previous run evidence was removed: %v", err)
 	}
 }
 

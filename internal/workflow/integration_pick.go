@@ -274,9 +274,6 @@ func (p *integrationPick) conflictProject() (model.Project, error) {
 	if err := ValidateUnitScopes(project, []model.Unit{*p.unit}); err != nil {
 		return project, err
 	}
-	if len(p.unit.AllowedPaths) > 0 {
-		project.Policy.AllowedPaths = p.unit.AllowedPaths
-	}
 	if err := validateCodingPaths(project.Policy, p.state.Paths); err != nil {
 		return project, err
 	}

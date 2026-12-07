@@ -32,6 +32,18 @@ func TestDisabledIdeationDoesNotCollectSources(t *testing.T) {
 	}
 }
 
+func TestScheduledIdeationRunsAlongsideSelectedWork(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
+	f.engine.running["selected-plan"] = func() {}
+	when := time.Date(2026, 11, 23, 16, 0, 0, 0, time.UTC)
+	f.engine.runIdeationSchedule(t.Context(), IdeationSchedule{Cron: "CRON_TZ=UTC */5 * * * *"}, when)
+	ideas, err := f.engine.Store.List(t.Context(), "ideas")
+	requireWorkflowSuccess(t, err)
+	if f.fixture.generations == 0 || len(ideas) != 4 {
+		t.Fatalf("selected work blocked scheduled Ideation: provider calls=%d, saved ideas=%d", f.fixture.generations, len(ideas))
+	}
+}
+
 func TestConfiguredIdeationDueDateAcrossTimezoneAndDST(t *testing.T) {
 	schedule := IdeationSchedule{Cron: "CRON_TZ=America/Denver 30 9 * * *"}
 	for _, tc := range []struct{ now, day string }{

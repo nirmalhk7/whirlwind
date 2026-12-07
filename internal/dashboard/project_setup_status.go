@@ -18,7 +18,7 @@ func (d *Dashboard) addProjectSetupNotices() {
 		if path, ok := d.projectHealth[project.ID]; ok {
 			text += " (Git path: " + path.Status + ")"
 		}
-		row := d.latestSetupFailure(project.ID)
+		row := d.latestProjectSetup(project.ID, "failed")
 		if row.operation != nil {
 			if reason := strings.Join(strings.Fields(row.operation.Error), " "); reason != "" {
 				text += ": " + reason
@@ -31,11 +31,11 @@ func (d *Dashboard) addProjectSetupNotices() {
 	}
 }
 
-func (d *Dashboard) latestSetupFailure(projectID string) runRow {
+func (d *Dashboard) latestProjectSetup(projectID, stage string) runRow {
 	var latest runRow
 	for _, record := range d.snapshot["operations"] {
 		operation, err := store.Decode[model.Operation](record)
-		if err != nil || d.checkoutProjectID(operation.Subject) != projectID || operation.Kind != "project_setup" || operation.Stage != "failed" {
+		if err != nil || d.checkoutProjectID(operation.Subject) != projectID || operation.Kind != "project_setup" || stage != "" && operation.Stage != stage {
 			continue
 		}
 		row := runRow{id: record.ID, operation: &ideationRunView{Operation: operation}, started: runStart(operation.StartedAt, record.UpdatedAt), order: record.CreatedOrder}
@@ -52,16 +52,27 @@ func (d *Dashboard) openProjectSetupNotice(index int) bool {
 	}
 	projectID := d.inboxRows[index].projectID
 	d.selectInboxProject(projectID)
-	for i, row := range d.runRows {
-		if d.checkoutProjectID(row.projectID) == projectID && row.operation != nil && row.operation.Kind == "project_setup" && row.operation.Stage == "failed" {
-			d.runs.SetCurrentItem(i)
-			d.showRunLogs(i)
-			return true
-		}
+	row := d.latestProjectSetup(projectID, "failed")
+	if row.operation != nil {
+		d.showProjectSetup(projectSetupRunDetails(row.id, *row.operation))
+	} else {
+		d.showProjectSetup("Project setup failed. No failed setup operation is retained. Inspect the supervisor logs before retrying.")
 	}
-	view := tview.NewTextView().SetText("Project setup failed. No failed setup operation is retained. Inspect Runs or the supervisor logs before retrying.")
+	return true
+}
+
+func (d *Dashboard) openSelectedProjectSetup() bool {
+	row := d.latestProjectSetup(d.projectID, "")
+	if row.operation == nil {
+		return false
+	}
+	d.showProjectSetup(projectSetupRunDetails(row.id, *row.operation))
+	return true
+}
+
+func (d *Dashboard) showProjectSetup(details string) {
+	view := tview.NewTextView().SetText(details)
 	view.SetBorder(true).SetTitle(" Project setup · Esc to close ")
 	d.modal = view
 	d.SetRoot(view, true).SetFocus(view)
-	return true
 }

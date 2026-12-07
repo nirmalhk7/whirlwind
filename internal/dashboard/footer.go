@@ -8,7 +8,7 @@ import (
 	"whirlwind/internal/control"
 )
 
-const keyboardShortcuts = "Tab/Shift-Tab panels | Home/End first/last | PgUp/PgDn page | Enter open (Runs: logs) | i Run ideation (Projects) | v/click rationale (Inbox) | a choose direction / prepare plan (Inbox) | d delete (Inbox) | h rejected history (Inbox) | o earlier directions (Inbox) | t tasks (Inbox) | r retry failed setup (Runs) | r recheck setup (Projects) | r plan review (approve / request changes / reject) (Plans) | v Vim editor (plan review, plan view) | c questions | p permissions | f finalization | x stop/resume runners | j/k/g/G/h/l scroll (text) | Ctrl-B/Ctrl-F page (text) | Esc close | ? all keys | q/Ctrl-C quit"
+const keyboardShortcuts = "Tab/Shift-Tab panels | Home/End first/last | PgUp/PgDn page | Enter open (Runs: logs) | i Run ID (Projects) | v/click rationale (Inbox) | a choose direction / prepare plan (Inbox) | d delete (Inbox) | h rejected history (Inbox) | o earlier directions (Inbox) | t tasks (Inbox) | Enter setup details (Projects) | r retry/recheck setup (Projects) | r plan review (approve / request changes / reject) (Plans) | v Vim editor (plan review, plan view) | c questions | p permissions | f finalization | x stop/resume runners | j/k/g/G/h/l scroll (text) | Ctrl-B/Ctrl-F page (text) | Esc close | ? all keys | q/Ctrl-C quit"
 
 func (d *Dashboard) updateRunnerStatus(snapshot control.Snapshot) {
 	online := supervisorOnline(snapshot)

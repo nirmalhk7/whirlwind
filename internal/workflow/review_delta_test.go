@@ -71,7 +71,7 @@ func TestRepairReviewUsesDeltaOnlyWithMatchingPriorEvidence(t *testing.T) {
 	task.Worktree = repo
 	task.Base = git(reviewDeltaGitRevParse, "HEAD")
 	task.Risk = "low"
-	task.Plan = &model.PlanSpecification{Objective: "fix", AcceptanceCriteria: []string{"correct"}}
+	task.Plan = &model.PlanSpecification{Objective: "fix", AcceptanceCriteria: []string{"correct"}, Units: []model.Unit{{AllowedPaths: []string{"repair.txt"}}}}
 	if err := os.WriteFile(filepath.Join(repo, "first.txt"), []byte("first change\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +105,9 @@ func TestRepairReviewUsesDeltaOnlyWithMatchingPriorEvidence(t *testing.T) {
 	}
 	if !strings.Contains(snapshot.Prompt, "Repair delta") || strings.Contains(snapshot.Prompt, "+first change") || !strings.Contains(snapshot.Prompt, "remaining blocker") {
 		t.Fatalf("delta or findings lost: %s", snapshot.Prompt)
+	}
+	if !strings.Contains(snapshot.Prompt, `Additional changed files: ["first.txt"]`) {
+		t.Fatalf("review delta did not show the additional file from the full candidate: %s", snapshot.Prompt)
 	}
 	step.project.PolicyHash = "changed"
 	snapshot, err = step.reviewSnapshot()

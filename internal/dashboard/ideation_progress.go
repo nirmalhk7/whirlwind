@@ -9,7 +9,7 @@ import (
 
 func ideationRunDetails(id string, run ideationRunView) string {
 	var text strings.Builder
-	fmt.Fprintf(&text, "Ideation run: %s\nProject: %s\nStatus: %s\nStarted: %s\nFinished: %s\nRepository snapshot: %s\nConfiguration: %s\nCurrent uniqueness policy: Deferred\n", id, run.Subject, ideationRunStatus(run), recordedRuntimeValue(run.StartedAt), recordedRuntimeValue(run.FinishedAt), recordedRuntimeValue(run.RepositoryRevision), recordedRuntimeValue(run.ConfigurationHash))
+	fmt.Fprintf(&text, "ID run: %s\nProject: %s\nStatus: %s\nStarted: %s\nFinished: %s\nRepository snapshot: %s\nConfiguration: %s\nCurrent uniqueness policy: Deferred\n", id, run.Subject, ideationRunStatus(run), recordedRuntimeValue(run.StartedAt), recordedRuntimeValue(run.FinishedAt), recordedRuntimeValue(run.RepositoryRevision), recordedRuntimeValue(run.ConfigurationHash))
 	if run.RegistrationIdeation() {
 		text.WriteString("Trigger: project registration (automatic)\n")
 	}

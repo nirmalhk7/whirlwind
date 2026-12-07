@@ -73,8 +73,8 @@ func assertFailedSetupSummary(t *testing.T, d *Dashboard, view, reason string) {
 		t.Errorf("failed setup was shown as Git health: %q", label)
 	}
 	run, _ := d.runs.GetItemText(0)
-	if !strings.HasPrefix(run, "Setup failed:") {
-		t.Errorf("Runs hid the terminal setup outcome behind its phase: %q", run)
+	if run != "No runs" {
+		t.Errorf("setup appeared in Runs: %q", run)
 	}
 	inbox, _ := d.inbox.GetItemText(0)
 	if !strings.Contains(inbox, reason) || !strings.Contains(inbox, "Git path: OK") {
@@ -96,7 +96,7 @@ func assertFailedSetupNoticeOpens(t *testing.T, d *Dashboard, reason string) {
 	if !ok {
 		t.Fatal("Enter on the Inbox setup notice did not open the setup run")
 	}
-	for _, marker := range []string{setupFixtureMostRecentOperation, reason, "Press r in Runs"} {
+	for _, marker := range []string{setupFixtureMostRecentOperation, reason, "Press r in Projects"} {
 		if !strings.Contains(viewer.GetText(false), marker) {
 			t.Errorf("opened setup detail did not show %q: %s", marker, viewer.GetText(false))
 		}

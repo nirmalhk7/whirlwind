@@ -138,7 +138,7 @@ func TestParityCompletedPlannerShowsSeparatePlanApproval(t *testing.T) {
 	plan := model.ExecutionPlan{ID: idea.PlanID, ProjectID: idea.ProjectID, Stage: "plan_approval", PlanDocument: &model.PlanDocument{Hash: "document"}}
 	d.snapshot["execution_plans"] = []model.Record{record(plan.ID, plan)}
 	d.showIdeaRecord(idea, 1)
-	if text := d.ideaDetailView.GetText(false); !strings.Contains(text, "Planner completed") || !strings.Contains(text, "Awaiting approval") {
+	if text := d.ideaDetailView.GetText(false); !strings.Contains(text, "PL completed") || !strings.Contains(text, "Awaiting approval") {
 		t.Fatalf("authoring/approval states conflated: %s", text)
 	}
 	d.closeModal()
@@ -146,7 +146,7 @@ func TestParityCompletedPlannerShowsSeparatePlanApproval(t *testing.T) {
 	plan.PlanDocument.ApprovedHash = "document"
 	d.snapshot["execution_plans"] = []model.Record{record(plan.ID, plan)}
 	d.showIdeaRecord(idea, 1)
-	if text := d.ideaDetailView.GetText(false); !strings.Contains(text, "Planner completed") || !strings.Contains(text, "Plan Approved") {
+	if text := d.ideaDetailView.GetText(false); !strings.Contains(text, "PL completed") || !strings.Contains(text, "Plan Approved") {
 		t.Fatalf("approval state unavailable: %s", text)
 	}
 }
@@ -241,7 +241,7 @@ func TestParityApprovedIdeaIsReadOnlyAndShowsProvenance(t *testing.T) {
 	if d.ideaDetailView == nil {
 		t.Fatal("idea details unavailable")
 	}
-	for _, text := range []string{"source-run", "approved", "Awaiting Planner", "Recorded legacy assessment ()", "Project: Project"} {
+	for _, text := range []string{"source-run", "approved", "Awaiting PL", "Recorded legacy assessment ()", "Project: Project"} {
 		if !strings.Contains(d.ideaDetailView.GetText(false), text) {
 			t.Fatalf("missing provenance %q", text)
 		}
@@ -367,7 +367,7 @@ func TestParityArchivedIdeaHistoryOffersReasonedReconsideration(t *testing.T) {
 
 func TestParityCompletedIdeaShowsPlannerCompletion(t *testing.T) {
 	body := ideaDetails(model.Idea{DecisionStatus: "complete", PlanID: "plan"})
-	if !strings.Contains(body, "Planning: Planner completed") || !strings.Contains(body, "Linked plan: plan") {
+	if !strings.Contains(body, "Planning: PL completed") || !strings.Contains(body, "Linked plan: plan") {
 		t.Fatalf("completed idea lost planning result: %s", body)
 	}
 }

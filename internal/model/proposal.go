@@ -49,12 +49,13 @@ type ProposalReconsideration struct {
 }
 
 type ProposalQuery struct {
-	ProjectID  string
-	Terms      string
-	Category   string
-	Components []string
-	Statuses   []string
-	Limit      int
+	ProjectID     string
+	Terms         string
+	Category      string
+	Components    []string
+	Statuses      []string
+	ExcludeDrafts bool
+	Limit         int
 }
 
 // ProposalFingerprint excludes title and hashes normalized project/problem/

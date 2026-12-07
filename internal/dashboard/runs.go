@@ -57,14 +57,14 @@ func (d *Dashboard) appendOperationRuns(rows []runRow) []runRow {
 	for _, record := range d.snapshot["operations"] {
 		var operation ideationRunView
 		if err := json.Unmarshal(record.Data, &operation); err != nil {
-			d.detail.SetText("Cannot read ideation history: " + err.Error())
+			d.detail.SetText("Cannot read ID history: " + err.Error())
 			continue
 		}
-		if operation.Kind != "ideation" && operation.Kind != "project_setup" {
+		if operation.Kind != "ideation" {
 			continue
 		}
 		hasPartialError := operation.Stage == "partial" && operation.Error != ""
-		if (!visibleRunStatus(operation.Stage) && !hasPartialError) || (operation.Kind == "ideation" && ideationHadNoQualifyingDirection(operation)) {
+		if (!visibleRunStatus(operation.Stage) && !hasPartialError) || ideationHadNoQualifyingDirection(operation) {
 			continue
 		}
 		rows = append(rows, runRow{id: record.ID, projectID: operation.Subject, operation: &operation, started: runStart(operation.StartedAt, record.UpdatedAt), order: record.CreatedOrder})
@@ -78,7 +78,7 @@ func (d *Dashboard) appendAttemptRuns(rows []runRow) ([]runRow, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !visibleRunStatus(attempt.Status) {
+		if !visibleRunStatus(attempt.Status) || agentRoleLabel(attempt.Role) == "" {
 			continue
 		}
 		projectID := attempt.ProjectID
@@ -121,9 +121,9 @@ func (d *Dashboard) renderRunRows(rows []runRow) {
 		}
 		label, details := runRowText(row)
 		if project := d.projectName(row.projectID); project != "" && len(d.projectRows) > 1 {
-			label += " · " + project
+			label += " · " + tview.Escape(project)
 		}
-		d.runs.AddItem(tview.Escape(label), tview.Escape(details), 0, nil)
+		d.runs.AddItem(label, tview.Escape(details), 0, nil)
 	}
 	if len(rows) == 0 {
 		d.runID = ""
@@ -139,8 +139,13 @@ func (d *Dashboard) renderRunRows(rows []runRow) {
 }
 
 func runRowText(row runRow) (string, string) {
+	when := "time not recorded"
+	if !row.started.IsZero() {
+		when = row.started.Local().Format("2006-01-02 15:04")
+	}
+	details := when + " · " + row.id
 	if row.operation != nil {
-		return operationRunLabel(*row.operation), row.id + " · " + recordedRuntimeValue(row.operation.StartedAt)
+		return agentRoleLabel("ideate") + " · " + runStatusLabel(ideationRunStatus(*row.operation)), details
 	}
 	attempt := row.attempt
 	name := attempt.ProviderName
@@ -162,25 +167,18 @@ func runRowText(row runRow) (string, string) {
 	if thinking != nil {
 		effort = thinking.Value
 	}
-	when := "time not recorded"
-	if !row.started.IsZero() {
-		when = row.started.Local().Format("2006-01-02 15:04")
-	}
-	return fmt.Sprintf("%s · %s · %s", attempt.Role, name, runStatus(attempt)), fmt.Sprintf("%s · %s · %s", modelName, effort, when)
+	return fmt.Sprintf("%s · %s · %s", agentRoleLabel(attempt.Role), tview.Escape(name), runStatusLabel(runStatus(attempt))), details + " · " + modelName + " · " + effort
 }
 
-func operationRunLabel(operation ideationRunView) string {
-	if operation.Kind == "project_setup" {
-		phase := projectSetupPhaseLabel(operation.Input)
-		if operation.Stage == "failed" {
-			return "Setup failed: " + phase
-		}
-		return "Project setup: " + phase + " · " + operation.Stage
+func runStatusLabel(status string) string {
+	switch status {
+	case "failed":
+		return "[red::b]failed[-::-]"
+	case "running":
+		return "[green::b]running[-::-]"
+	default:
+		return tview.Escape(status)
 	}
-	if operation.RegistrationIdeation() {
-		return "Auto ideation · " + ideationRunStatus(operation)
-	}
-	return "Ideation · " + ideationRunStatus(operation)
 }
 
 func runStatus(attempt model.Attempt) string {
@@ -205,7 +203,7 @@ func (d *Dashboard) selectRun(index int, _, _ string, _ rune) {
 	d.runID = row.id
 	d.planID = ""
 	if row.operation != nil {
-		d.detail.SetText(operationRunDetails(row.id, *row.operation))
+		d.detail.SetText(ideationRunDetails(row.id, *row.operation))
 		return
 	}
 	taskDetails := ""

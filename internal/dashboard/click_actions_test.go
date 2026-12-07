@@ -51,7 +51,7 @@ func TestSelectedRunHighlightsBothLinesAfterScrolling(t *testing.T) {
 		_, _, second, _ := screen.GetContent(x+column, y+1)
 		_, bg1, _ := first.Decompose()
 		_, bg2, _ := second.Decompose()
-		if bg1 != tcell.ColorWhite || bg2 != bg1 {
+		if bg1 != tcell.NewRGBColor(32, 32, 32) || bg2 != bg1 {
 			t.Fatalf("column %d selection backgrounds: %v / %v", column, bg1, bg2)
 		}
 	}

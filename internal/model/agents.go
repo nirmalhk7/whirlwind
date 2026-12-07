@@ -12,8 +12,8 @@ type AgentChoice struct {
 }
 
 type AgentHookChecks struct {
-	Before []Check `json:"before,omitempty"`
-	After  []Check `json:"after,omitempty"`
+	Before []Check `json:"before,omitempty" yaml:"before,omitempty"`
+	After  []Check `json:"after,omitempty" yaml:"after,omitempty"`
 }
 
 type AgentConfig struct {

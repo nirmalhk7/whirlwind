@@ -198,7 +198,7 @@ func TestAutomaticProjectSetupBuildsCatalogAndQualificationWithoutNetworkGrant(t
 	e, _, repository := testEngine(t)
 	installSetupRunner(t)
 	qualityRoot := filepath.Join(t.TempDir(), "external-qlty")
-	configuration := "checks:\n  - name: build\n    command: [/usr/bin/true]\nallowed_paths: ['**']\nrisk_rules:\n  - level: low\n    paths: ['**']\nquality:\n  root: " + qualityRoot + "\n"
+	configuration := "checks:\n  - name: scan\n    command: [qlty, check, --all]\n  - name: build\n    command: [/usr/bin/true]\n    depends_on: [scan]\nallowed_paths: ['**']\nrisk_rules:\n  - level: low\n    paths: ['**']\nquality:\n  root: " + qualityRoot + "\n"
 	commitSetupFixturePolicy(t, repository, configuration)
 	project, err := e.Project(context.Background(), "p")
 	requireWorkflowSuccess(t, err)
@@ -217,8 +217,8 @@ func TestAutomaticProjectSetupBuildsCatalogAndQualificationWithoutNetworkGrant(t
 	catalogHash := retainSetupFixtureCatalog(t, e, project)
 	qualify, err := e.projectSetupManifest(context.Background(), project, "qualify", projectSetupEvidence{Onboarding: true, Phase: "qualify", QualityRoot: snapshot.Root, SnapshotHash: evidenceDigest(snapshot), PreviousOperationID: setupFixtureCatalog, PluginCatalogHash: catalogHash})
 	requireWorkflowSuccess(t, err)
-	if qualify.Quality == nil || qualify.Quality.Identity != nil || len(qualify.Commands) != 2 || qualify.Commands[1].ReportFormat != "sarif" || !slices.Equal(qualify.Commands[1].Command, []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}) {
-		t.Fatalf("qualification lacks learn-mode frozen configuration and native SARIF scan: %+v", qualify)
+	if qualify.Quality == nil || qualify.Quality.Identity != nil || len(qualify.Commands) != 2 || qualify.Commands[0].Name != "build" || !slices.Equal(qualify.Commands[1].Command, []string{"qlty", "install", "--no-upgrade-check"}) {
+		t.Fatalf("setup must retain the build and provision Qlty without running a scan: %+v", qualify)
 	}
 }
 

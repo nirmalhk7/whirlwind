@@ -156,6 +156,7 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	var err error
 	var quality jobQltyEvidence
 	var out, diagnostics capped
+	setupInstall := r.manifest.isQltySetupInstall(command)
 	if command.ProjectDirectory {
 		err = r.root.MkdirAll("runner-home", 0700)
 		if err == nil {
@@ -163,7 +164,7 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 		}
 	} else {
 		profile, err = r.prepareCommandRuntime(run, stage, command)
-		if isQltyCheckCommand(command.Command) {
+		if setupInstall || isQltyCheckCommand(command.Command) {
 			if r.manifest.Quality == nil {
 				return result, errors.New("verification with Qlty requires frozen external quality configuration")
 			}
@@ -185,7 +186,7 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	if err := errors.Join(stdout.Sync(), stderr.Sync()); err != nil {
 		return result, err
 	}
-	if !command.ProjectDirectory && baselineQlty(result.Result) && result.Status != "error" && result.Status != "timeout" {
+	if setupInstall && result.Passed || !command.ProjectDirectory && baselineQlty(result.Result) && result.Status != "error" && result.Status != "timeout" {
 		r.acceptQltyIdentity(&result, out.data, profile.RuntimeDir, quality)
 	}
 	r.captureCommandEvidence(ctx, stage, index, command, &result, out, diagnostics)
@@ -193,6 +194,9 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	result.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if !command.ProjectDirectory {
 		r.finishCommand(ctx, frozenStage, profile, &result)
+	}
+	if setupInstall && !result.Passed {
+		result.QualityIdentity = nil
 	}
 	return result, nil
 }
@@ -231,7 +235,7 @@ func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, com
 	}
 	runtimePath := filepath.Join("runtime", command.Name)
 	profile.RuntimeDir = filepath.Join(r.root.Name(), runtimePath)
-	qlty := isQltyCheckCommand(command.Command) && r.manifest.Quality != nil
+	qlty := (r.manifest.isQltySetupInstall(command) || isQltyCheckCommand(command.Command)) && r.manifest.Quality != nil
 	if qlty {
 		if profile.ReadOnly {
 			roots, err := r.prepareQltyCheckCache(ctx, stage)
@@ -324,6 +328,7 @@ func validateApprovedQltyRuntimePath(qualityRoot, runtime string) error {
 }
 
 type jobQltyEvidence struct {
+	version     string
 	executable  string
 	binaryHash  string
 	catalogHash string
@@ -341,6 +346,17 @@ func (r *jobRunner) preflightQlty(ctx context.Context, stage string, command Job
 	}
 	if err == nil {
 		evidence.catalogHash, err = r.qualifyQltyCatalog(ctx, stage, command, profile)
+	}
+	if err == nil && r.manifest.isQltySetupInstall(command) {
+		probe := JobCommand{Command: []string{command.Command[0], "--version"}}
+		var output, diagnostics capped
+		if _, err = executeJobProcess(ctx, stage, probe, profile, &output, &diagnostics); err == nil {
+			var ok bool
+			evidence.version, ok = strings.CutPrefix(strings.TrimSpace(output.String()), "qlty ")
+			if !ok || evidence.version == "" || strings.ContainsAny(evidence.version, "\x00\r\n") {
+				err = errors.New("missing Qlty executable version")
+			}
+		}
 	}
 	return evidence, err
 }
@@ -393,7 +409,13 @@ func (r *jobRunner) acceptQltyIdentity(result *JobResult, output []byte, runtime
 			return
 		}
 	}
-	identity, err := captureQualityIdentityWithCatalog(string(output), runtimeDir, evidence.executable, quality, evidence.binaryHash, evidence.catalogHash)
+	var identity *model.QualityIdentity
+	var err error
+	if evidence.version != "" {
+		identity, err = captureQltyIdentityForVersion(evidence.version, runtimeDir, evidence.executable, quality, evidence.binaryHash, evidence.catalogHash, os.Getenv("PATH"))
+	} else {
+		identity, err = captureQualityIdentityWithCatalog(string(output), runtimeDir, evidence.executable, quality, evidence.binaryHash, evidence.catalogHash)
+	}
 	if err != nil {
 		result.Passed, result.Status = false, "error"
 		result.Error = qualityIdentityFailure(err, result.Error)

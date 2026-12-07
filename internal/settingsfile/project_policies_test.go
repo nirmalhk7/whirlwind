@@ -16,6 +16,18 @@ import (
 
 const approvedPolicyFixture = "allowed_paths: [result.txt]\nrisk_rules: [{level: low, paths: [result.txt]}]\nchecks: [{name: result, command: [test, -f, result.txt]}]\n"
 
+func TestInlineApprovedPolicyRejectsInvalidProjectID(t *testing.T) {
+	const id = "../another-checkout"
+	_, hash, err := policy.ParseManagedPolicy(id, approvedPolicyFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := editorYAML + fmt.Sprintf("projects:\n  - path: /checkout\n    id: %q\n    policy:\n      approved_sha256: %s\n      content: %q\n", id, hash, approvedPolicyFixture)
+	if err := ValidateFile(content); err == nil {
+		t.Fatal("inline approval accepted an ID with path traversal")
+	}
+}
+
 func TestInlineApprovedPolicyLoadsAndStaysWithProject(t *testing.T) {
 	ctx := t.Context()
 	source := editorSource(t)
@@ -26,7 +38,7 @@ func TestInlineApprovedPolicyLoadsAndStaysWithProject(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
 		t.Fatalf(projectFixtureInitFailure, out, err)
 	}
-	id := model.ProjectID(repo)
+	const id = "nirmalhk7.github.io"
 	content := approvedPolicyFixture + "quality:\n  root: " + t.TempDir() + "\n"
 	_, hash, err := policy.ParseManagedPolicy(id, content)
 	if err != nil {

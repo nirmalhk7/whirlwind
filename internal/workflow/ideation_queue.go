@@ -25,6 +25,9 @@ func (e *Engine) dispatchQueuedIdeation(ctx context.Context) {
 		if err != nil || project.Paused {
 			continue
 		}
+		if err := e.Store.CheckIdeationDraftLimit(ctx, project.ID); err != nil {
+			continue
+		}
 		key := "operation:" + record.ID
 		lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
 		if err != nil {
@@ -135,7 +138,7 @@ func (e *Engine) finishQueuedIdeation(ctx context.Context, id string, failure er
 		} else if accepted > 0 {
 			op.Stage = "partial"
 		}
-		if errors.Is(failure, store.ErrLeased) {
+		if errors.Is(failure, store.ErrLeased) || (errors.Is(failure, store.ErrIdeationDraftLimit) && accepted == 0) {
 			op.Stage, op.Error = "queued", ""
 		}
 		if errors.Is(failure, ErrHumanDecisionPending) {

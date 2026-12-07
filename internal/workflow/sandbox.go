@@ -38,7 +38,7 @@ func (a *agentRun) prepareExecutionProfile(chosen model.Provider) error {
 			return err
 		}
 	}
-	profile.AllowedPaths = append([]string{}, a.project.Policy.AllowedPaths...)
+	profile.AllowedPaths = append([]string{}, a.input.WorktreeWritePolicy(a.project.Policy, &profile).AllowedPaths...)
 	if err := a.protectHookSettings(&profile); err != nil {
 		return err
 	}

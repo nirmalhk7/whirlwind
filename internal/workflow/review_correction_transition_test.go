@@ -3,11 +3,32 @@ package workflow
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
+
+func TestAcceptedReviewQueuesFinalizationWithoutInboxEntry(t *testing.T) {
+	e, task, _ := testEngine(t)
+	task.ChecksPassed = true
+	task.Plan = &model.PlanSpecification{Requirements: []model.Requirement{{ID: "R1"}}}
+	review := model.Review{Adherence: &model.Adherence{
+		Score: 100, Passed: 1, Total: 1, Accepted: true,
+		Results: []model.RequirementResult{{ID: "R1", Status: "pass"}},
+	}}
+	step := &taskStep{Engine: e, ctx: t.Context(), task: task}
+	requireWorkflowSuccess(t, step.applyReview(review))
+	if step.task.Stage != "submitting" {
+		t.Fatalf("accepted candidate did not reach finalization: stage %q", step.task.Stage)
+	}
+	for _, change := range step.pending {
+		if change.Kind == "inbox" {
+			t.Fatalf("automatic handoff created an Inbox entry: %+v", change.Value)
+		}
+	}
+}
 
 func TestUnmetReviewReturnsToCodingWithoutChangingApprovedRequirements(t *testing.T) {
 	ctx := context.Background()
@@ -47,4 +68,15 @@ func TestUnmetReviewReturnsToCodingWithoutChangingApprovedRequirements(t *testin
 	if step.task.Delivery != nil || step.task.Submission != nil || step.task.PR != "" {
 		t.Fatalf("unmet review finalized or published a candidate: %+v", step.task)
 	}
+	for _, pending := range step.pending {
+		if notice, ok := pending.Value.(model.Notification); ok && pending.Kind == "inbox" {
+			if notice.Role != "review" || notice.TaskID != task.ID || notice.Kind != "Changes requested" ||
+				!strings.Contains(notice.Current, review.Findings[0].Message) {
+				t.Fatalf("misleading dashboard review feedback: %+v", notice)
+			}
+			return
+		}
+	}
+	t.Error("review findings were not published to the dashboard Inbox")
+
 }

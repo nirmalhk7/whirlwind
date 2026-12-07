@@ -11,10 +11,10 @@ import (
 	"whirlwind/internal/model"
 )
 
-func TestRunsShowsAutomaticIdeationFailure(t *testing.T) {
+func TestRegistrationIdeationUsesIdeationRunType(t *testing.T) {
 	d := New(t.TempDir())
 	screen := dashboardScreen(t, d)
-	screen.SetSize(80, 24)
+	screen.SetSize(100, 24)
 	d.Present(control.Snapshot{
 		"projects": {record("p", model.Project{ID: "p", Name: "Project", Status: "error"})},
 		"operations": {record("auto", model.Operation{
@@ -23,8 +23,8 @@ func TestRunsShowsAutomaticIdeationFailure(t *testing.T) {
 		})},
 	})
 	d.ForceDraw()
-	if !strings.Contains(screenText(screen), "Auto ideation") {
-		t.Fatal("80×24 Runs hid the automatic trigger")
+	if !strings.Contains(screenText(screen), "ID · failed") {
+		t.Fatal("registration-triggered run did not use the Ideation type")
 	}
 	for range 2 {
 		d.input(tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone))

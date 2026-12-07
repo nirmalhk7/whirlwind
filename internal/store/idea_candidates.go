@@ -110,6 +110,9 @@ func completeIdeaCandidateTx(ctx context.Context, tx *sql.Tx, id string, idea *m
 	if idea.ID != id || idea.ProjectID != project || idea.RunID != run || idea.Direction != direction {
 		return false, ErrConflict
 	}
+	if err := checkIdeationDraftLimit(ctx, tx, project); err != nil {
+		return false, err
+	}
 	fingerprint := model.ProposalFingerprint(project, idea.Why, idea.Mechanism, idea.Components)
 	outcome, err := compareIdeaCandidate(ctx, tx, *idea, fingerprint)
 	if err != nil {

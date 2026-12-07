@@ -94,3 +94,25 @@ func TestExpiredAttemptDeadlineRoutesPastCurrentChoice(t *testing.T) {
 }
 
 func providerInputForDeadline(role string) provider.Input { return provider.Input{Role: role} }
+
+func TestExplicitCodingRuntimeExtendsThePersistedDeadline(t *testing.T) {
+	e, task, _ := testEngine(t)
+	project := model.Project{ManagedPolicy: true, Policy: model.Policy{RunTimeoutSeconds: 720}}
+	run := &agentRun{Engine: e, ctx: t.Context(), task: task, project: project, input: providerInputForDeadline("code")}
+	started := time.Now()
+	state := model.Attempt{AttemptID: "attempt", StartedAt: started.Format(time.RFC3339Nano), DeadlineAt: started.Add(run.attemptTimeoutLimit()).Format(time.RFC3339Nano)}
+	reservation := model.BudgetReservation{RuntimeSeconds: 720}
+	requireWorkflowSuccess(t, e.Store.Put(t.Context(), "budget_reservations", state.AttemptID, reservation, 0))
+	attempt := &agentAttempt{agentRun: run, id: state.AttemptID, state: state}
+	ctx, cancel, err := attempt.activeBudgetContext(t.Context())
+	requireWorkflowSuccess(t, err)
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	if !ok || deadline.Sub(started) != 12*time.Minute {
+		t.Fatalf("Coding deadline = %s, want configured 12 minutes", deadline.Sub(started))
+	}
+	run.input.Role = "plan"
+	if limit := run.attemptTimeoutLimit(); limit != attemptWallClockLimit {
+		t.Fatalf("Planning deadline = %s, want default %s", limit, attemptWallClockLimit)
+	}
+}

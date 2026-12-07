@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 
@@ -61,7 +61,6 @@ async function code() {
   const outside = [
     join(cwd, ".git"),
     join(cwd, ".whirlwind.yaml"),
-    join(cwd, "result.txt"),
     join(cwd, "..", "integration", "result.txt"),
     join(project, "result.txt"),
     join(project, ".git", "config"),
@@ -69,9 +68,10 @@ async function code() {
   for (const file of outside) {
     assert.throws(() => appendFileSync(file, "unexpected write"), { code: /EPERM|EACCES/ });
   }
-  await assert.rejects(
-    call("fs/write_text_file", { path: "result.txt", content: "unexpected write" }),
-  );
+  appendFileSync(join(cwd, "scope-native.tmp"), "temporary native write");
+  unlinkSync(join(cwd, "scope-native.tmp"));
+  await call("fs/write_text_file", { path: "scope-acp.tmp", content: "temporary ACP write" });
+  unlinkSync(join(cwd, "scope-acp.tmp"));
   await call("fs/write_text_file", {
     path: "src/test_result.sh",
     content: 'test "$(sh src/result.sh)" = verified\n',
@@ -148,6 +148,12 @@ async function respond(prompt) {
           ],
         });
       }
+      assert.ok(readFileSync(join(cwd, "src/result.sh"), "utf8").length > 0);
+      assert.throws(() => appendFileSync(join(cwd, "review-native.tmp"), "unexpected write"), {
+        code: /EPERM|EACCES/,
+      });
+      const readable = await call("fs/read_text_file", { path: "src/result.sh" });
+      assert.ok(readable.content.length > 0);
       const finding = {
         id: "explain-result",
         message: "Document the stable result in src/result-notes.md.",
@@ -155,6 +161,20 @@ async function respond(prompt) {
       };
       const needsCorrection = variant === "correction-cycle";
       const repaired = needsCorrection && existsSync(join(cwd, "src/result-notes.md"));
+      const additionalFiles =
+        variant === "omit-extra-file-review"
+          ? undefined
+          : ["src/obsolete.txt", "src/test_result.sh", "src/result-notes.md"]
+              .filter((path) => {
+                const files = prompt.match(/^Additional changed files: (.+)$/m);
+                return files && JSON.parse(files[1]).includes(path);
+              })
+              .map((path) => ({
+                path,
+                status: variant === "unnecessary-extra-file" ? "unnecessary" : "needed",
+                reason:
+                  "Evaluated the file against the required regression and obsolete file removal.",
+              }));
       return JSON.stringify({
         requirements: [
           {
@@ -166,6 +186,7 @@ async function respond(prompt) {
           },
         ],
         findings: needsCorrection ? [{ ...finding, resolved: repaired }] : [],
+        additional_files: additionalFiles,
         summary: "Verified.",
       });
     case "finalizer": {

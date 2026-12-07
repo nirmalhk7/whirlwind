@@ -22,8 +22,12 @@ func (a ProcessAdapter) Run(ctx context.Context, in Input, h Hooks) (result Outp
 		p.NativeIntegrations = true
 	}
 	if !in.ReadinessOnly && !in.CatalogOnly && in.Purpose != "provider_test" {
-		if len(in.AgentHooks.Before)+len(in.AgentHooks.After) > 0 {
-			return a.runWithAgentHooks(ctx, p, in, h)
+		var codingHooks *model.AgentHookChecks
+		if in.Role == "code" {
+			codingHooks = in.Policy.CodingHooks
+		}
+		if len(in.AgentHooks.Before)+len(in.AgentHooks.After) > 0 || codingHooks != nil {
+			return a.runWithAgentHooks(ctx, p, in, h, codingHooks)
 		}
 	}
 	return a.runResolved(ctx, p, in, h)
@@ -79,7 +83,7 @@ func (s *providerSession) sessionExecutionProfile(ctx context.Context, execution
 		if err != nil {
 			return profile, err
 		}
-		profile.AllowedPaths = append([]string{}, input.Policy.AllowedPaths...)
+		profile.AllowedPaths = append([]string{}, input.WorktreeWritePolicy(input.Policy, &profile).AllowedPaths...)
 		profile, err = pinStandaloneProfile(ctx, profile, "")
 		if err != nil {
 			return execution.Profile{}, err

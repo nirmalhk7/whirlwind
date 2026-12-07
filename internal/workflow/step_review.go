@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/github"
@@ -14,7 +15,10 @@ import (
 	"whirlwind/prompts/agents"
 )
 
-type reviewSnapshot struct{ Commit, Prompt string }
+type reviewSnapshot struct {
+	Commit, Prompt  string
+	AdditionalFiles []string
+}
 
 type reviewerPreparation struct {
 	PlanID       string            `json:"plan_id"`
@@ -88,6 +92,7 @@ func (step *taskStep) performReview() (model.Review, string, error) {
 	review.Adherence = &report
 	var previous model.Review
 	_ = json.Unmarshal([]byte(step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))), &previous)
+	review.Findings = append(review.Findings, additionalFileFindings(snapshot.AdditionalFiles, review.AdditionalFiles, previous.Findings)...)
 	review.Findings = MergeFindings(previous.Findings, review.Findings)
 	return review, snapshot.Commit, nil
 }
@@ -102,7 +107,12 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 		}
 	}
 	previous := step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))
-	base := step.task.Base + "..." + commit
+	fullDiff := step.task.Base + "..." + commit
+	additionalFiles, err := step.reviewAdditionalFiles(fullDiff)
+	if err != nil {
+		return reviewSnapshot{}, err
+	}
+	base := fullDiff
 	intro := ""
 	if prior := step.reusableReview(previous, commit); prior != nil {
 		base = prior.Head + ".." + commit
@@ -120,7 +130,7 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 	if err != nil {
 		return reviewSnapshot{}, err
 	}
-	values := map[string]string{"Plan": step.reviewPlanPrompt(), "Requirements": jsonText(step.task.Plan.Requirements), "Previous": previous, "Diff": intro + diff, "Evidence": evidence, "Source": jsonText(step.task.Issue)}
+	values := map[string]string{"Plan": step.approvedPlanPrompt(), "Requirements": jsonText(step.task.Plan.Requirements), "Previous": previous, "Diff": intro + diff, "Evidence": evidence, "Source": jsonText(step.task.Issue), "AdditionalFiles": jsonText(additionalFiles), "FullDiff": fullDiff}
 	prompt, err := agents.Render("review.md", values)
 	if err != nil {
 		return reviewSnapshot{}, err
@@ -134,11 +144,34 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 	if len(diff) > 0 && len(prompt)+len(preparation)+contextOverhead > allowance {
 		values["Diff"] = intro + "Read the diff in this read-only worktree before judging the candidate. Run: git diff " + base + "\n"
 		prompt, err = agents.Render("review.md", values)
+		if err != nil {
+			return reviewSnapshot{}, err
+		}
 	}
-	return reviewSnapshot{commit, prompt + preparation}, err
+	if len(prompt)+len(preparation)+contextOverhead > allowance {
+		evidence, err := step.renderReviewEvidence(false)
+		if err != nil {
+			return reviewSnapshot{}, err
+		}
+		values["Evidence"] = "Execution logs are retained with the host evidence below. Use run_check for further check output.\n" + evidence
+		if previous != "[]" {
+			var prior struct {
+				Findings []model.Finding `json:"findings"`
+			}
+			if err := json.Unmarshal([]byte(previous), &prior); err != nil {
+				return reviewSnapshot{}, fmt.Errorf("read previous review findings: %w", err)
+			}
+			values["Previous"] = jsonText(prior)
+		}
+		if step.task.IdeaID != "" {
+			values["Source"] = "The approved idea plan above is the source specification."
+		}
+		prompt, err = agents.Render("review.md", values)
+	}
+	return reviewSnapshot{Commit: commit, Prompt: prompt + preparation, AdditionalFiles: additionalFiles}, err
 }
 
-func (step *taskStep) reviewPlanPrompt() string {
+func (step *taskStep) approvedPlanPrompt() string {
 	plan := step.task.Plan
 	if localPlanApproved(step.task) && localPlanHash(plan.Specification) == step.task.PlanDocument.ApprovedHash {
 		// The approved Markdown already contains the plan fields. Keep its
@@ -320,6 +353,7 @@ func (step *taskStep) applyReview(review model.Review) error {
 		step.task.Stage = "publishing"
 		return nil
 	}
+	step.recordReviewChangesRequested(review)
 	step.task.Stage = "repair"
 	step.task.Handoff.NextAction = "correct unresolved review findings"
 	// The new review, its progress, and the next stage share one fenced write.
@@ -329,6 +363,26 @@ func (step *taskStep) applyReview(review model.Review) error {
 	}
 	step.pending = append(step.pending, progress)
 	return nil
+}
+
+func (step *taskStep) recordReviewChangesRequested(review model.Review) {
+	details := []string{review.Summary}
+	for _, finding := range review.Findings {
+		if finding.Blocking && !finding.Resolved {
+			details = append(details, finding.Message)
+		}
+	}
+	for _, result := range review.Adherence.Results {
+		if result.Status != "pass" && result.Explanation != "" {
+			details = append(details, result.ID+": "+result.Explanation)
+		}
+	}
+	notice := model.Notification{
+		ID: store.ID(), TaskID: step.task.ID, Role: "review", EvidenceID: step.task.ReviewID,
+		Kind: "Changes requested", Message: "Reviewer requested changes from Coder",
+		Current: strings.TrimSpace(strings.Join(details, "\n")), NextAction: "Coder will receive this review in Repair",
+	}
+	step.pending = append(step.pending, store.Change{Kind: "inbox", ID: notice.ID, Value: notice})
 }
 
 func criticalApprovalMessage(task model.ExecutionPlan, policyHash string) string {

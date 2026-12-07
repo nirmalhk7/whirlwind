@@ -63,7 +63,7 @@ func TestAgentInspectionSeparatesOrderedQueuesChecksAndOutcomes(t *testing.T) {
 	}
 	report := view.GetText(false)
 	for _, marker := range []string{
-		"Configured role queues", "Planner:", "Coding:",
+		"Configured role queues", "PL:", "CD:",
 		"1. Sol / gpt-6.2-sol / reasoning: medium (reasoning_effort)",
 		"2. Cursor / cursor-model / reasoning: provider default",
 		"1. Sol / gpt-6.2-sol / reasoning: high (reasoning_effort)",
@@ -71,16 +71,16 @@ func TestAgentInspectionSeparatesOrderedQueuesChecksAndOutcomes(t *testing.T) {
 		"Sol: up · checked " + observed.Format(inspectionFixtureTimestampLayout) + " (current)",
 		"Cursor: down · checked " + stale.Format(inspectionFixtureTimestampLayout) + " (stale)",
 		"Claude: paused · no completed check",
-		"Latest attempt outcomes (selected project)", "Sol: Planner failed",
+		"Latest attempt outcomes (selected project)", "Sol: PL failed",
 	} {
 		if !strings.Contains(report, marker) {
 			t.Errorf("inspection omitted %q:\n%s", marker, report)
 		}
 	}
-	if strings.Index(report, "1. Sol") > strings.Index(report, "2. Cursor") || strings.Index(report, "Planner:") > strings.Index(report, "Coding:") {
+	if strings.Index(report, "1. Sol") > strings.Index(report, "2. Cursor") || strings.Index(report, "PL:") > strings.Index(report, "CD:") {
 		t.Fatal("display changed role or provider choice order")
 	}
-	if strings.Contains(report, "Reviewer completed") || strings.Contains(report, "Ideation completed") {
+	if strings.Contains(report, "RE completed") || strings.Contains(report, "ID completed") {
 		t.Fatal("inspection misattributed an old or another project's attempt")
 	}
 	view.ScrollTo(8, 0)

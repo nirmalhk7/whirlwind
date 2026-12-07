@@ -100,12 +100,23 @@ func captureQualityIdentityWithCatalogPath(output, runtimeDir, executable string
 	if err := validateQualityIdentityInput(output, runtimeDir, snapshot); err != nil {
 		return nil, err
 	}
+	version, err := qltyReportVersion(output)
+	if err != nil {
+		return nil, err
+	}
+	return captureQltyIdentityForVersion(version, runtimeDir, executable, snapshot, expectedBinarySHA256, observedCatalogHash, pathValue)
+}
+
+func captureQltyIdentityForVersion(version, runtimeDir, executable string, snapshot *model.QualitySnapshot, expectedBinarySHA256, observedCatalogHash, pathValue string) (*model.QualityIdentity, error) {
 	if err := validateFrozenRuleSources(snapshot.Files); err != nil {
 		return nil, err
 	}
-	version, qltyHash, err := observedQltyBinary(output, executable, pathValue, expectedBinarySHA256)
+	qltyHash, err := hashQltyExecutableInPath(executable, pathValue)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("hash Qlty binary: %w", err)
+	}
+	if expectedBinarySHA256 != "" && qltyHash != expectedBinarySHA256 {
+		return nil, errors.New("executed Qlty binary changed during scan")
 	}
 	configurationHash, catalogHash, err := observedQltyConfiguration(snapshot, observedCatalogHash)
 	if err != nil {
@@ -120,21 +131,6 @@ func captureQualityIdentityWithCatalogPath(output, runtimeDir, executable string
 		return nil, err
 	}
 	return identity, nil
-}
-
-func observedQltyBinary(output, executable, pathValue, expectedBinarySHA256 string) (string, string, error) {
-	version, err := qltyReportVersion(output)
-	if err != nil {
-		return "", "", err
-	}
-	qltyHash, err := hashQltyExecutableInPath(executable, pathValue)
-	if err != nil {
-		return "", "", fmt.Errorf("hash Qlty binary: %w", err)
-	}
-	if expectedBinarySHA256 != "" && qltyHash != expectedBinarySHA256 {
-		return "", "", errors.New("executed Qlty binary changed during scan")
-	}
-	return version, qltyHash, nil
 }
 
 func observedQltyConfiguration(snapshot *model.QualitySnapshot, observedCatalogHash string) (string, string, error) {

@@ -59,7 +59,7 @@ func reservationRuntime(r model.BudgetReservation, budget model.BudgetPolicy, re
 		return validateRuntimeBudget(r, budget, report)
 	}
 	remaining := r.RuntimeSeconds
-	if remaining <= 0 || (r.Kind != "verification" && remaining > 300) {
+	if remaining <= 0 || (r.Kind != "verification" && r.Role != "code" && remaining > 300) {
 		remaining = 300
 	}
 	return remaining, verificationReserve{}, nil

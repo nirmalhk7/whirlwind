@@ -35,6 +35,12 @@ func (q apiRequest) ideate() error {
 }
 
 func (q apiRequest) queueIdeation(p model.Project, brief model.IdeationBrief, fresh bool) error {
+	if err := q.Store.CheckIdeationDraftLimit(q.r.Context(), p.ID); err != nil {
+		if errors.Is(err, store.ErrIdeationDraftLimit) {
+			return &apiError{409, "ideation_draft_limit", err.Error()}
+		}
+		return err
+	}
 	if err := q.Engine.CheckIdeationPrerequisites(q.r.Context(), p); err != nil {
 		return &apiError{409, "github_prerequisite", err.Error()}
 	}
@@ -55,9 +61,13 @@ func (q apiRequest) queueIdeation(p model.Project, brief model.IdeationBrief, fr
 			err := q.Engine.IdeateWhenAvailable(workflow.WithFreshDiscovery(workflow.WithOperation(q.Context, operation), fresh), p, day)
 			result.Stage = "complete"
 			if err != nil {
-				result.Stage = "failed"
 				result.Error = err.Error()
-				log.Printf("ideation operation %s: %v", operation, err)
+				if errors.Is(err, store.ErrIdeationDraftLimit) {
+					result.Stage = "paused"
+				} else {
+					result.Stage = "failed"
+					log.Printf("ideation operation %s: %v", operation, err)
+				}
 			}
 			result.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			q.finishOperation(operation, result)

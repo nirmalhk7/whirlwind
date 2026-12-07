@@ -267,7 +267,7 @@ func TestNewestGenerationFilteringPreservesActiveTaskInboxEntries(t *testing.T) 
 		"inbox":           {record("n", notice)},
 	})
 	labels := strings.Join(inboxLabels(d), "\n")
-	if !strings.Contains(labels, "Current proposal") || !strings.Contains(labels, "Coding · Agent needs attention") || strings.Contains(labels, "Old proposal") {
+	if !strings.Contains(labels, "Current proposal") || !strings.Contains(labels, "CD · Agent needs attention") || strings.Contains(labels, "Old proposal") {
 		t.Fatalf("generation filtering changed current directions or active task entries: %s", labels)
 	}
 }
@@ -319,7 +319,7 @@ func TestMalformedQuestionsKeepLegacyInboxRowsAligned(t *testing.T) {
 		t.Fatalf("Inbox rows = %q, want %q", labels, wantLabels)
 	}
 	d.ForceDraw()
-	for _, glyphs := range []string{"· Ideation (Expand) · First ✓", "· Ideation (Optimize) · Second ✓", "Cannot read questions", "Legacy directions · generation unknown"} {
+	for _, glyphs := range []string{"· ID (expand) · First ✓", "· ID (optimize) · Second ✓", "Cannot read questions", "Legacy directions · generation unknown"} {
 		if !strings.Contains(screenText(screen), glyphs) {
 			t.Errorf("terminal frame missing %q", glyphs)
 		}

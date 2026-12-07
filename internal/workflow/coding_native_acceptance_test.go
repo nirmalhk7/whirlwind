@@ -40,7 +40,7 @@ const (
 )
 
 func TestCodingNativeACPDeliversExactVerifiedTree(t *testing.T) {
-	e, plan, project := nativeCodingPlan(t, nil, nil, false)
+	e, plan, project := nativeCodingPlan(t, nil, nil, false, nativeCodingSource)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	e.dispatch(ctx)
@@ -61,8 +61,39 @@ func TestCodingNativeACPDeliversExactVerifiedTree(t *testing.T) {
 	t.Fatalf("candidate did not reach local delivery: stage=%s error=%q", task.Stage, task.Error)
 }
 
+func TestReviewBlocksUnjustifiedAdditionalCodingFiles(t *testing.T) {
+	for _, variant := range []string{"omit-extra-file-review", "unnecessary-extra-file"} {
+		t.Run(variant, func(t *testing.T) {
+			e, plan, _ := nativeCodingPlan(t, nil, nil, false, nativeCodingSource)
+			e.Adapter = func(selected model.Provider) provider.Adapter {
+				selected.Command = append(slices.Clone(selected.Command), variant)
+				return provider.ProcessAdapter{Provider: selected}
+			}
+			requireWorkflowSuccess(t, e.Step(t.Context(), plan.ID))
+			task, _ := localStoredTask(t, e, plan.ID)
+			if task.Stage != "review" {
+				t.Fatalf("coding did not produce a verified candidate: %s, %s", task.Stage, task.Error)
+			}
+			requireWorkflowSuccess(t, e.Step(t.Context(), plan.ID))
+			task, _ = localStoredTask(t, e, plan.ID)
+			if task.Stage != "repair" {
+				t.Fatalf("additional edits advanced without an affirmative review: %s", task.Stage)
+			}
+			record, err := e.Store.Get(t.Context(), "reviews", task.ReviewID)
+			requireWorkflowSuccess(t, err)
+			review, err := store.Decode[model.Review](record)
+			requireWorkflowSuccess(t, err)
+			if !slices.ContainsFunc(review.Findings, func(finding model.Finding) bool {
+				return finding.File == nativeCodingTest && finding.Blocking && !finding.Resolved
+			}) {
+				t.Fatalf("review did not identify the unjustified file: %+v", review.Findings)
+			}
+		})
+	}
+}
+
 func TestApprovedPlanAlternatesCodingAndReviewUntilAccepted(t *testing.T) {
-	e, plan, _ := nativeCodingPlan(t, nil, nil, false)
+	e, plan, _ := nativeCodingPlan(t, nil, nil, false, nativeCodingSource)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	e.Adapter = func(selected model.Provider) provider.Adapter {
@@ -134,7 +165,7 @@ func TestCodingNativeACPFallbackRetainsScopeAndStopsPriorWriter(t *testing.T) {
 		requireWorkflowSuccess(t, err)
 		var recorded model.AttemptInput
 		requireWorkflowSuccess(t, json.Unmarshal(input, &recorded))
-		if !slices.Equal(recorded.Policy.AllowedPaths, plan.Plan.Units[0].AllowedPaths) {
+		if !slices.Equal(recorded.Policy.AllowedPaths, project.Policy.AllowedPaths) {
 			t.Fatalf("attempt %d changed the approved project write scope: %v", n, recorded.Policy.AllowedPaths)
 		}
 		if n > 0 && (attempts[n-1].FinishedAt == "" || attempt.StartedAt < attempts[n-1].FinishedAt) {
@@ -168,13 +199,13 @@ func qualifyLiveCodingCandidate(t *testing.T, live model.Provider, choice model.
 	t.Logf("verified Coding candidate commit=%s tree=%s, model=%s thinking=%+v, nono stopped", candidate.CandidateCommit, candidate.CandidateTree, last.ResolvedModel, last.EffectiveThinking)
 }
 
-func nativeCodingPlan(t *testing.T, live *model.Provider, choice *model.AgentChoice, fallback bool) (*Engine, model.ExecutionPlan, model.Project) {
+func nativeCodingPlan(t *testing.T, live *model.Provider, choice *model.AgentChoice, fallback bool, plannedPaths ...string) (*Engine, model.ExecutionPlan, model.Project) {
 	t.Helper()
 	e, idea := approvedIdeaPlannerFixture(t)
-	return nativeCodingPlanForIdea(t, e, idea, live, choice, fallback)
+	return nativeCodingPlanForIdea(t, e, idea, live, choice, fallback, plannedPaths...)
 }
 
-func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool) (*Engine, model.ExecutionPlan, model.Project) {
+func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool, plannedPaths ...string) (*Engine, model.ExecutionPlan, model.Project) {
 	t.Helper()
 	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
@@ -190,6 +221,9 @@ func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *mod
 	spec.Specification = ""
 	spec.What = "Print verified from src/result.sh. Add regression coverage and remove src/obsolete.txt."
 	spec.Where = []string{nativeCodingSource, nativeCodingTest, nativeCodingDelete, nativeCodingNotes}
+	if len(plannedPaths) > 0 {
+		spec.Where = plannedPaths
+	}
 	spec.Scope = []string{"Edit the result script, add src/test_result.sh, delete src/obsolete.txt, and document the stable output if needed."}
 	spec.Exclusions = []string{"Keep every other file unchanged."}
 	spec.Steps = []string{"Create src/test_result.sh with `test \"$(sh src/result.sh)\" = verified` and record red via the regression check ID.", "Replace src/result.sh with one line, `printf verified`. Delete src/obsolete.txt and record green via the regression check ID."}
@@ -238,6 +272,7 @@ fi
 	}
 	optionalFixtureQuality(t, project, checks)
 	project.Policy.Checks = append(project.Policy.Checks, checks...)
+	project.Policy.AllowedPaths = []string{"src/**"}
 	project.Policy.Commands = [][]string{{"/bin/sh", "-c"}}
 	raw, err := yaml.Marshal(project.Policy)
 	requireWorkflowSuccess(t, err)

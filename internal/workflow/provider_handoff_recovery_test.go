@@ -90,11 +90,8 @@ func TestApprovedPlanHandoffAfterProviderChange(t *testing.T) {
 	}
 	assertHandoffFixtureBudget(t, database, task.ID, 10, 0, 20)
 	requireWorkflowSuccess(t, restarted.SetPlanPaused(ctx, task.ID, version, false))
-	// The fixture intentionally supplies no TDD evidence. The existing gate stops
-	// the step after integration, before any native verification commands.
-	if err := restarted.Step(ctx, task.ID); err == nil || !strings.Contains(err.Error(), "TDD evidence is missing or stale for "+handoffRemainingFile) {
-		t.Fatalf("expected to reach the post-integration TDD gate: %v", err)
-	}
+	requireWorkflowSuccess(t, restarted.Step(ctx, task.ID))
+	assertHandoffWaitsForEvidenceRepair(t, database, task.ID)
 	if !reflect.DeepEqual(launches, []string{handoffFallbackProvider + ":remaining"}) {
 		t.Fatalf("expected a single fallback launch for the remaining unit, got %v", launches)
 	}
@@ -177,8 +174,8 @@ func assertProviderHandoffInput(t *testing.T, source model.Provider, input provi
 	if source.ID != handoffFallbackProvider || input.Model != handoffFixtureModel || input.SessionID != "" || input.UnitID != "remaining" {
 		t.Errorf("fallback did not start fresh in the remaining scope: provider=%q model=%q session=%q unit=%q", source.ID, input.Model, input.SessionID, input.UnitID)
 	}
-	if !reflect.DeepEqual(input.Policy.AllowedPaths, []string{handoffRemainingFile}) {
-		t.Errorf("fallback write scope = %v, want [%s]", input.Policy.AllowedPaths, handoffRemainingFile)
+	if !reflect.DeepEqual(input.Policy.AllowedPaths, []string{"**"}) {
+		t.Errorf("fallback write scope = %v, want the approved project-wide scope", input.Policy.AllowedPaths)
 	}
 	for _, required := range []string{task.Plan.Objective, task.PlanDocument.ApprovedHash, task.Plan.Scope[0], handoffCompletedCriterion, handoffCurrentBlocker, handoffOperatorAnswer} {
 		if !strings.Contains(input.Prompt, required) {
@@ -188,6 +185,17 @@ func assertProviderHandoffInput(t *testing.T, source model.Provider, input provi
 	contents, err := os.ReadFile(filepath.Join(input.CWD, resultFile))
 	if err != nil || string(contents) != "checkpoint contents" {
 		t.Errorf("fallback worktree lost completed checkpoint %s: %q, %v", checkpoint.Commit, contents, err)
+	}
+}
+
+func assertHandoffWaitsForEvidenceRepair(t *testing.T, database *store.Store, taskID string) {
+	t.Helper()
+	current, _, err := localStoredTaskRecord(t.Context(), database, taskID)
+	requireWorkflowSuccess(t, err)
+	if current.Stage != "repair" || current.ChecksPassed || current.VerificationID != "" ||
+		!strings.Contains(current.Error, "TDD evidence is missing or stale for "+handoffRemainingFile) {
+		t.Fatalf("expected evidence repair before verification: stage=%q, checks=%t, verification=%q, error=%q",
+			current.Stage, current.ChecksPassed, current.VerificationID, current.Error)
 	}
 }
 

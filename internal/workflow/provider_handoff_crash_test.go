@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -84,9 +83,8 @@ func TestApprovedPlanHandoffAfterSupervisorCrash(t *testing.T) {
 	requireWorkflowSuccess(t, database.Write(ctx, changes, nil))
 	assertHandoffFixtureBudget(t, database, task.ID, 10, 0, 20)
 
-	if err := restarted.Step(ctx, task.ID); err == nil || !strings.Contains(err.Error(), "TDD evidence is missing or stale for "+handoffRemainingFile) {
-		t.Fatalf("expected the post-integration TDD gate: %v", err)
-	}
+	requireWorkflowSuccess(t, restarted.Step(ctx, task.ID))
+	assertHandoffWaitsForEvidenceRepair(t, database, task.ID)
 	if !reflect.DeepEqual(launches, []string{handoffFallbackProvider + ":remaining"}) {
 		t.Fatalf("expected only the remaining unit to start on fallback, got %v", launches)
 	}

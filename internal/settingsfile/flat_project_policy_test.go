@@ -28,6 +28,11 @@ func TestFlatProjectPolicyLoadsFromOperatorSettings(t *testing.T) {
     checks:
       - qlty check --all --no-fix --no-upgrade-check --no-progress --sarif
       - npm run typecheck -- --incremental false
+    pre_coding:
+      - npm install
+      - BROWSERSLIST_ROOT_PATH=. npm run test
+    post_coding:
+      - BROWSERSLIST_ROOT_PATH=. npm run test
     verification_allowed_domains: [registry.npmjs.org]
     allowed_paths: "**"
     blocked_paths: "private/**"
@@ -61,6 +66,18 @@ func TestFlatProjectPolicyLoadsFromOperatorSettings(t *testing.T) {
 	}
 	if len(rules.Checks) != 2 || !reflect.DeepEqual(rules.Checks[1].Command, []string{"npm", "run", "typecheck", "--", "--incremental", "false"}) {
 		t.Fatalf("check commands = %+v", rules.Checks)
+	}
+	if rules.CodingHooks == nil {
+		t.Fatal("missing coding hooks in the approved project policy")
+	}
+	before, after := rules.CodingHooks.Before, rules.CodingHooks.After
+	if len(before) != 2 || len(after) != 1 ||
+		!reflect.DeepEqual(before[0].Command, []string{"npm", "install"}) ||
+		!reflect.DeepEqual(before[1].Command, []string{"npm", "run", "test"}) ||
+		!reflect.DeepEqual(before[1].Command, after[0].Command) ||
+		!reflect.DeepEqual(before[1].Environment, map[string]string{"BROWSERSLIST_ROOT_PATH": "."}) ||
+		!reflect.DeepEqual(before[1].Environment, after[0].Environment) {
+		t.Fatalf("coding hooks = %+v", rules.CodingHooks)
 	}
 	if !reflect.DeepEqual(rules.VerificationAllowedDomains, []string{"registry.npmjs.org"}) || rules.Sandbox != nil {
 		t.Fatalf("verification domains = %v, agent sandbox = %+v", rules.VerificationAllowedDomains, rules.Sandbox)

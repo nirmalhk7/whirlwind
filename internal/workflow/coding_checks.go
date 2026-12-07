@@ -139,6 +139,10 @@ func (r *codingCheckRun) determinePhase(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	origin, err = r.repairRedOrigin(ctx, origin)
+	if err != nil {
+		return "", err
+	}
 	phase, err := r.phaseAgainstBaseline(ctx, origin, baseline)
 	if err != nil {
 		return "", err

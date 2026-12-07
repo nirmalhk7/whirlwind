@@ -346,9 +346,19 @@ func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verifi
 }
 
 func projectDirectoryChecks(checks []model.Check) []verification.JobCommand {
-	commands := verificationJobCommands(checks)
+	scans := map[string]bool{}
+	commands := slices.DeleteFunc(verificationJobCommands(checks), func(command verification.JobCommand) bool {
+		if len(command.Command) == 0 || filepath.Base(command.Command[0]) != "qlty" {
+			return false
+		}
+		scans[command.Name] = true
+		return true
+	})
 	for index := range commands {
 		commands[index].ProjectDirectory = commands[index].Mode != "autofix"
+		commands[index].DependsOn = slices.DeleteFunc(commands[index].DependsOn, func(name string) bool {
+			return scans[name]
+		})
 	}
 	return commands
 }
@@ -370,8 +380,7 @@ func (e *Engine) onboardingSetupManifest(ctx context.Context, manifest verificat
 	}
 	snapshot.PluginCatalog, snapshot.Identity = catalog, nil
 	applySetupQualitySnapshot(&manifest, snapshot)
-	qualification := model.Check{Name: "qlty-qualification", Mode: "autofix", Command: []string{"qlty", "check", "--upstream", "HEAD", "--fix", "--no-progress", "--sarif"}, TimeoutSeconds: 600, ReportFormat: "sarif"}
-	manifest.Commands = append(projectDirectoryChecks(checks), verificationJobCommands([]model.Check{qualification})...)
+	manifest.Commands = append(projectDirectoryChecks(checks), verification.QltySetupInstallCommand())
 	if path := e.settings(ctx).QltyTools; path != "" {
 		manifest.SetupQltyTools, err = verification.FreezeSetupQltyTools(path)
 	} else {

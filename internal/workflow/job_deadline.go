@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"whirlwind/internal/model"
@@ -15,6 +16,14 @@ const attemptWallClockLimit = 5 * time.Minute
 func (a *agentRun) attemptTimeoutLimit() time.Duration {
 	if a.attemptTimeout > 0 {
 		return a.attemptTimeout
+	}
+	// An operator-approved Coding budget can include long independent checks.
+	// Other roles and projects without an explicit budget retain the default.
+	if a.input.Role == "code" && a.project.ManagedPolicy {
+		seconds := min(int64(a.project.Policy.RunTimeoutSeconds), math.MaxInt64/int64(time.Second))
+		if configured := time.Duration(seconds) * time.Second; configured > attemptWallClockLimit {
+			return configured
+		}
 	}
 	return attemptWallClockLimit
 }

@@ -105,6 +105,9 @@ func proposalSearchStatement(query model.ProposalQuery, terms string, limit int)
 		conditions = append(conditions, "p.category=?")
 		args = append(args, query.Category)
 	}
+	if query.ExcludeDrafts {
+		conditions = append(conditions, "p.status<>'draft'")
+	}
 	if len(query.Statuses) > 0 {
 		placeholders := make([]string, len(query.Statuses))
 		for i, status := range query.Statuses {

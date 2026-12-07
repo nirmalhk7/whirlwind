@@ -96,7 +96,7 @@ func (d *Dashboard) handlePanelAction(event *tcell.EventKey) bool {
 		return d.handleDirectionPanelAction(event)
 	case 2, 3:
 		if d.focus == 2 && event.Rune() == 'r' {
-			return d.retrySelectedProjectSetup()
+			return false
 		}
 		return d.handlePlanPanelAction(event)
 	case 4:
@@ -125,6 +125,9 @@ func (d *Dashboard) handleGlobalPanelAction(event *tcell.EventKey) bool {
 }
 
 func (d *Dashboard) handleProjectPanelAction(event *tcell.EventKey) bool {
+	if event.Key() == tcell.KeyEnter {
+		return d.openSelectedProjectSetup()
+	}
 	switch event.Rune() {
 	case 'i':
 		d.startProjectIdeation()

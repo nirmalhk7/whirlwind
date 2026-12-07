@@ -223,6 +223,8 @@ projects:
   - path: ${git}
     id: bootstrap-fixture
     checks: [test -f result.txt]
+    pre_coding: [npm install, npm run test]
+    post_coding: [npm run test]
     allowed_paths: "**"
     blocked_paths: ""
     qlty_root: ${join(data, "projects/bootstrap-fixture/qlty")}
@@ -243,6 +245,17 @@ projects:
       const project = JSON.parse(row.data);
       assert.equal(project.managed_policy, true);
       assert.equal(project.policy.quality.root, join(data, "projects/bootstrap-fixture/qlty"));
+      assert.deepEqual(
+        project.policy.coding_hooks.before.map((check) => check.command),
+        [
+          ["npm", "install"],
+          ["npm", "run", "test"],
+        ],
+      );
+      assert.deepEqual(
+        project.policy.coding_hooks.after.map((check) => check.command),
+        [["npm", "run", "test"]],
+      );
     } finally {
       db.close();
     }

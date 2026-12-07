@@ -227,6 +227,15 @@ func TestAcceptedDeliveryShowsEveryUnmetRequirementToFinalizer(t *testing.T) {
 	if !strings.Contains(prompt, delivery.UnmetRequirements[0]) || strings.Contains(prompt, "there should be none") {
 		t.Fatalf("finalizer was not given the truthful unmet requirement: %q", prompt)
 	}
+	for _, required := range []string{
+		"Return only the following checkout options",
+		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
+		"cd '" + delivery.Worktree + "'",
+	} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("Finalizer prompt omitted %q", required)
+		}
+	}
 }
 
 func advanceLocalDeliveryFixture(t *testing.T, ctx context.Context, e *Engine, task model.ExecutionPlan, step *taskStep) {

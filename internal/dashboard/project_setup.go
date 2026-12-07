@@ -10,13 +10,6 @@ import (
 	"whirlwind/internal/store"
 )
 
-func operationRunDetails(id string, run ideationRunView) string {
-	if run.Kind == "project_setup" {
-		return projectSetupRunDetails(id, run)
-	}
-	return ideationRunDetails(id, run)
-}
-
 func projectSetupRunDetails(id string, run ideationRunView) string {
 	var evidence struct {
 		Phase    string `json:"phase"`
@@ -45,7 +38,7 @@ func projectSetupRunDetails(id string, run ideationRunView) string {
 		fmt.Fprintf(&text, "\nSetup error: %s\n", run.Error)
 	}
 	if run.Stage == "failed" {
-		text.WriteString("\nPress r in Runs to explicitly retry setup.\n")
+		text.WriteString("\nPress r in Projects to retry setup.\n")
 	}
 	return text.String()
 }
@@ -77,26 +70,19 @@ func decodeOperationInput(value any, destination any) error {
 	return json.Unmarshal(data, destination)
 }
 
-func (d *Dashboard) retrySelectedProjectSetup() bool {
-	index := d.runs.GetCurrentItem()
-	if index < 0 || index >= len(d.runRows) {
-		return false
-	}
-	run := d.runRows[index].operation
-	if run == nil || run.Kind != "project_setup" || run.Stage != "failed" {
-		return false
-	}
-	return d.requestProjectSetup(run.Subject, "error")
-}
-
 func (d *Dashboard) recheckSelectedProjectSetup() bool {
-	for _, record := range d.snapshot["operations"] {
-		run, err := store.Decode[model.Operation](record)
-		if err == nil && run.Subject == d.projectID && run.Kind == "project_setup" && run.Stage == "complete" {
-			return d.requestProjectSetup(run.Subject, "approved")
-		}
+	row := d.latestProjectSetup(d.projectID, "")
+	if row.operation == nil {
+		return false
 	}
-	return false
+	switch row.operation.Stage {
+	case "failed":
+		return d.requestProjectSetup(d.projectID, "error")
+	case "complete":
+		return d.requestProjectSetup(d.projectID, "approved")
+	default:
+		return false
+	}
 }
 
 func (d *Dashboard) requestProjectSetup(projectID, wantStatus string) bool {

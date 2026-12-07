@@ -34,13 +34,16 @@ func (e *hookFailure) Error() string {
 // close the agent and its tools before returning; commit releases a staged
 // side effect only for the round whose after checks passed.
 func RunAgentHooks[T any](
-	ctx context.Context, profile Profile, projectPolicy model.Policy, hooks model.AgentHookChecks,
+	ctx context.Context, profile Profile, projectPolicy model.Policy, hooks, codingHooks model.AgentHookChecks,
 	round func(context.Context, string) (T, func(context.Context) error, error),
 	observe func(event string, err error),
 ) (result T, err error) {
 	hookExecution := agentHookExecution{profile: profile, policy: projectPolicy, observe: observe}
 	if !IsNonoLauncher(profile.Launcher) {
 		return result, fmt.Errorf("%w: agent lifecycle hooks require native nono", ErrSandbox)
+	}
+	if err := hookExecution.runCoding(ctx, "pre_coding", codingHooks.Before); err != nil {
+		return result, errors.Join(ErrAgentHookBlocked, err)
 	}
 	var feedback string
 	for repair := 0; repair <= 3; repair++ {
@@ -54,7 +57,10 @@ func RunAgentHooks[T any](
 		if result, commit, err = round(ctx, feedback); err != nil {
 			return result, hookRoundFailure(repair, err)
 		}
-		if err = hookExecution.run(ctx, "after", hooks.After); err == nil {
+		if err = hookExecution.runCoding(ctx, "post_coding", codingHooks.After); err == nil {
+			err = hookExecution.run(ctx, "after", hooks.After)
+		}
+		if err == nil {
 			return result, commitHookRound(ctx, commit)
 		}
 		var failure *hookFailure

@@ -232,7 +232,9 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	project := model.Project{ID: fixtureProject, Name: "Terminal Fixture", Path: repo, PolicyHash: hash, Policy: repoPolicy}
 	save("projects", project.ID, project)
 	save("operations", "seeded-ideation", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "complete", StartedAt: terminalFixtureRunStart})
-	save("operations", "fixture-failed-run", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "failed", StartedAt: "2026-01-01T10:01:00Z", Error: "fixture ideation failed"})
+	save("operations", "fixture-failed-run", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "failed",
+		StartedAt: "2026-01-01T10:01:00Z", Error: "fixture ideation failed",
+		Input: map[string]string{"trigger": model.RegistrationIdeationTrigger}})
 	save("operations", "fixture-no-ideas", model.Operation{Kind: "ideation", Subject: project.ID, Stage: "failed", StartedAt: "2026-01-01T10:02:00Z", FailureKind: model.IdeationNoQualifyingDirection})
 	save("providers", terminalFixtureProvider, model.Provider{ID: terminalFixtureProvider, Kind: "acp", Command: []string{"/usr/bin/true"}})
 	for _, role := range model.AgentRoles() {

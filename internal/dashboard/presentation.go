@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/rivo/tview"
 
@@ -156,10 +155,7 @@ func isCurrentProposal(direction model.Direction) bool {
 }
 
 func directionLabel(direction model.Direction, legacy bool) string {
-	label := "Ideation"
-	if direction.Category != "" {
-		label += " (" + strings.ToUpper(direction.Category[:1]) + direction.Category[1:] + ")"
-	}
+	label := ideaKind(direction.Category)
 	if legacy {
 		label = "Legacy · generation unknown · " + label
 	}

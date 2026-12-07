@@ -13,16 +13,23 @@ import (
 	"whirlwind/internal/model"
 )
 
-func (a ProcessAdapter) runWithAgentHooks(ctx context.Context, p model.Provider, in Input, h Hooks) (Output, error) {
+func (a ProcessAdapter) runWithAgentHooks(ctx context.Context, p model.Provider, in Input, h Hooks, configuredCodingHooks *model.AgentHookChecks) (Output, error) {
 	checks, err := model.ResolveAgentHooks(in.AgentHooks)
 	if err != nil {
 		return Output{}, errors.Join(execution.ErrAgentHookBlocked, err)
+	}
+	var codingHooks model.AgentHookChecks
+	if configuredCodingHooks != nil {
+		codingHooks, err = model.ResolveAgentHooks(*configuredCodingHooks)
+		if err != nil {
+			return Output{}, errors.Join(execution.ErrAgentHookBlocked, err)
+		}
 	}
 	profile, err := agentHookExecution(in)
 	if err != nil {
 		return Output{}, err
 	}
-	if len(checks.After) > 0 && profile.RuntimeDir == "" {
+	if len(checks.After)+len(codingHooks.After) > 0 && profile.RuntimeDir == "" {
 		dir, err := os.MkdirTemp("", "whirlwind-hook-session-")
 		if err != nil {
 			return Output{}, err
@@ -35,7 +42,7 @@ func (a ProcessAdapter) runWithAgentHooks(ctx context.Context, p model.Provider,
 		in.hookRuntimeDir = dir
 	}
 	run := providerHookRun{adapter: a, provider: p, input: in, hooks: h, deferDelivery: len(checks.After) > 0, sessionID: in.SessionID}
-	result, err := execution.RunAgentHooks(ctx, profile, in.Policy, checks, run.round, run.observe)
+	result, err := execution.RunAgentHooks(ctx, profile, in.Policy, checks, codingHooks, run.round, run.observe)
 	if err != nil {
 		result.Text = ""
 	}
@@ -65,7 +72,7 @@ func (run *providerHookRun) round(ctx context.Context, feedback string) (Output,
 		if run.sessionID == "" {
 			return Output{}, nil, errors.New("cannot repair hook failure without the original ACP session")
 		}
-		input.Prompt = "Repair the following sandbox check failure within the original task scope. The sandbox will rerun the checks automatically. Return the complete response required by the original task.\n\n" + feedback
+		input.Prompt = "Fix the following required check failure in the worktree while completing the original task. Whirlwind will rerun the checks automatically. Return the complete response required by the original task.\n\n" + feedback
 		if run.hooks.Event != nil {
 			run.hooks.Event("whirlwind/agent_hook_repair", map[string]string{"diagnostics": feedback, "session_id": run.sessionID})
 		}

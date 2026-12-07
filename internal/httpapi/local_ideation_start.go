@@ -31,6 +31,9 @@ func (s *Server) startIdeation(ctx context.Context, command LocalCommand) (any, 
 	if project.Paused {
 		return nil, workflow.ErrProjectPaused
 	}
+	if err := s.Store.CheckIdeationDraftLimit(ctx, project.ID); err != nil {
+		return nil, err
+	}
 	if err := s.Store.AssertVersion(ctx, "projects", project.ID, record.Version); err != nil {
 		return nil, err
 	}

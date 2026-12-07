@@ -121,11 +121,15 @@ func (run *verificationRun) captureResult(stored *verification.Report, result ve
 		return fmt.Errorf(persistenceErrorFormat, store.ErrPersistence, err)
 	}
 	result.OutputArtifact = artifact.ID
-	result.Output = string(store.Prefix([]byte(result.Output), 4096))
+	result.Output = verificationOutputPreview(result.Output)
 	result.Truncated = result.Truncated || artifact.Truncated
 	stored.Results = append(stored.Results, result)
 	run.value["report"] = *stored
 	return run.save()
+}
+
+func verificationOutputPreview(output string) string {
+	return string(store.Prefix([]byte(output), 4096))
 }
 
 func (run *verificationRun) finish(stored, report verification.Report, observeErr error) error {

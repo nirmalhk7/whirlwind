@@ -267,9 +267,10 @@ func (a *agentAttempt) autoPermission(perm provider.Permission) bool {
 	return auto
 }
 func (a *agentAttempt) allowedPermissionPath(path string) bool {
+	writePolicy := a.input.WorktreeWritePolicy(a.project.Policy, a.input.Execution)
 	if !filepath.IsAbs(path) {
-		return policy.AllowedPath(a.project.Policy, path)
+		return policy.AllowedPath(writePolicy, path)
 	}
 	relative, err := filepath.Rel(a.input.CWD, path)
-	return err == nil && policy.AllowedPath(a.project.Policy, relative)
+	return err == nil && policy.AllowedPath(writePolicy, relative)
 }

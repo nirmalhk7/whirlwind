@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
@@ -25,22 +26,26 @@ func TestProjectSetupFailureShowsDurableProgressAndOffersExplicitRetry(t *testin
 			}},
 		})},
 	})
-	if len(d.runRows) != 1 || d.runRows[0].id != "setup-1" {
-		t.Fatalf("project setup operation hidden from run history: %+v", d.runRows)
+	if len(d.runRows) != 0 {
+		t.Fatalf("project setup operation appeared in Runs: %+v", d.runRows)
 	}
-	d.selectRun(0, "", "", 0)
+	d.SetFocus(d.projects)
+	d.input(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
+	view, ok := d.modal.(*tview.TextView)
+	if !ok {
+		t.Fatal("Enter on Projects did not open project setup")
+	}
 	for _, want := range []string{"Project setup", "failed", "qlty catalog", "pass", "gitleaks", "retry"} {
-		if !strings.Contains(strings.ToLower(d.detail.GetText(false)), strings.ToLower(want)) {
-			t.Fatalf("setup progress detail missing %q: %s", want, d.detail.GetText(false))
+		if !strings.Contains(strings.ToLower(view.GetText(false)), strings.ToLower(want)) {
+			t.Fatalf("setup progress detail missing %q: %s", want, view.GetText(false))
 		}
 	}
+	d.input(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 	requests := make(chan control.Request, 1)
 	d.SetCommandHandler(func(_ context.Context, request control.Request) (json.RawMessage, error) {
 		requests <- request
 		return nil, nil
 	})
-	d.focus = 2
-	d.runs.SetCurrentItem(0)
 	d.input(tcell.NewEventKey(tcell.KeyRune, 'r', tcell.ModNone))
 	select {
 	case request := <-requests:

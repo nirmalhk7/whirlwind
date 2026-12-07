@@ -31,17 +31,20 @@ func TestCheckoutAliasKeepsSelectionAndRunHistory(t *testing.T) {
 	d.projects.SetCurrentItem(1)
 	d.selectProject(1, "", "", 0)
 	d.runs.SetCurrentItem(1)
-	if d.projectID != "old" || d.runID != aliasFixturePriorSetup {
+	if d.projectID != "old" || d.runID != "prior-session" {
 		t.Fatalf("fixture selection wrong: project=%s run=%s", d.projectID, d.runID)
 	}
 	snapshot["projects"] = []model.Record{
 		snapshot["projects"][0], record("hosted", model.Project{ID: "hosted", Name: "Configured checkout", CheckoutAliases: []string{"old"}}),
 	}
 	d.Present(snapshot)
-	if d.projects.GetItemCount() != 2 || d.projectID != "hosted" || d.runID != aliasFixturePriorSetup {
+	if d.projects.GetItemCount() != 2 || d.projectID != "hosted" || d.runID != "prior-session" {
 		t.Fatalf("migration lost project or run selection: rows=%d project=%s run=%s", d.projects.GetItemCount(), d.projectID, d.runID)
 	}
-	if len(d.runRows) != 3 || d.runRows[0].id != "current-run" || d.runRows[2].id != "prior-session" {
+	if len(d.runRows) != 2 || d.runRows[0].id != "current-run" || d.runRows[1].id != "prior-session" {
 		t.Fatalf("history from both rows was not visible: %+v", d.runRows)
+	}
+	if setup := d.latestProjectSetup(d.projectID, "failed"); setup.id != aliasFixturePriorSetup {
+		t.Fatalf("migration lost project setup history: %q", setup.id)
 	}
 }

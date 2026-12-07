@@ -1,6 +1,7 @@
 {
   "name": "whirlwind-development",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "format": "node scripts/format-source.mjs --write",

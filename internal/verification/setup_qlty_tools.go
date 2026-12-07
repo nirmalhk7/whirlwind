@@ -6,7 +6,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
+
+// QltySetupInstallCommand provisions the scanner packages without scanning source.
+func QltySetupInstallCommand() JobCommand {
+	return JobCommand{Name: "qlty-install", Command: []string{"qlty", "install", "--no-upgrade-check"}, TimeoutSeconds: 600}
+}
+
+func (m JobManifest) isQltySetupInstall(command JobCommand) bool {
+	return m.Purpose == ProjectSetupPurpose && !command.ProjectDirectory && command.Mode != "autofix" &&
+		command.Name == "qlty-install" && slices.Equal(command.Command, []string{"qlty", "install", "--no-upgrade-check"})
+}
 
 // SetupQltyTools pins the operator's preinstalled scanner packages before qualification.
 type SetupQltyTools struct {

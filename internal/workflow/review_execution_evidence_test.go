@@ -110,7 +110,7 @@ func TestReviewEvidenceProjectionFitsDefaultContextAndRetainsHostProof(t *testin
 	evidence, err := step.reviewExecutionEvidence()
 	requireWorkflowSuccess(t, err)
 	prompt, err := agents.Render("review.md", map[string]string{
-		"Plan":         step.reviewPlanPrompt(),
+		"Plan":         step.approvedPlanPrompt(),
 		"Requirements": jsonText(plan.Requirements),
 		"Previous":     "[]",
 		"Diff":         reviewFixtureDiff(t, ctx, repo),
@@ -267,5 +267,46 @@ func TestReviewOutputExcerptRetainsBoundedHeadAndTail(t *testing.T) {
 	}
 	if !strings.Contains(excerpt, "full output retained in host artifact") {
 		t.Fatalf("review output excerpt must reference complete host evidence: %q", excerpt)
+	}
+}
+
+func TestReviewSnapshotFitsNoisyChecksUsingStoredEvidenceReferences(t *testing.T) {
+	e, task, repo := testEngine(t)
+	ctx := t.Context()
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project.Policy.ContextInputTokens = 12000
+	task.Worktree = repo
+	task.Base = submissionGit(t, repo, "rev-parse", "HEAD")
+	task.Plan = &model.PlanSpecification{
+		Objective:    "Verify the result",
+		Requirements: []model.Requirement{{ID: "REQ-RESULT", Outcome: "Result is correct", EvidenceMethod: "Check the candidate"}},
+	}
+	task.VerificationID = "noisy-review"
+	var checks []verification.Result
+	for _, name := range []string{"regression", "lint", "build", "typecheck"} {
+		r := reviewEvidenceResult(name, []string{"/usr/bin/true"}, strings.Repeat("retained check output\n", 400), name+"-artifact")
+		r.Diagnostics = strings.Repeat("retained check diagnostics\n", 400)
+		checks = append(checks, r)
+	}
+	report := verification.Report{Passed: true, Results: checks}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "verification", task.VerificationID, map[string]any{"report": report, "baseline": report}, 0))
+	prior := model.Review{
+		Summary:      "Earlier review produced verbose evidence.",
+		Requirements: []model.RequirementResult{{ID: "REQ-RESULT", Status: "fail", Explanation: strings.Repeat("retained prior rationale\n", 800)}},
+		Findings:     []model.Finding{{ID: "prior-blocker", Blocking: true, File: "result.txt", Message: "Keep this open finding in the handoff."}},
+	}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", task.ID+":1:1", prior, 0))
+	step := &taskStep{Engine: e, ctx: ctx, task: task, project: project}
+	snapshot, err := step.reviewSnapshot()
+	requireWorkflowSuccess(t, err)
+	prompt := snapshot.Prompt + step.reviewCheckInstructions()
+	if _, err := (ctxengine.Index{Commit: snapshot.Commit}).Pack(ctxengine.PackRequest{Required: prompt, Role: "review", MaxInputTokens: project.Policy.ContextInputTokens}); err != nil {
+		t.Fatalf("review cannot start with verbose tool logs: prompt bytes=%d, %v", len(prompt), err)
+	}
+	for _, required := range []string{"REQ-RESULT", "regression-artifact", "typecheck-artifact", "prior-blocker", "Keep this open finding", `"passed":true`} {
+		if !strings.Contains(prompt, required) {
+			t.Fatalf("compact review omitted %q", required)
+		}
 	}
 }

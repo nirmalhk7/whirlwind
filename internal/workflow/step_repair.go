@@ -3,6 +3,8 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
@@ -10,6 +12,8 @@ import (
 	"whirlwind/internal/verification"
 	"whirlwind/prompts/agents"
 )
+
+const repairTDDEvidencePurpose = "repair_tdd_evidence"
 
 func (step *taskStep) repair() (bool, error) {
 	project, err := repairProject(step.project, step.task.Plan)
@@ -19,11 +23,35 @@ func (step *taskStep) repair() (bool, error) {
 	step.task.Submission = nil
 	step.task.Approved = false
 	step.task.Approval = nil
-	prompt, err := agents.Render("repair", map[string]string{"Plan": step.reviewPlanPrompt(), "Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)), "Handoff": jsonText(step.task.Handoff)})
+	replayPaths, err := step.repairReplayPaths()
 	if err != nil {
 		return true, err
 	}
-	out, runErr := step.agent(step.ctx, project, step.task, provider.Input{Role: "code", CWD: step.task.Worktree, Prompt: prompt})
+	blocker := step.task.Error
+	if blocker == "" && localPlanApproved(step.task) && step.task.Base != "" {
+		// Resuming a paused plan clears its display error. Recheck the
+		// committed candidate so the right repair can still be selected.
+		err := step.requireTDDEvidence(step.ctx, step.task)
+		if errors.Is(err, errMissingTDDEvidence) {
+			blocker = err.Error()
+		} else if err != nil {
+			return true, err
+		}
+	}
+	purpose := ""
+	if strings.HasPrefix(blocker, errMissingTDDEvidence.Error()) {
+		purpose = repairTDDEvidencePurpose
+	}
+	prompt, err := agents.Render("repair", map[string]string{
+		"Plan": step.approvedPlanPrompt(), "Base": step.task.Base, "ReplayPaths": replayPaths,
+		"VerificationFailure": blocker, "EvidenceReplay": purpose,
+		"Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)),
+		"Handoff":  jsonText(step.task.Handoff),
+	})
+	if err != nil {
+		return true, err
+	}
+	out, runErr := step.agent(step.ctx, project, step.task, provider.Input{Role: "code", Purpose: purpose, CWD: step.task.Worktree, Prompt: prompt})
 	if runErr != nil {
 		return true, runErr
 	}
@@ -38,16 +66,27 @@ func (step *taskStep) repair() (bool, error) {
 	return false, nil
 }
 
+func (step *taskStep) repairReplayPaths() (string, error) {
+	if step.task.Base == "" {
+		return "", nil
+	}
+	paths, err := tddChangedFiles(step.ctx, step.task.Worktree, step.task.Base, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	paths = slices.DeleteFunc(paths, func(path string) bool { return path == "" || testPath(path) })
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return jsonText(paths), nil
+}
+
 func repairProject(project model.Project, plan *model.PlanSpecification) (model.Project, error) {
 	if plan == nil {
 		return project, errors.New("repair requires an approved plan")
 	}
 	if err := ValidateUnitScopes(project, plan.Units); err != nil {
 		return project, err
-	}
-	project.Policy.AllowedPaths = nil
-	for _, unit := range plan.Units {
-		project.Policy.AllowedPaths = append(project.Policy.AllowedPaths, unit.AllowedPaths...)
 	}
 	return project, nil
 }

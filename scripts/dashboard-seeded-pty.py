@@ -189,11 +189,17 @@ def initial_session(session, data):
         close_modal(session)
     finally:
         (data / "block-snapshot-release").touch()
-    see(session, b"fixture-failed-run")
-    if any(run in terminal_text(session.output) for run in ("seeded-ideation", "fixture-no-ideas")):
+    see(session, b"fixture-fail")
+    runs = terminal_text(session.output)
+    if "Auto ideation" in runs or not re.search(r"(?m)^.ID [o·] failed\b", runs):
+        raise AssertionError(f"registration-triggered run must use the ID label:\n{runs}")
+    if not re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [o·] fixture-fail", runs):
+        raise AssertionError(f"run details must show the timestamp before the run ID:\n{runs}")
+    if any(run in runs for run in ("seeded-ideation", "fixture-no-ideas")):
         raise AssertionError("successful or no-ideas ideation is visible in Runs")
     send(session, b"\t\t")
     step(session, ENTER, b"Run error: fixture ideation failed")
+    see(session, b"Trigger: project registration (automatic)")
     close_modal(session)
     send(session, b"\t")
     step(

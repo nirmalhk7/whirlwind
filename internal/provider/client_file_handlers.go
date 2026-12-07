@@ -107,9 +107,14 @@ func (c *Client) writablePath(filePath string) (string, string, string, error) {
 			}
 		}
 	}
+	profile, err := c.executionProfile()
+	if err != nil {
+		return "", "", "", err
+	}
 	relative, err := filepath.Rel(root, path)
-	if err != nil || (!c.plannerOutputPath(path) && !policy.AllowedPath(c.input.Policy, relative)) {
-		return "", "", "", errors.New("ACP write outside committed scope")
+	writePolicy := c.input.WorktreeWritePolicy(c.input.Policy, &profile)
+	if err != nil || (!c.plannerOutputPath(path) && !policy.AllowedPath(writePolicy, relative)) {
+		return "", "", "", errors.New("ACP write outside permitted worktree paths")
 	}
 	return path, root, relative, nil
 }

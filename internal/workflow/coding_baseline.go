@@ -9,6 +9,34 @@ import (
 	"whirlwind/internal/verification"
 )
 
+// A repair can strengthen its tests against an earlier failing production
+// snapshot when that same check already proved the current fix. The new red
+// and green must still run with identical, updated tests.
+func (r *codingCheckRun) repairRedOrigin(ctx context.Context, current codingOrigin) (codingOrigin, error) {
+	a := r.attempt
+	if a.task.Stage != "repair" || r.result.Passed || r.entry.Production == current.Production {
+		return current, nil
+	}
+	rows, err := a.Store.List(ctx, "tdd_checks")
+	if err != nil {
+		return current, err
+	}
+	var priorRed string
+	for _, row := range rows {
+		prior, valid := usableTDDCheck(row, a.task)
+		if !valid || prior.Unit != a.codingEvidenceUnit() || prior.CheckID != r.check.Name || prior.Tests != current.Tests {
+			continue
+		}
+		if prior.Phase == "red" && !prior.Passed {
+			priorRed = prior.Production
+		}
+		if prior.Phase == "green" && prior.Passed && prior.Production == current.Production && priorRed == r.entry.Production {
+			return codingOrigin{Production: priorRed, Tests: current.Tests}, nil
+		}
+	}
+	return current, nil
+}
+
 func (r *codingCheckRun) phaseAgainstBaseline(ctx context.Context, origin codingOrigin, baseline verification.Report) (string, error) {
 	comparison := verification.CompareBaseline(baseline, r.report)
 	r.gatePassed = comparison.Passed

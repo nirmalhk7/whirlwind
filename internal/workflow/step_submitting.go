@@ -149,7 +149,9 @@ func (step *taskStep) finishLocalDelivery() (bool, error) {
 	if _, err := promoteReviewedSnapshot(step.ctx, delivery.OriginalWorktree, delivery.Worktree, delivery.Branch, delivery.Base, delivery.ReviewedCommit); err != nil {
 		return true, err
 	}
-	prompt := "You are the local delivery finalizer. Read the accepted plan, review evidence and exact candidate diff below. The candidate is already accepted and committed. Do not edit files, create commits, amend commits, push, create or modify remote artifacts, or change the worktree. Return a concise human-readable delivery summary. Report every unmet requirement exactly as listed; acceptance above 80 percent does not mean all requirements passed and must not be described as 100 percent.\n\nUnmet requirements: " + jsonText(delivery.UnmetRequirements) +
+	prompt := "You are the local delivery finalizer. Read the accepted plan, review evidence and exact candidate diff below. The candidate is already accepted and committed. Do not edit files, create commits, amend commits, push, create or modify remote artifacts, or change the worktree." +
+		finalizerReportInstructions(step.project.Path, delivery) +
+		"\nUnmet requirements: " + jsonText(delivery.UnmetRequirements) +
 		"\nPlan: " + jsonText(step.task.Plan) +
 		"\nReview: " + jsonText(step.task.Delivery.Adherence) +
 		"\nVerification ID: " + delivery.VerificationID +

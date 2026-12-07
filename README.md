@@ -147,3 +147,7 @@ Worker stop/resume settings, pending questions, approvals, deadlines, and restar
 A recoverable failure allows the initial launch plus three restarts of the same configured choice, with default backoff of 1, 2, and 4 seconds. Exhaustion advances through that role's queue. Exhausting the queue saves state and pauses for human retry or configuration repair. Review corrections have no fixed iteration cap.
 
 [Workflow details](docs/workflow-modes.md) and [local supervisor setup](docs/local-supervisor.md) explain approvals, local delivery, and recovery.
+
+## License
+
+Whirlwind is licensed under the [GNU Affero General Public License v3.0](LICENSE).

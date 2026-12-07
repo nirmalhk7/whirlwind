@@ -24,6 +24,11 @@ func Validate(p model.Policy) error {
 	if err := model.ValidateChecks(p.Checks); err != nil {
 		return err
 	}
+	if p.CodingHooks != nil {
+		if _, err := model.ResolveAgentHooks(*p.CodingHooks); err != nil {
+			return fmt.Errorf("coding_hooks: %w", err)
+		}
+	}
 	if err := validateRiskRules(p.RiskRules); err != nil {
 		return err
 	}

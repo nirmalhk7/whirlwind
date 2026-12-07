@@ -5,7 +5,7 @@ import "whirlwind/internal/control"
 func (d *Dashboard) deleteInboxProposal() {
 	index := d.inboxDirectionIndex(d.inbox.GetCurrentItem())
 	if index < 0 {
-		d.status.SetText("Whirlwind | highlight an ideation proposal in Inbox to delete it")
+		d.status.SetText("Whirlwind | highlight an ID proposal in Inbox to delete it")
 		return
 	}
 	direction := d.directionRows[index]

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v2"
 
@@ -25,8 +26,8 @@ func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 			record("b", model.ProviderStatus{ID: "b", Status: "failed"}),
 		},
 		"sessions": {
-			record("3", model.Attempt{AttemptID: "3", ProjectID: "p", Role: "code", Provider: "a", Model: "model-one", Status: "running"}),
-			record("2", model.Attempt{AttemptID: "2", ProjectID: "p", Role: "plan", Provider: "b", Model: "model-two", Status: "interrupted"}),
+			record("3", model.Attempt{AttemptID: "3", ProjectID: "p", Role: "code", Provider: "a", Model: "model-one", Status: "running", StartedAt: time.Date(2026, 12, 6, 11, 30, 0, 0, time.Local).Format(time.RFC3339)}),
+			record("2", model.Attempt{AttemptID: "2", ProjectID: "p", Role: "plan", Provider: "b", Model: "model-two", Status: "interrupted", StartedAt: time.Date(2026, 12, 6, 11, 29, 0, 0, time.Local).Format(time.RFC3339)}),
 			record("1", model.Attempt{AttemptID: "1", ProjectID: "p", Role: "review", Provider: "c", Model: "model-three", Status: "failed"}),
 		},
 	})
@@ -34,7 +35,7 @@ func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 	screen.SetSize(80, 24)
 	d.ForceDraw()
 	view := screenText(screen)
-	for _, item := range []string{"model-one", "model-two", "Alpha · ■ up", "Bravo · ■ down", "unverified"} {
+	for _, item := range []string{"CD · a · running", "2026-12-06 11:30", "2026-12-06 11:29", "Alpha · ■ up", "Bravo · ■ down", "unverified"} {
 		if !strings.Contains(view, item) {
 			t.Errorf("80×24 screen hid %q:\n%s", item, view)
 		}

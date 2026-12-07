@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,12 +42,21 @@ func TestProjectSetupNativeAutomaticQltyOnboarding(t *testing.T) {
 	e, _, repository := testEngine(t)
 	installSetupRunner(t)
 	qualityRoot := filepath.Join(t.TempDir(), "external-qlty")
+	t.Cleanup(func() {
+		// The retained tool cache is intentionally read-only.
+		_ = filepath.WalkDir(qualityRoot, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				return os.Chmod(path, 0700)
+			}
+			return err
+		})
+	})
 	prepareNativeSetupRepository(t, repository, python, qualityRoot)
 	ctx := context.Background()
 	project, setupID := registerNativeSetupProject(t, ctx, e, repository)
 	finalID := runNativeOnboardingPhases(t, ctx, e, project.ID, setupID)
 	finalEvidence := nativeSetupIdentityEvidence(t, ctx, e, finalID)
-	assertNativeSetupScannerStreams(t, finalEvidence)
+	assertNativeSetupInstalledScanner(t, finalEvidence)
 	identity := finalEvidence.Report.QualityIdentity
 	assertNativeSetupReadiness(t, ctx, e, project, repository, identity)
 	assertNativeSetupOperationCounts(t, ctx, e, project.ID)
@@ -175,31 +185,20 @@ func nativeSetupIdentityEvidence(t *testing.T, ctx context.Context, e *Engine, o
 	return finalEvidence
 }
 
-func assertNativeSetupScannerStreams(t *testing.T, finalEvidence projectSetupEvidence) {
+func assertNativeSetupInstalledScanner(t *testing.T, finalEvidence projectSetupEvidence) {
 	t.Helper()
-	qltyIndex := -1
+	var syntaxVerified, scannerInstalled bool
 	for index, command := range finalEvidence.Manifest.Commands {
-		if command.Name == "qlty-qualification" {
-			qltyIndex = index
+		result := finalEvidence.Report.Results[index]
+		if slices.Equal(command.Command, []string{"qlty", "install", "--no-upgrade-check"}) {
+			scannerInstalled = result.Status == "pass" && result.Runtime.CleanupVerified && result.QualityIdentity != nil
+		} else if filepath.Base(command.Command[0]) == "qlty" {
+			t.Fatalf("setup ran an unexpected Qlty command: %v", command.Command)
 		}
-	}
-	if qltyIndex < 0 {
-		t.Fatal("final setup operation omitted required Qlty qualification")
-	}
-	syntaxVerified := false
-	for _, result := range finalEvidence.Report.Results {
 		syntaxVerified = syntaxVerified || result.Name == "python-syntax" && result.Status == "pass" && result.Runtime.CleanupVerified
 	}
-	if !syntaxVerified {
-		t.Fatal("required Python syntax check lacks successful native execution evidence")
-	}
-	output, _, err := verification.ReadJobStreams(finalEvidence.Manifest.Root, qltyIndex)
-	if err != nil {
-		t.Fatalf("native scanner SARIF streams were not retained: %v", err)
-	}
-	// The separate changed-candidate fixture requires a Gitleaks finding.
-	if err := verifyQltyOnboardingBaselineEvidence(finalEvidence.Manifest, qltyIndex, []byte(output)); err != nil {
-		t.Fatal(err)
+	if !scannerInstalled || !syntaxVerified {
+		t.Fatal("setup did not retain successful scanner installation and syntax check evidence")
 	}
 }
 

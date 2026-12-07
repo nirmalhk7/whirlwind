@@ -76,7 +76,8 @@ func (e *Engine) publishDirectionCandidates(ctx context.Context, request directi
 	for _, direction := range directions {
 		accepted[direction.Category] = direction
 	}
-	repeated := map[string]bool{}
+	saved := map[string]bool{}
+	var limit error
 	for _, category := range directionCategories {
 		id := request.candidateIDs[category]
 		if id == "" {
@@ -97,14 +98,19 @@ func (e *Engine) publishDirectionCandidates(ctx context.Context, request directi
 		}
 		i.RevisitReason = d.RevisitReason
 		published, err := e.Store.PublishIdeaCandidate(ctx, id, i)
+		if errors.Is(err, store.ErrIdeationDraftLimit) {
+			limit = err
+			break
+		}
 		if err != nil {
 			return nil, err
 		}
-		if !published {
-			repeated[id] = true
-		}
+		saved[id] = published
 	}
-	return slices.DeleteFunc(directions, func(d model.Direction) bool { return repeated[d.ID] }), nil
+	return slices.DeleteFunc(directions, func(d model.Direction) bool {
+		id := request.candidateIDs[d.Category]
+		return id != "" && id == d.ID && !saved[id]
+	}), limit
 }
 
 func exhaustedCandidateAllowance(err error) bool { return errors.Is(err, store.ErrConflict) }
@@ -135,7 +141,7 @@ func (e *Engine) finishIdeationOperation(ctx context.Context, id string, failure
 		} else if accepted > 0 {
 			op.Stage = "partial"
 		}
-		if errors.Is(failure, ErrHumanDecisionPending) {
+		if errors.Is(failure, ErrHumanDecisionPending) || (errors.Is(failure, store.ErrIdeationDraftLimit) && accepted == 0) {
 			op.Stage = "paused"
 		}
 	}

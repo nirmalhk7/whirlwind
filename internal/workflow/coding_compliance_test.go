@@ -120,7 +120,7 @@ func TestCodingClarificationPausesDispatchAndResumesFrozenVersion(t *testing.T) 
 	}
 }
 
-func TestCodingRepairCannotWriteOutsideApprovedUnits(t *testing.T) {
+func TestCodingRepairCannotCommitProjectPolicyFiles(t *testing.T) {
 	e, plan := approvedCodingPairFixture(t)
 	ctx := context.Background()
 	project, err := e.Project(ctx, plan.ProjectID)
@@ -135,16 +135,16 @@ func TestCodingRepairCannotWriteOutsideApprovedUnits(t *testing.T) {
 			if input.Execution == nil {
 				return provider.Output{}, errors.New("repair has no execution profile")
 			}
-			if !slices.Equal(input.Execution.AllowedPaths, []string{resultFile}) {
-				t.Errorf("repair profile did not retain the approved unit scope: %v", input.Execution.AllowedPaths)
+			if !slices.Equal(input.Execution.AllowedPaths, project.Policy.AllowedPaths) {
+				t.Errorf("repair profile did not use project scope: %v", input.Execution.AllowedPaths)
 			}
-			err := os.WriteFile(filepath.Join(input.CWD, "outside-plan.txt"), []byte("discard this candidate only"), 0600)
+			err := os.WriteFile(filepath.Join(input.CWD, ".whirlwind.yml"), []byte("discard this candidate only"), 0600)
 			return provider.Output{Text: "Repaired"}, err
 		})
 	}
 	before := submissionGit(t, plan.Worktree, gitRevParseCommand, "HEAD")
-	if err := e.Step(ctx, plan.ID); err == nil || !strings.Contains(err.Error(), "out-of-scope file: outside-plan.txt") {
-		t.Fatalf("supervisor did not reject an out-of-scope repair: %v", err)
+	if err := e.Step(ctx, plan.ID); err == nil || !strings.Contains(err.Error(), "out-of-scope file: .whirlwind.yml") {
+		t.Fatalf("supervisor did not reject a project policy edit: %v", err)
 	}
 	if head := submissionGit(t, plan.Worktree, gitRevParseCommand, "HEAD"); head != before {
 		t.Fatalf("out-of-scope repair advanced HEAD from %s to %s", before, head)
@@ -281,4 +281,22 @@ func codingConflictFixtureFor(t *testing.T, name string) (*Engine, model.Executi
 	}
 	unit.Commit = submissionGit(t, unit.Worktree, gitRevParseCommand, "HEAD")
 	return e, task, project, unit
+}
+
+func TestCodingSendsStaleRegressionEvidenceToRepairBeforeReview(t *testing.T) {
+	e, plan := approvedCodingPairFixture(t)
+	ctx := t.Context()
+	project, err := e.Project(ctx, plan.ProjectID)
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &plan))
+	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(plan.Worktree, "result.sh"), []byte("printf verified\n"), 0600))
+	requireWorkflowSuccess(t, e.commit(ctx, project, plan.Worktree, "Candidate without current regression evidence"))
+
+	requireWorkflowSuccess(t, e.finishCode(ctx, project, &plan))
+	if plan.Stage != "repair" || plan.ChecksPassed || !strings.Contains(plan.Error, "TDD evidence is missing or stale for result.sh") {
+		t.Fatalf("candidate lost its actionable evidence failure: stage=%s error=%s", plan.Stage, plan.Error)
+	}
+	if plan.Worktree == "" || plan.Handoff.Worktree != plan.Worktree {
+		t.Fatal("repair lost the candidate worktree")
+	}
 }

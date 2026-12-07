@@ -1,8 +1,8 @@
 {{define "coding evidence"}}For executable behavior changes, add a regression test first and call run_check with its approved check ID. Confirm that it fails for the expected reason. Implement the change, run the same check for passing evidence, and refactor with checks passing. Report check IDs, results, and unresolved blockers. Ask a specific question if you need clarification.
-The supervisor runs the approved verification commands and analyzers through the independent runner. Keep existing findings distinct from regressions. Do not change policy, weaken checks, suppress findings, or publish changes.
+Whirlwind runs configured pre_coding and post_coding commands in the coding worktree. The supervisor runs the approved verification commands and analyzers through the independent runner. Keep existing findings distinct from regressions. Do not change policy, weaken checks, suppress findings, or publish changes.
 {{end}}
 
-{{define "implement"}}Implement only this approved unit. Keep all edits within its allowed paths and satisfy the frozen acceptance criteria.
+{{define "implement"}}Implement this approved unit and satisfy the frozen acceptance criteria. Treat the plan's file list and path-only exclusions as planning notes. You may edit other files allowed by project policy when needed, including regression tests. Explain why each additional file is necessary. Preserve the plan's substantive requirements and exclusions.
 {{template "coding evidence"}}
 Unit:
 {{.Unit}}
@@ -12,11 +12,19 @@ Handoff:
 {{.Handoff}}
 {{end}}
 
-{{define "repair"}}Correct the unresolved verification and review findings within the frozen implementation units' allowed paths. Preserve the approved requirements.
+{{define "repair"}}Correct unresolved verification and review findings. You may edit any project-policy-permitted file necessary for the correction. Explain why any additional files are needed. Preserve the approved requirements.
 {{template "coding evidence"}}
+If you strengthen an existing regression test, run the updated test on the original broken production snapshot before restoring the candidate and rerunning it. Use the base commit {{.Base}} if it is the original failing snapshot. Restore only the relevant files in the worktree and keep the new tests identical for both runs. Record fresh passing evidence before adding unrelated documentation. Leave the Git index and refs to Whirlwind.
+{{if .ReplayPaths}}Restore these non-test paths to the pinned base for red: {{.ReplayPaths}}
+Include documentation and configuration from the list when replaying the original broken snapshot. Temporarily remove a listed path if it was absent at the base. Leave tests unchanged, and restore all listed files to the candidate before running green.
+{{end}}
 Plan:
 {{.Plan}}
-Findings:
+{{if .VerificationFailure}}Verification failure:
+{{.VerificationFailure}}
+{{if .EvidenceReplay}}The candidate is already committed at HEAD. Keep all its tests unchanged and record red and green in this attempt. From the clean candidate, temporarily write the listed non-test files from git show {{.Base}}:<path> and call run_check with the approved regression test ID. After the check, restore each from git show HEAD:<path> and rerun that same check. Use HEAD to recover the originals without creating backup files, which would change the checked snapshot. Confirm red and green from the current runs. Leave the Git index and refs to Whirlwind. The supervisor separately reruns the other required checks.
+{{end}}
+{{end}}Findings:
 {{.Findings}}
 Handoff:
 {{.Handoff}}

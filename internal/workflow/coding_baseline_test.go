@@ -211,3 +211,45 @@ func TestCodingInvalidRegressionExplainsMissingRedAndRunnerProblems(t *testing.T
 		})
 	}
 }
+
+func TestCodingRepairCanStrengthenRegressionAgainstPreviouslyVerifiedRed(t *testing.T) {
+	ctx := t.Context()
+	base := codingBaselineResult(codingBaselineOutcome{"TestExisting", "pass"})
+	failure := codingBaselineResult(codingBaselineOutcome{"TestExisting", "pass"}, codingBaselineOutcome{"TestRegression", "fail"})
+	for _, test := range []struct {
+		name, production, previousCheck, want string
+	}{
+		{"original production", "before-fix", "tests", "red"},
+		{"unverified production", "arbitrary-breakage", "tests", "invalid"},
+		{"different check", "before-fix", "other-check", "invalid"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			run := codingBaselineFixture(t, failure)
+			run.attempt.task.Stage = "repair"
+			run.current = model.Project{ID: run.attempt.task.ProjectID, PolicyHash: "fixture-policy"}
+			run.check.Command = base.Command
+			run.entry.Production, run.entry.Tests = test.production, "strengthened-tests"
+			origin := codingOrigin{Production: "verified-fix", Tests: "accepted-tests"}
+			key := codingOriginKey(run.attempt.task, run.attempt.codingEvidenceUnit())
+			requireWorkflowSuccess(t, run.attempt.Store.Put(ctx, "tdd_origins", key, origin, 0))
+			baseline := verification.Report{Passed: true, Results: []verification.Result{base}}
+			baselineKey := qualityBaselineKey(run.attempt.task, run.current.PolicyHash, []model.Check{run.check})
+			requireWorkflowSuccess(t, run.attempt.Store.Put(ctx, "quality_baselines", baselineKey, baseline, 0))
+			check := tddCheck{
+				Task: run.attempt.task.ID, PlanVersion: run.attempt.task.PlanVersion,
+				Unit: run.attempt.codingEvidenceUnit(), CheckID: test.previousCheck, Tests: origin.Tests,
+				Snapshot: "red-snapshot", Production: "before-fix", Phase: "red",
+				Files: map[string]string{"main.go": "before", "main_test.go": "test"},
+			}
+			requireWorkflowSuccess(t, run.attempt.Store.Put(ctx, "tdd_checks", "red", check, 0))
+			check.Snapshot, check.Production, check.Phase, check.Passed = "green-snapshot", origin.Production, "green", true
+			check.Files["main.go"] = "after"
+			requireWorkflowSuccess(t, run.attempt.Store.Put(ctx, "tdd_checks", "green", check, 0))
+			phase, err := run.determinePhase(ctx)
+			requireWorkflowSuccess(t, err)
+			if phase != test.want {
+				t.Fatalf("repair phase = %s, want %s (%s)", phase, test.want, run.entry.ValidationError)
+			}
+		})
+	}
+}

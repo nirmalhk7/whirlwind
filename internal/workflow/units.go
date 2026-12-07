@@ -10,7 +10,6 @@ import (
 
 	"whirlwind/internal/github"
 	"whirlwind/internal/model"
-	"whirlwind/internal/policy"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 	"whirlwind/prompts/agents"
@@ -52,11 +51,7 @@ func (e *Engine) codeUnit(ctx context.Context, p model.Project, t model.Executio
 	if err := run.persistUnitStart(); err != nil {
 		return err
 	}
-	scoped, err := run.scopedProject()
-	if err != nil {
-		return err
-	}
-	return run.implement(scoped)
+	return run.implement(p)
 }
 func (r *unitRun) prepareWorktree() error {
 	if err := ValidateUnitScopes(r.project, []model.Unit{*r.unit}); err != nil {
@@ -203,18 +198,6 @@ func (r *unitRun) persistUnitStart() error {
 	}
 	r.unit.Stage = "running"
 	return r.Store.Put(r.ctx, "units", key, *r.unit, 0)
-}
-func (r *unitRun) scopedProject() (model.Project, error) {
-	p := r.project
-	if len(r.unit.AllowedPaths) > 0 {
-		for _, path := range r.unit.AllowedPaths {
-			if !policy.AllowedPath(p.Policy, path) {
-				return p, errors.New("unit scope exceeds project policy")
-			}
-		}
-		p.Policy.AllowedPaths = r.unit.AllowedPaths
-	}
-	return p, nil
 }
 func (r *unitRun) implement(p model.Project) error {
 	prompt, err := agents.Render("implement", map[string]string{"Unit": jsonText(r.unit), "Plan": r.planText, "Handoff": jsonText(r.task.Handoff)})

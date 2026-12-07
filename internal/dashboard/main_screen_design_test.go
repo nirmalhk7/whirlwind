@@ -14,6 +14,37 @@ import (
 const indexingTitle = "Improve indexing"
 const clarificationMessage = "Agent clarification awaits answer: question"
 
+func TestDashboardShowsCompactRoleLabels(t *testing.T) {
+	d := New()
+	screen := dashboardScreen(t, d)
+	screen.SetSize(220, 52)
+	d.Present(control.Snapshot{
+		"projects": {record("p", model.Project{ID: "p"})},
+		"ideas":    {record("idea", model.Idea{ID: "idea", ProjectID: "p", Direction: "optimize", Title: "Improve indexing", DecisionStatus: "draft"})},
+		"execution_plans": {
+			record("plan", model.ExecutionPlan{ID: "plan", ProjectID: "p", Stage: "plan_approval", PlanDocument: &model.PlanDocument{Hash: "hash"}, Plan: &model.PlanSpecification{Objective: "Improve catalog"}}),
+			record("delivered", model.ExecutionPlan{ID: "delivered", ProjectID: "p", Stage: "complete"}),
+		},
+		"inbox": {
+			record("review", model.Notification{TaskID: "delivered", Role: "review", Kind: "Changes requested", Message: "Reviewer requested changes from Coder"}),
+			record("delivery", model.Notification{TaskID: "delivered", Kind: "delivery", Message: "Local delivery ready"}),
+		},
+		"sessions":   {record("code", model.Attempt{AttemptID: "code", ProjectID: "p", Role: "code", ProviderName: "Codex", Status: "running"})},
+		"operations": {record("failed", model.Operation{Kind: "ideation", Subject: "p", Stage: "failed"})},
+	})
+	d.ForceDraw()
+	rendered := screenText(screen)
+	for _, want := range []string{
+		"ID (optimize) · Improve indexing", "Awaiting approval · PL · Improve catalog",
+		"RE · RE requested changes from CD", "FZ · Local delivery ready",
+		"CD · Codex · running", "ID · failed",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("dashboard omitted %q", want)
+		}
+	}
+}
+
 func TestMainScreenShowsIdeasInInbox(t *testing.T) {
 	d := New()
 	screen := tcell.NewSimulationScreen("UTF-8")
@@ -36,7 +67,7 @@ func TestMainScreenShowsIdeasInInbox(t *testing.T) {
 func TestRunDetailsRemainAccessibleFromRuns(t *testing.T) {
 	snapshot := control.Snapshot{
 		"projects": {record("p", model.Project{ID: "p", Name: "Repo"})},
-		"sessions": {record("run", model.Attempt{ProjectID: "p", Provider: "codex", Status: "failed", Error: "connection lost"})},
+		"sessions": {record("run", model.Attempt{ProjectID: "p", Role: "code", Provider: "codex", Status: "failed", Error: "connection lost"})},
 	}
 	capture := prepareRunTailFixture(t, snapshot)
 	d := New()
@@ -57,7 +88,7 @@ func TestInboxLabelsIdeasWithCategory(t *testing.T) {
 		"directions": {record("idea", model.Direction{ID: "idea", ProjectID: "p", Title: indexingTitle, Category: "optimize", Status: "proposed"})},
 	})
 	label, _ := d.directions.GetItemText(0)
-	if !strings.Contains(label, "Ideation (Optimize) - Improve indexing") {
+	if !strings.Contains(label, "ID (optimize) - Improve indexing") {
 		t.Fatalf("unexpected inbox label: %q", label)
 	}
 }
@@ -169,7 +200,7 @@ func TestAgentStatusHasColoredIndicator(t *testing.T) {
 }
 
 func TestInboxLabelsAgentQuestionsWithTheirRoles(t *testing.T) {
-	for _, tc := range []struct{ role, label string }{{"review", "Reviewer"}, {"code", "Coding"}} {
+	for _, tc := range []struct{ role, label string }{{"review", "RE"}, {"code", "CD"}} {
 		t.Run(tc.role, func(t *testing.T) {
 			d := New()
 			screen := tcell.NewSimulationScreen("UTF-8")
@@ -217,7 +248,7 @@ func TestInboxLabelsPermissionWithItsAgentRole(t *testing.T) {
 		"inbox":           {record("notice", model.Notification{ID: "notice", TaskID: "task", Kind: "permission", Message: "Tool permission awaits decision: permission"})},
 	})
 	d.ForceDraw()
-	if !strings.Contains(screenText(screen), "Planner · Tool permission awaits decision: permission") {
+	if !strings.Contains(screenText(screen), "PL · Tool permission awaits decision: permission") {
 		t.Fatal("planner permission missing from Inbox")
 	}
 }
@@ -252,7 +283,7 @@ func TestMissingAttemptDoesNotInventAgentRole(t *testing.T) {
 	})
 	for i := 0; i < d.inbox.GetItemCount(); i++ {
 		label, _ := d.inbox.GetItemText(i)
-		if strings.Contains(label, "Coding ·") {
+		if strings.Contains(label, "CD ·") {
 			t.Fatal("attributed missing attempt to unrelated agent")
 		}
 	}
@@ -349,7 +380,53 @@ func TestInboxUsesRecordedSenderWithoutAttemptHistory(t *testing.T) {
 		"inbox":           {record("notice", model.Notification{TaskID: "task", Kind: "question", Message: "Need clarification", Role: "review"})},
 	})
 	label, _ := d.inbox.GetItemText(0)
-	if label != "time unknown · question · Reviewer · Need clarification" {
+	if label != "time unknown · question · RE · Need clarification" {
 		t.Fatalf("label = %q", label)
+	}
+}
+
+func TestInboxShowsSavedFinalizerDeliveryWithoutRecordedRole(t *testing.T) {
+	d := New()
+	const message = "Local delivery ready at codex/delivery/example"
+	d.Present(control.Snapshot{
+		"projects":        {record("p", model.Project{ID: "p"})},
+		"execution_plans": {record("task", model.ExecutionPlan{ID: "task", ProjectID: "p", Stage: "complete"})},
+		"inbox":           {record("notice", model.Notification{TaskID: "task", Kind: "delivery", Message: message})},
+	})
+	label, _ := d.inbox.GetItemText(0)
+	if label != "time unknown · delivery · FZ · "+message {
+		t.Fatalf("saved Finalizer delivery missing from Inbox: %q", label)
+	}
+}
+
+func TestInboxSkipsAutomaticReviewAcceptanceButShowsFinalizationApproval(t *testing.T) {
+	d := New()
+	screen := dashboardScreen(t, d)
+	screen.SetSize(200, 45)
+	d.Present(control.Snapshot{
+		"projects": {record("project", model.Project{ID: "project"})},
+		"execution_plans": {
+			record("delivered", model.ExecutionPlan{ID: "delivered", ProjectID: "project", Stage: "complete"}),
+			record("critical", model.ExecutionPlan{ID: "critical", ProjectID: "project", Stage: "approval"}),
+		},
+		"inbox": {
+			record("accepted", model.Notification{TaskID: "delivered", Role: "review", Kind: "Accepted", Message: "Reviewer accepted the candidate"}),
+			record("changes", model.Notification{TaskID: "delivered", Role: "review", Kind: "Changes requested", Message: "Reviewer requested changes from Coder"}),
+			record("delivery", model.Notification{TaskID: "delivered", Kind: "delivery", Message: "Local delivery ready"}),
+			record("approval", model.Notification{TaskID: "critical", Kind: "critical_approval", Message: "Approve local finalization"}),
+			record("old-approval", model.Notification{TaskID: "delivered", Kind: "critical_approval", Message: "Old approval request"}),
+		},
+	})
+	d.ForceDraw()
+	rendered := screenText(screen)
+	for _, want := range []string{"RE requested changes from CD", "Local delivery ready", "Awaiting approval · FZ · Approve local finalization"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("Inbox omitted %q", want)
+		}
+	}
+	for _, hidden := range []string{"Reviewer accepted the candidate", "Old approval request"} {
+		if strings.Contains(rendered, hidden) {
+			t.Errorf("Inbox showed %q", hidden)
+		}
 	}
 }

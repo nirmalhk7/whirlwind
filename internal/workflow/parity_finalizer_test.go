@@ -22,10 +22,10 @@ const (
 
 // The real standalone runner's durable report must be usable by acceptance;
 // replacing it with legacy in-process runtime rows would hide this handoff bug.
-func acceptedParityDeliveryFixture(t *testing.T) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
+func acceptedParityDeliveryFixture(t *testing.T, extraChecks ...model.Check) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
 	t.Helper()
 	e, idea := approvedIdeaPlannerFixture(t)
-	checks := []model.Check{cleanQltyFixtureCheck(t)}
+	checks := append([]model.Check{cleanQltyFixtureCheck(t)}, extraChecks...)
 	project := configureFixtureChecks(t, e, idea.ProjectID, checks)
 	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
@@ -68,6 +68,41 @@ func TestParityFinalizerAcceptsStandaloneVerificationEvidence(t *testing.T) {
 	}
 }
 
+func TestParityFinalizerAcceptsLongJUnitEvidenceAndRejectsChanges(t *testing.T) {
+	const reportPath = "reports/jest-junit.xml"
+	report := `<testsuite name="Jest">` + strings.Repeat(`<testcase name="passed regression"/>`, 180) + `</testsuite>`
+	required := true
+	check := model.Check{
+		Name: "website-regression", Required: &required, OutputPaths: []string{"reports"},
+		Environment: map[string]string{"JEST_JUNIT_OUTPUT_DIR": "reports"},
+		Command:     []string{"sh", "-c", "mkdir -p reports && printf '%s' \"$1\" > reports/jest-junit.xml && printf 'Jest finished\\n'", "fixture", report},
+	}
+	e, plan, _, _ := acceptedParityDeliveryFixture(t, check)
+	ctx := t.Context()
+	_, _, accepted, err := e.LoadAcceptedReviewReport(ctx, plan.ID)
+	if err != nil || !accepted {
+		t.Fatalf("retained JUnit report did not reach Finalizer: accepted=%v err=%v", accepted, err)
+	}
+	run := readHandoffFixtureRecord[savedReviewRunnerReport](t, e.Store, "verification", plan.VerificationID)
+	for _, result := range run.Report.Results {
+		for _, artifact := range result.Artifacts {
+			if result.Name == check.Name && artifact.Path == reportPath {
+				path := filepath.Join(run.Manifest.Root, artifact.Location)
+				requireWorkflowSuccess(t, os.Chmod(path, 0600))
+				changed := []byte(report)
+				changed[strings.LastIndex(report, "passed regression")] = 'P'
+				requireWorkflowSuccess(t, os.WriteFile(path, changed, 0600))
+				_, _, accepted, err = e.LoadAcceptedReviewReport(ctx, plan.ID)
+				if err == nil || accepted {
+					t.Fatal("accepted a JUnit artifact changed after verification")
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("verification did not retain the declared JUnit artifact")
+}
+
 func TestParityFinalizerDoesNotPublishBeforeScopedOperation(t *testing.T) {
 	e, plan, project, record := acceptedParityDeliveryFixture(t)
 	step := taskStep{Engine: e, ctx: context.Background(), task: plan, project: project, record: record}
@@ -85,6 +120,44 @@ func TestParityFinalizerDoesNotPublishBeforeScopedOperation(t *testing.T) {
 	}
 	if step.task.Delivery.Worktree == project.Path || submissionGit(t, step.task.Delivery.Worktree, finalizerFixtureRevParse, "HEAD^{tree}") != step.task.Delivery.Tree {
 		t.Fatal("Finalizer lacks independent accepted-tree snapshot")
+	}
+}
+
+func TestParityFinalizerReadsLargeAcceptedDiffFromItsWorktree(t *testing.T) {
+	e, plan, project, record := acceptedParityDeliveryFixture(t)
+	step := taskStep{Engine: e, ctx: t.Context(), task: plan, project: project, record: record}
+	for range 2 {
+		_, err := step.submitting()
+		requireWorkflowSuccess(t, err)
+	}
+	delivery := step.task.Delivery
+	delivery.Diff = strings.Repeat(delivery.Diff, 400)
+	stop := errors.New("stop after observing finalizer input")
+	var input provider.Input
+	e.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
+			input = in
+			return provider.Output{}, stop
+		})
+	}
+	if _, err := step.finishScopedLocalDelivery(); !errors.Is(err, stop) {
+		t.Fatalf("Finalizer could not start with a large accepted diff: %v", err)
+	}
+	want := "git diff --binary " + delivery.Base + "..." + delivery.ReviewedCommit
+	worktree, err := filepath.EvalSymlinks(delivery.Worktree)
+	requireWorkflowSuccess(t, err)
+	if !input.ReadOnly || input.CWD != worktree {
+		t.Fatalf("Finalizer requires its read-only delivery worktree: read-only=%t, worktree=%q", input.ReadOnly, input.CWD)
+	}
+	for _, required := range []string{
+		want, plan.Plan.Specification, delivery.VerificationID,
+		"Return only the following checkout options",
+		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
+		"cd '" + delivery.Worktree + "'",
+	} {
+		if !strings.Contains(input.Prompt, required) {
+			t.Fatalf("Finalizer prompt omitted %q", required)
+		}
 	}
 }
 

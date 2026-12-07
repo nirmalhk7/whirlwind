@@ -70,16 +70,22 @@ func TestCriticalAcceptedLocalReviewWaitsForBoundHumanApproval(t *testing.T) {
 	if step.task.Stage != "approval" || step.task.Approved || step.task.Submission != nil {
 		t.Fatalf("critical local work bypassed approval: %+v", step.task)
 	}
-	if len(step.pending) == 0 {
-		t.Fatal("critical review did not produce an approval notification")
-	}
-	notification, ok := step.pending[0].Value.(model.Notification)
-	if !ok {
-		t.Fatalf("approval notification has unexpected type %T", step.pending[0].Value)
+	var approval model.Notification
+	for _, change := range step.pending {
+		notice, ok := change.Value.(model.Notification)
+		if !ok {
+			continue
+		}
+		if notice.Kind == "critical_approval" {
+			approval = notice
+		}
+		if notice.Role == "review" && notice.Kind == "Accepted" {
+			t.Fatalf("acceptance duplicated the human approval entry: %+v", notice)
+		}
 	}
 	for _, expected := range []string{task.ReviewedCommit, task.ReviewID, task.VerificationID, project.PolicyHash, "plan version 4"} {
-		if !strings.Contains(notification.Message, expected) {
-			t.Fatalf("approval notification lacks binding %q: %q", expected, notification.Message)
+		if !strings.Contains(approval.Message, expected) {
+			t.Fatalf("approval notification lacks binding %q: %q", expected, approval.Message)
 		}
 	}
 }

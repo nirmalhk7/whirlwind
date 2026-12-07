@@ -128,7 +128,7 @@ func (e *Engine) prepareDiscovery(ctx context.Context, p model.Project) (string,
 	if err := historyBudgetFitError(len(snapshot.HumanReconsiderations), reconsiderationBytes, historyBudget); err != nil {
 		return "", nil, snapshot, false, err
 	}
-	history, err := e.searchPreviousDirections(ctx, p.ID, historyTerms, historyBudget-reconsiderationBytes)
+	history, err := e.searchPreviousDirections(ctx, model.ProposalQuery{ProjectID: p.ID, Terms: historyTerms, ExcludeDrafts: true}, historyBudget-reconsiderationBytes)
 	if err != nil {
 		return "", nil, snapshot, false, err
 	}
@@ -143,6 +143,10 @@ func (e *Engine) prepareDiscovery(ctx context.Context, p model.Project) (string,
 	if previous.Fingerprint == snapshot.Fingerprint && !fresh {
 		return "", nil, snapshot, true, nil
 	}
+	draftTitles, err := e.Store.DraftIdeaTitles(ctx, p.ID)
+	if err != nil {
+		return "", nil, snapshot, false, err
+	}
 	if len(snapshot.Evidence) == 0 {
 		snapshot.Evidence = []model.EvidenceRef{{Kind: "repository", Ref: p.Repo, Revision: index.Commit, Summary: "Current repository snapshot"}}
 	}
@@ -150,7 +154,15 @@ func (e *Engine) prepareDiscovery(ctx context.Context, p model.Project) (string,
 	repositoryBudget := ideationRepositoryContextLimit - len(indexContext) - 128
 	repositoryContext := buildIdeationRepositoryContext(&snapshot, index, repositoryBudget)
 	snapshot.memoryQuery = repositoryContext.memoryQuery()
-	prompt, err := agents.Render("ideate.md", map[string]string{"Index": indexContext, "RepositoryContext": jsonText(repositoryContext), "Sources": boundedSources(snapshot.Sources), "Previous": boundedSources(jsonText(compactProposalHistory(history))), "ApprovedPlans": boundedSources(jsonText(snapshot.ApprovedPlans)), "HumanReconsiderations": boundedSources(jsonText(snapshot.HumanReconsiderations)), "Areas": jsonText(snapshot.ExplorationAreas), "Brief": jsonText(brief), "Evidence": boundedSources(jsonText(snapshot.Evidence)), "Diagnostics": boundedSources(jsonText(snapshot.Diagnostics)), "MaxCandidates": strconv.Itoa(snapshot.MaxCandidates)})
+	prompt, err := agents.Render("ideate.md", map[string]string{
+		"Index": indexContext, "RepositoryContext": jsonText(repositoryContext),
+		"Sources": boundedSources(snapshot.Sources), "Previous": boundedSources(jsonText(compactProposalHistory(history))),
+		"DraftIdeaTitles": jsonText(draftTitles), "ApprovedPlans": boundedSources(jsonText(snapshot.ApprovedPlans)),
+		"HumanReconsiderations": boundedSources(jsonText(snapshot.HumanReconsiderations)),
+		"Areas":                 jsonText(snapshot.ExplorationAreas), "Brief": jsonText(brief),
+		"Evidence": boundedSources(jsonText(snapshot.Evidence)), "Diagnostics": boundedSources(jsonText(snapshot.Diagnostics)),
+		"MaxCandidates": strconv.Itoa(snapshot.MaxCandidates),
+	})
 	return prompt, history, snapshot, false, err
 }
 

@@ -30,6 +30,10 @@ for await (const line of readline.createInterface({input: process.stdin})) {
       result = {sessionId:'fixture-session'}; break;
     case 'session/prompt':
       fs.appendFileSync('turns.txt', 'turn\n');
+      if (fs.existsSync('project-hooks')) {
+        if (!fs.existsSync('pre-ready')) throw Error('pre-coding hooks failed to prepare the worktree');
+        fs.writeFileSync('pre-ready', 'changed by coder');
+      }
       if (!fs.existsSync('persistent') && m.params.prompt[0].text.includes('fixture-hook-failure')) {
         fs.writeFileSync('result.txt', 'correct\n');
       }
@@ -46,6 +50,9 @@ for await (const line of readline.createInterface({input: process.stdin})) {
 		{name: "before blocks provider", before: true, wantError: "before"},
 		{name: "after repairs in same session", turns: 2},
 		{name: "persistent after failure", persistent: true, turns: 4, wantError: "fixture-hook-failure"},
+		{name: "project pre-coding blocks provider", project: true, before: true, wantError: "pre_coding"},
+		{name: "project post-coding repairs and rechecks", project: true, turns: 2},
+		{name: "project post-coding cannot complete on failure", project: true, persistent: true, turns: 4, wantError: "fixture-hook-failure"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			exerciseNonoAgentHooks(t, adapter, tt)
@@ -57,6 +64,7 @@ type nonoHookCase struct {
 	name       string
 	before     bool
 	persistent bool
+	project    bool
 	turns      int
 	wantError  string
 }
@@ -76,13 +84,21 @@ func exerciseNonoAgentHooks(t *testing.T, adapter ProcessAdapter, tt nonoHookCas
 	if tt.before {
 		hooks.Before = []model.Check{check}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	policy := model.Policy{AllowedPaths: []string{"**"}}
+	if tt.project {
+		policy = codingHookFixturePolicy(t, cwd, tt.before)
+		hooks = model.AgentHookChecks{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	out, err := adapter.Run(ctx, Input{
 		CWD: cwd, Role: "code", Prompt: "Implement the result", AgentHooks: hooks,
-		Policy: model.Policy{AllowedPaths: []string{"**"}},
+		Policy: policy,
 	}, Hooks{})
 	assertNonoHookOutcome(t, out, err, tt.wantError)
+	if tt.project && tt.wantError != "" && out.Text != "" {
+		t.Fatalf("blocked coding hook returned usable output: %q", out.Text)
+	}
 	turns, readErr := os.ReadFile(filepath.Join(cwd, "turns.txt"))
 	if readErr != nil && !os.IsNotExist(readErr) {
 		t.Fatal(readErr)
@@ -90,6 +106,28 @@ func exerciseNonoAgentHooks(t *testing.T, adapter ProcessAdapter, tt nonoHookCas
 	if got := strings.Count(string(turns), "turn\n"); got != tt.turns {
 		t.Fatalf("ran %d agent turns, want %d", got, tt.turns)
 	}
+}
+
+func codingHookFixturePolicy(t *testing.T, cwd string, failBefore bool) model.Policy {
+	t.Helper()
+	files := map[string]string{
+		"project-hooks": "",
+		"package.json":  `{"scripts":{"prepare":"touch pre-ready","precheck":"test -f pre-ready && test ! -s pre-ready","test":"grep -qx correct result.txt || (echo fixture-hook-failure; exit 1)"}}`,
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(cwd, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := []model.Check{
+		{Name: "install", Command: []string{"npm", "install"}},
+		{Name: "baseline", Command: []string{"npm", "run", "precheck"}},
+	}
+	if failBefore {
+		before[0].Command = []string{"/usr/bin/false"}
+	}
+	after := []model.Check{{Name: "test", Command: []string{"npm", "run", "test"}}}
+	return model.Policy{AllowedPaths: []string{"**"}, CodingHooks: &model.AgentHookChecks{Before: before, After: after}}
 }
 
 func assertNonoHookOutcome(t *testing.T, out Output, err error, wantError string) {

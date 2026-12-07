@@ -9,6 +9,8 @@ import (
 	"whirlwind/internal/model"
 )
 
+var errMissingTDDEvidence = errors.New("TDD evidence is missing or stale")
+
 func (e *Engine) requireTDDEvidence(ctx context.Context, t model.ExecutionPlan) error {
 	files, err := tddChangedFiles(ctx, t.Worktree, t.Base, "")
 	if err != nil {
@@ -56,7 +58,7 @@ func requireTDDFileCoverage(files []string, pairs []tddPair, current map[string]
 			continue
 		}
 		if !coveredByTDDPair(pairs, file, current) {
-			return fmt.Errorf("TDD evidence is missing or stale for %s; rerun its test-first regression through run_check", file)
+			return fmt.Errorf("%w for %s; rerun its test-first regression through run_check", errMissingTDDEvidence, file)
 		}
 	}
 	return nil

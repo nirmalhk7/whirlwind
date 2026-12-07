@@ -24,9 +24,10 @@ func (view *runListView) Draw(screen tcell.Screen) {
 		return
 	}
 	_, _, selected, _ := screen.GetContent(x, y+row)
+	_, background, _ := selected.Decompose()
 	for column := 0; column < width; column++ {
-		char, combining, _, _ := screen.GetContent(x+column, y+row+1)
-		screen.SetContent(x+column, y+row+1, char, combining, selected)
+		char, combining, style, _ := screen.GetContent(x+column, y+row+1)
+		screen.SetContent(x+column, y+row+1, char, combining, style.Background(background))
 	}
 }
 

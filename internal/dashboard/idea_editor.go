@@ -52,7 +52,7 @@ func (d *Dashboard) appendInboxIdeas(projectID string, byID map[string]*model.Re
 			continue
 		}
 		d.directionRows = append(d.directionRows, model.Direction{ID: idea.ID, ProjectID: idea.ProjectID, Category: idea.Direction, Title: idea.Title, Description: idea.HowItHelps, Problem: idea.Why, Mechanism: idea.Mechanism, Components: idea.Components, Evidence: idea.Evidence, Status: idea.DecisionStatus})
-		label := "Idea (" + tview.Escape(idea.Direction) + ") · " + inboxStatusLabel(idea.DecisionStatus) + " · " + tview.Escape(idea.Title)
+		label := tview.Escape(ideaKind(idea.Direction)) + " · " + inboxStatusLabel(idea.DecisionStatus) + " · " + tview.Escape(idea.Title)
 		d.directions.AddItem(d.inboxProjectLabel(idea.ProjectID)+label, "", 0, nil)
 	}
 	return canonical
@@ -67,7 +67,7 @@ func ideaContent(idea model.Idea) string {
 }
 
 func ideaProvenance(idea model.Idea) string {
-	planning := map[string]string{"draft": "Not queued", "approved": "Awaiting Planner", "in_process": "Planner running", "complete": "Planner completed", "error": "Planner error: " + idea.ErrorReason}[idea.DecisionStatus]
+	planning := map[string]string{"draft": "Not queued", "approved": "Awaiting PL", "in_process": "PL running", "complete": "PL completed", "error": "PL error: " + idea.ErrorReason}[idea.DecisionStatus]
 	body := fmt.Sprintf("Idea: %s\nSource run: %s\nDirection: %s\nLifecycle: %s\nPlanning: %s\nLinked plan: %s\n%s", idea.ID, idea.RunID, idea.Direction, idea.DecisionStatus, planning, idea.PlanID, ideaUniquenessStatus(idea))
 	if idea.ArchivedAt != "" {
 		body += "\n\nArchived: " + idea.ArchivedAt + "\nReason: " + idea.ArchiveReason

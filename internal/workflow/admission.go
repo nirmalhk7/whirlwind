@@ -19,9 +19,6 @@ func (w *AdmissionWait) Error() string { return w.Reason }
 func (w *AdmissionWait) Unwrap() error { return w.Cause }
 
 func (a *agentRun) reserveAttempt(chosen model.Provider, id string) (model.BudgetReservation, error) {
-	if err := a.checkDiscoveryCapacity(chosen); err != nil {
-		return model.BudgetReservation{}, err
-	}
 	if a.timeLimitedPreparation() {
 		return model.BudgetReservation{}, nil
 	}
@@ -36,30 +33,21 @@ func (a *agentRun) reserveAttempt(chosen model.Provider, id string) (model.Budge
 	return a.persistAttemptReservation(chosen, id, reserve, b)
 }
 
-func (a *agentRun) checkDiscoveryCapacity(chosen model.Provider) error {
-	if a.input.Role != "ideate" {
-		return nil
-	}
-	a.mu.Lock()
-	selectedActive := len(a.running) > 0
-	a.mu.Unlock()
-	if selectedActive {
-		return &AdmissionWait{Kind: "capacity", Reason: "Discovery deferred while selected tasks are running", Provider: chosen.ID, Pool: providerPool(chosen), Role: a.input.Role, NextCheck: time.Now().Add(time.Minute)}
-	}
-	return nil
-}
-
 func (a *agentRun) persistAttemptReservation(chosen model.Provider, id string, reserve model.QuotaReserve, b model.BudgetPolicy) (model.BudgetReservation, error) {
 	concurrency := reserve.MaxConcurrent
 	if concurrency <= 0 {
 		concurrency = 1
+	}
+	runtimeSeconds := a.project.Policy.RunTimeoutSeconds
+	if a.input.Role == "code" {
+		runtimeSeconds = min(runtimeSeconds, int(a.attemptTimeoutLimit()/time.Second))
 	}
 	r := model.BudgetReservation{
 		AttemptID: id, TaskID: a.task.ID, ProjectID: a.project.ID, Owner: a.owner,
 		OperationID: a.input.OperationID, Stage: a.task.Stage, PlanVersion: a.task.PlanVersion,
 		Role: a.input.Role, Purpose: a.input.Purpose, UnitID: a.input.UnitID,
 		Provider: chosen.ID, Model: a.input.Model, Pool: providerPool(chosen),
-		PoolConcurrency: concurrency, RuntimeSeconds: a.project.Policy.RunTimeoutSeconds,
+		PoolConcurrency: concurrency, RuntimeSeconds: runtimeSeconds,
 	}
 	if err := a.Store.ReserveBudget(a.ctx, r, b); errors.Is(err, store.ErrPoolBusy) {
 		return r, &AdmissionWait{Kind: "capacity", Reason: "Waiting for quota pool capacity", Provider: chosen.ID, Pool: r.Pool, Role: a.input.Role, NextCheck: time.Now().Add(2 * time.Second)}
@@ -94,9 +82,6 @@ func (a *agentAttempt) activeBudgetContext(ctx context.Context) (context.Context
 		return nil, nil, err
 	}
 	allowance := time.Duration(r.RuntimeSeconds) * time.Second
-	if allowance > attemptWallClockLimit {
-		allowance = attemptWallClockLimit
-	}
 	if untilDeadline := time.Until(deadline); allowance > untilDeadline {
 		allowance = untilDeadline
 	}

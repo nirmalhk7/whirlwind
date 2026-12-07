@@ -12,6 +12,52 @@ import (
 	"whirlwind/internal/model"
 )
 
+const ideationDraftLimit = 12
+
+var ErrIdeationDraftLimit = fmt.Errorf("Ideation paused: this project already has %d or more draft ideas. Approve or archive a draft to resume.", ideationDraftLimit)
+
+func (s *Store) CheckIdeationDraftLimit(ctx context.Context, project string) error {
+	return checkIdeationDraftLimit(ctx, s.DB, project)
+}
+
+func (s *Store) DraftIdeaTitles(ctx context.Context, project string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT i.idea_title FROM ideas i
+		JOIN resources r ON r.kind='ideas' AND r.id=i.idea_id
+		WHERE i.project_id=? AND i.status='draft' AND coalesce(json_extract(r.data,'$.archived_at'),'')=''
+		ORDER BY i.idea_title, i.idea_id`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	titles := []string{}
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		titles = append(titles, title)
+	}
+	return titles, rows.Err()
+}
+
+func checkIdeationDraftLimit(ctx context.Context, query interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, project string) error {
+	var count int
+	err := query.QueryRowContext(ctx, `
+		SELECT count(*) FROM ideas i
+		JOIN resources r ON r.kind='ideas' AND r.id=i.idea_id
+		WHERE i.project_id=? AND i.status='draft' AND coalesce(json_extract(r.data,'$.archived_at'),'')=''`, project).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count >= ideationDraftLimit {
+		return ErrIdeationDraftLimit
+	}
+	return nil
+}
+
 func ideaContent(i model.Idea) string {
 	content, _ := json.Marshal([]any{i.What, i.Why, i.Where, i.HowItHelps, i.Mechanism, i.Components, i.Evidence, i.RepositoryRevision})
 	return string(content)

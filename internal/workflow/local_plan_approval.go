@@ -182,9 +182,10 @@ func (e *Engine) freshLocalPlanVersion(ctx context.Context, task *model.Executio
 	if err != nil {
 		return err
 	}
-	// A revoked approval may still own this immutable artifact, for example
-	// after an inaccessible file is restored. Allocate a fresh version.
+	// A revoked approval can retain both its immutable plan and its
+	// worktree. The new version must allocate its own worktree.
 	task.PlanVersion++
+	task.Worktree, task.Branch, task.Base = "", "", ""
 	if task.PlanDocument != nil && task.PlanDocument.PlanVersion != 0 {
 		task.PlanDocument.PlanVersion = task.PlanVersion
 	}

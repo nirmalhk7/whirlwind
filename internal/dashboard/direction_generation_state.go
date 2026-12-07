@@ -39,9 +39,9 @@ func setPausedGenerationMarker(state *directionGenerationView, paused model.Noti
 		state.current = nil
 		state.marker = "Latest generation incomplete · 0/4 categories recorded · no new directions"
 	case state.current == nil:
-		state.marker = "Latest ideation paused · proposal count unknown"
+		state.marker = "Latest ID paused · proposal count unknown"
 		if reason := savedIdeationPauseReason(paused.Message); reason != "" {
-			state.marker = "Latest ideation paused · " + reason
+			state.marker = "Latest ID paused · " + reason
 		}
 	case state.current.legacy:
 		state.marker = "Legacy directions · generation unknown · latest attempt paused"

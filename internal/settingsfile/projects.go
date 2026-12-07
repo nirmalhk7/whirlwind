@@ -20,6 +20,8 @@ type projectSetting struct {
 	ID                         string                `json:"id"`
 	Policy                     *projectPolicySetting `json:"policy,omitempty"`
 	Checks                     []string              `json:"checks,omitempty"`
+	PreCoding                  []string              `json:"pre_coding,omitempty"`
+	PostCoding                 []string              `json:"post_coding,omitempty"`
 	Allow                      string                `json:"allowed_paths,omitempty"`
 	Block                      string                `json:"blocked_paths,omitempty"`
 	Root                       string                `json:"qlty_root,omitempty"`
@@ -128,10 +130,11 @@ func (c *configurationChanges) onboardProject(entry projectSetting, previous mod
 		return status, err
 	}
 	var loaded model.Project
-	if len(registrations) > 0 && (registrations[0].project.ManagedPolicy || entry.hasFlatPolicy()) {
+	externalPolicy := entry.Policy != nil || entry.hasFlatPolicy()
+	if len(registrations) > 0 && (registrations[0].project.ManagedPolicy || externalPolicy) {
 		// A managed policy lives in Whirlwind state, so refresh only Git metadata.
 		loaded.Repo, loaded.RemoteURL, err = projectregistry.Origin(ctx, canonical)
-	} else if entry.hasFlatPolicy() {
+	} else if externalPolicy {
 		loaded, err = projectregistry.LoadWithExternalPolicy(ctx, filepath.Base(canonical), canonical)
 		loaded.ID = entry.ID
 	} else {
