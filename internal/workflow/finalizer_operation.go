@@ -39,11 +39,11 @@ func (a *agentAttempt) finalizeDelivery(ctx context.Context) (provider.Finalizat
 	if err != nil {
 		return provider.FinalizationResult{}, err
 	}
-	intent, err := prepareFinalizationIntent(ctx, source, plan)
+	key := finalizationKey(plan)
+	intent, err := a.resolveFinalizationIntent(ctx, source, plan, key)
 	if err != nil {
 		return provider.FinalizationResult{}, err
 	}
-	key := finalizationKey(plan)
 	if err := a.persistFinalizationIntent(ctx, planRecord, plan, key, intent); err != nil {
 		return provider.FinalizationResult{}, err
 	}
@@ -117,6 +117,25 @@ func (a *agentAttempt) finalizerPaths(ctx context.Context, plan model.ExecutionP
 		return "", "", err
 	}
 	return source, worktree, nil
+}
+
+// A previously pinned intent may use an older local commit layout. Resume
+// that exact object after validating its provenance instead of recalculating it.
+func (a *agentAttempt) resolveFinalizationIntent(ctx context.Context, source string, plan model.ExecutionPlan, key string) (model.LocalFinalization, error) {
+	record, err := a.Store.Get(ctx, "finalization_intents", key)
+	if errors.Is(err, store.ErrNotFound) {
+		return prepareFinalizationIntent(ctx, source, plan)
+	}
+	if err != nil {
+		return model.LocalFinalization{}, err
+	}
+	intent, err := store.Decode[model.LocalFinalization](record)
+	expected := finalizationIntent(plan)
+	expected.Commit = intent.Commit
+	if err != nil || intent.Commit == "" || intent != expected {
+		return model.LocalFinalization{}, store.ErrConflict
+	}
+	return intent, validateFinalizationTree(ctx, source, intent)
 }
 
 func prepareFinalizationIntent(ctx context.Context, source string, plan model.ExecutionPlan) (model.LocalFinalization, error) {
