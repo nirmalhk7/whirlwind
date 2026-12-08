@@ -14,6 +14,7 @@ import (
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
+	"whirlwind/internal/testutil/openshell"
 	"whirlwind/internal/verification"
 )
 
@@ -56,12 +57,14 @@ func TestCodingQltyGatesBackgroundReview(t *testing.T) {
 func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls int, review bool) {
 	t.Helper()
 	ctx := t.Context()
-	e, task, repo := testEngine(t)
 	if review && runtime.GOOS == "darwin" {
-		// Let the real sandbox run the independent verification checks after
-		// the injected Coding adapter and scanner have completed.
-		installNativeParityVerifier(t)
+		// This control stops at the review queue and uses an in-process
+		// adapter. Its fake launcher still needs to run the fixture checks.
+		runner := openshell.Install(t)
+		runner.EnableCommandExecution()
+		t.Setenv("WHIRLWIND_OPENSHELL_CLI", runner.Binary)
 	}
+	e, task, repo := testEngine(t)
 	preserved := filepath.Join(repo, ".qlty", "results", "pre-existing")
 	requireWorkflowSuccess(t, os.MkdirAll(filepath.Dir(preserved), 0700))
 	requireWorkflowSuccess(t, os.WriteFile(preserved, []byte("project-owned"), 0600))
