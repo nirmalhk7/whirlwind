@@ -63,6 +63,9 @@ func (a *agentRun) runRemainingChoiceAttempts(source model.Provider, choice mode
 		a.recoveryRestartCount = restarts
 		output, kind, execution, err := a.runChoiceAttempt(source)
 		if errors.Is(err, errCodingQlty) {
+			if errors.Is(err, errCodingQltyRepair) {
+				a.codingRepairChoice = choice
+			}
 			return output, false, err
 		}
 		if errors.Is(err, errAttemptDeadline) {

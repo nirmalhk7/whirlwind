@@ -75,48 +75,29 @@ func TestCodingCompetingSupervisorsClaimOnlyOneApprovedRun(t *testing.T) {
 	}
 }
 
-func TestCodingClarificationPausesDispatchAndResumesFrozenVersion(t *testing.T) {
+func TestCodingClarificationStopsWithoutOpeningHumanDecision(t *testing.T) {
 	e, plan := approvedCodingPairFixture(t)
-	ctx := context.Background()
-	t.Setenv("WHIRLWIND_VERIFY_BIN", "/usr/bin/true")
+	ctx := t.Context()
 	calls := 0
 	e.Adapter = func(model.Provider) provider.Adapter {
-		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, hooks provider.Hooks) (provider.Output, error) {
+		return connectionAdapterFunc(func(ctx context.Context, _ provider.Input, hooks provider.Hooks) (provider.Output, error) {
 			calls++
-			if calls == 1 {
-				_, err := hooks.Questions(ctx, []model.Question{{ID: "format", Text: "What output format should the result use?"}})
-				return provider.Output{}, err
-			}
-			if !strings.Contains(input.Prompt, "plain text") {
-				return provider.Output{}, errors.New("Coding resumed without the recorded answer")
-			}
-			return fakeAgent{}.Run(ctx, input, hooks)
+			_, err := hooks.Questions(ctx, []model.Question{{ID: "format", Text: "What output format should the result use?"}})
+			return provider.Output{}, err
 		})
 	}
-	e.dispatch(ctx)
-	e.background.Wait()
-	paused, _ := localStoredTask(t, e, plan.ID)
-	if paused.Stage != "paused" || paused.Wait == nil || paused.Wait.Kind != "human_decision" {
-		t.Fatalf("Coding clarification did not pause the plan: stage=%s error=%q", paused.Stage, paused.Error)
+	for range 2 {
+		e.dispatch(ctx)
+		e.background.Wait()
 	}
-	e.dispatch(ctx)
-	e.background.Wait()
-	if calls != 1 {
-		t.Fatalf("pending clarification relaunched Coding %d times", calls)
-	}
+	saved, _ := localStoredTask(t, e, plan.ID)
 	questions, err := e.Store.List(ctx, "questions")
 	requireWorkflowSuccess(t, err)
-	if len(questions) != 1 {
-		t.Fatalf("expected one persisted question, got %d", len(questions))
+	if saved.Stage != "paused" || !strings.Contains(saved.Error, "only Planner") || saved.Wait != nil || calls != 1 || len(questions) != 0 {
+		t.Fatalf("Coder opened a human decision or restarted: stage=%s error=%q calls=%d questions=%d", saved.Stage, saved.Error, calls, len(questions))
 	}
-	requireWorkflowSuccess(t, e.AnswerQuestionSet(ctx, questions[0].ID, questions[0].Version, map[string]string{"format": "plain text"}, false))
-	e.dispatch(ctx)
-	e.background.Wait()
-	resumed, _ := localStoredTask(t, e, plan.ID)
-	attempts := nativeCodingAttempts(t, e, plan)
-	if calls != 2 || len(attempts) != 2 || attempts[1].Success == nil || !*attempts[1].Success ||
-		resumed.PlanVersion != plan.PlanVersion || resumed.PlanDocument.ApprovedHash != plan.PlanDocument.ApprovedHash {
-		t.Fatalf("answer did not resume the frozen Coding version: stage=%s calls=%d attempts=%v", resumed.Stage, calls, nativeCodingFailures(attempts))
+	if saved.PlanVersion != plan.PlanVersion || saved.PlanDocument.ApprovedHash != plan.PlanDocument.ApprovedHash {
+		t.Fatal("rejected Coder question changed approved scope")
 	}
 }
 

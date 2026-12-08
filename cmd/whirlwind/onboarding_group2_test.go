@@ -14,13 +14,8 @@ import (
 
 func (f onboardingFixture) verifyIdeation(t *testing.T, project model.Project, chosen string) {
 	t.Helper()
-	var queued struct {
-		ID string `json:"operation_id"`
-	}
-	if err := json.Unmarshal(f.request(t, "POST", "/projects/"+project.ID+"/ideation", map[string]any{}, 202), &queued); err != nil || queued.ID == "" {
-		t.Fatalf("ideation was not queued: %+v, %v", queued, err)
-	}
-	waitOnboardingOperation(t, f, queued.ID)
+	runID := scheduledOnboardingRun(t, f, project)
+	waitOnboardingOperation(t, f, runID)
 	var directions []model.Record
 	if err := json.Unmarshal(f.request(t, "GET", "/directions", nil, 200), &directions); err != nil || len(directions) != 4 {
 		t.Fatalf("agent reply not applied: %d directions, %v", len(directions), err)
@@ -40,6 +35,36 @@ func (f onboardingFixture) verifyIdeation(t *testing.T, project model.Project, c
 		result.Purpose != "generation" || result.Summary != onboardingReply {
 		t.Fatalf("final generation reply or session lost: %+v, %v", result, err)
 	}
+}
+
+func scheduledOnboardingRun(t *testing.T, f onboardingFixture, project model.Project) string {
+	t.Helper()
+	// This fixture has already initialized the project tools and saved policy.
+	// Record setup readiness without requiring real analyzer binaries.
+	record, err := f.server.Store.Get(f.ctx, "projects", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Status = "approved"
+	if err := f.server.Store.Put(f.ctx, "projects", project.ID, project, record.Version); err != nil {
+		t.Fatal(err)
+	}
+	f.server.Engine.Daily(f.ctx)
+	rows, err := f.server.Store.List(f.ctx, "operations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		op, err := store.Decode[model.Operation](row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op.Kind == "ideation" && op.Subject == project.ID {
+			return row.ID
+		}
+	}
+	t.Fatal("eligible fixture project had no scheduled run")
+	return ""
 }
 
 func waitOnboardingOperation(t *testing.T, f onboardingFixture, id string) {

@@ -369,13 +369,25 @@ def marquee_session(session):
     quit_session(session)
 
 
+def checkout_session(session):
+    see(session, b"Terminal Fixture")
+    click = inbox_row_click(session, "Completed checkout fixture", "Complete")
+    step(session, click + ENTER, b"Approved document hash: approved-fixture-hash")
+    step(session, b"G", b"git -C '/tmp/delivered-fixture' switch --detach 'delivered-fixture'")
+    see(session, b"branch: delivery/fixture | commit: delivered-fixture")
+    close_modal(session)
+    quit_session(session)
+    print("PASS: completed Inbox row opened the approved plan and its exact checkout command")
+
+
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
-    if sys.argv[2:] == ["marquee"]:
+    modes = {"marquee": marquee_session, "checkout": checkout_session}
+    if len(sys.argv) == 3 and sys.argv[2] in modes:
         session = PTYSession(env, columns=TERMINAL_COLUMNS)
         try:
-            marquee_session(session)
+            modes[sys.argv[2]](session)
         finally:
             session.close()
         return

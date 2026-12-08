@@ -155,7 +155,7 @@ func (a *agentRun) failedAttemptChanges(ctx context.Context, attemptID string, f
 }
 
 func (a *agentRun) prepareAttemptResume(chosen model.Provider) error {
-	if a.input.Purpose == repairTDDEvidencePurpose {
+	if a.input.Purpose == repairTDDEvidencePurpose && a.codingRepairChoice.Provider == "" {
 		// Replaying evidence starts at the current snapshot, not in a
 		// conversation that may have checked different files.
 		a.input.SessionID, a.resumeSource = "", ""

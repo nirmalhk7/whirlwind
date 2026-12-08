@@ -67,32 +67,21 @@ func TestDismissedCandidateCannotStartUntilReopened(t *testing.T) {
 	}
 }
 
-func TestIdeationBriefPersistsWithoutAuthorizingPlanning(t *testing.T) {
+func TestRetiredIdeationRouteDoesNotPersistBriefOrAuthorizePlanning(t *testing.T) {
 	s := setup(t)
-	ctx := context.Background()
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	s.Context = cancelled
-	_ = s.Store.Put(ctx, "projects", "p", model.Project{ID: "p"}, 0)
-	req := httptest.NewRequest("POST", "http://localhost/api/v1/projects/p/ideation", strings.NewReader(`{"goal":"Reduce missed work","constraints":"Keep data on this machine","priorities":"Recovery before expansion","max_candidates":2}`))
+	ctx := t.Context()
+	req := httptest.NewRequest("POST", "http://localhost/api/v1/projects/p/ideation", strings.NewReader(`{"goal":"Reduce missed work"}`))
 	req.Header.Set(idempotencyKeyHeader, "brief")
 	response := httptest.NewRecorder()
 	s.Handler().ServeHTTP(response, req)
-	if response.Code != 202 {
+	if response.Code != 404 {
 		t.Fatalf("%d %s", response.Code, response.Body)
 	}
-	record, err := s.Store.Get(ctx, "ideation_briefs", "p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var brief map[string]any
-	_ = json.Unmarshal(record.Data, &brief)
-	if brief["goal"] != "Reduce missed work" || brief["constraints"] != "Keep data on this machine" || brief["priorities"] != "Recovery before expansion" || brief["max_candidates"] != float64(2) {
-		t.Fatalf("brief missing: %s", record.Data)
-	}
-	tasks, _ := s.Store.List(ctx, "execution_plans")
-	if len(tasks) != 0 {
-		t.Fatal("brief authorized planning")
+	for _, kind := range []string{"ideation_briefs", "execution_plans", "operations"} {
+		rows, err := s.Store.List(ctx, kind)
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("retired route changed %s: %d rows, %v", kind, len(rows), err)
+		}
 	}
 }
 

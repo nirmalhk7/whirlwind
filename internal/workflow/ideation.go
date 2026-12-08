@@ -31,9 +31,16 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = withIdeationHistoryBudget(ctx, e.settings(ctx).Ideation)
-	// Recheck after acquiring the lease: a scheduled project may have been unregistered.
-	if _, err := e.Project(ctx, p.ID); err != nil {
+	// Refresh eligibility inside the generation lease before gathering evidence.
+	p, err = e.dispatchProject(ctx, p.ID)
+	if err != nil {
 		return err
+	}
+	if p.ManagedPolicy {
+		p.Policy, err = e.projectPolicy(ctx, p)
+		if err != nil {
+			return err
+		}
 	}
 	if err := e.Store.CheckIdeationDraftLimit(ctx, p.ID); err != nil {
 		return err

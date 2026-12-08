@@ -44,6 +44,9 @@ func planSQLStatus(plan model.ExecutionPlan) string {
 	if plan.Stage == "complete" {
 		return "complete"
 	}
+	if plan.Stage == "error" {
+		return "error"
+	}
 	if plan.Wait == nil && (plan.Stage == "paused" || plan.Stage == "cancelled") && plan.Error != "" && plan.Error != model.GlobalRunnerStopReason {
 		return "error"
 	}

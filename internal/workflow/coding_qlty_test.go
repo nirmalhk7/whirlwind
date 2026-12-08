@@ -57,6 +57,9 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 	t.Helper()
 	ctx := t.Context()
 	e, task, repo := testEngine(t)
+	preserved := filepath.Join(repo, ".qlty", "results", "pre-existing")
+	requireWorkflowSuccess(t, os.MkdirAll(filepath.Dir(preserved), 0700))
+	requireWorkflowSuccess(t, os.WriteFile(preserved, []byte("project-owned"), 0600))
 	if problem == "missing" {
 		submissionGit(t, repo, "rm", ".qlty/qlty.toml")
 	}
@@ -67,7 +70,8 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 	requireWorkflowSuccess(t, err)
 	task = approveCheckpointPlan(t, e, p, task, []model.Unit{{ID: "one", Objective: "Create result", AllowedPaths: []string{resultFile}}})
 	var coders, reviewers, scans int
-	var events []string
+	var events, scannerWorkspaces []string
+	var sourcePath, sourceSession string
 	e.codingHookRunner = func(_ context.Context, profile execution.Profile, _ model.Policy, _ model.AgentHookChecks, before bool) error {
 		if profile.CWD == "" {
 			t.Error("checks lack a workspace")
@@ -87,6 +91,10 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 	}
 	e.codingCheckRunner = func(_ context.Context, cwd string, check model.Check, profile execution.Profile, _ runtimeCheckOwner) (verification.Result, error) {
 		scans++
+		scannerWorkspaces = append(scannerWorkspaces, cwd)
+		generated := filepath.Join(cwd, ".qlty", "results")
+		requireWorkflowSuccess(t, os.MkdirAll(generated, 0700))
+		requireWorkflowSuccess(t, os.WriteFile(filepath.Join(generated, "test-output"), []byte("scanner owned"), 0600))
 		events = append(events, "qlty")
 		if !slices.Contains(check.Command, "--no-fix") || !slices.Contains(check.Command, "--all") || !profile.ReadOnly {
 			t.Error("Coding scan was not a read-only full scan")
@@ -107,15 +115,24 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 			case "code":
 				coders++
 				events = append(events, "coder")
-				if problem == "fixed" && coders == 2 && (!strings.HasPrefix(input.Prompt, "Repair only") || !strings.Contains(input.Prompt, resultFile) || strings.Contains(input.Prompt, "existing.txt")) {
-					t.Errorf("repair did not receive focused new-finding evidence: %q", input.Prompt)
+				if coders == 1 {
+					sourcePath, sourceSession = input.CWD, "original-coder"
+				}
+				if problem == "fixed" && coders == 2 {
+					if !strings.HasPrefix(input.Prompt, "Repair only") || !strings.Contains(input.Prompt, resultFile) || strings.Contains(input.Prompt, "existing.txt") {
+						t.Errorf("repair did not receive focused new-finding evidence: %q", input.Prompt)
+					}
+					previous, err := os.ReadFile(filepath.Join(input.CWD, resultFile))
+					if err != nil || string(previous) != "regression" || input.CWD != sourcePath || input.SessionID != sourceSession {
+						t.Errorf("repair did not resume the original candidate and ACP session: state=%q err=%v path=%s session=%q", previous, err, input.CWD, input.SessionID)
+					}
 				}
 				if problem == "post-command" && coders == 2 && (!strings.HasPrefix(input.Prompt, "Repair only") || !strings.Contains(input.Prompt, "synthetic post-check failure")) {
 					t.Errorf("repair did not receive only failing-check evidence: %q", input.Prompt)
 				}
 				if problem == "novel" || problem == "fixed" && coders == 1 {
 					err := os.WriteFile(filepath.Join(input.CWD, resultFile), []byte("regression"), 0600)
-					return provider.Output{Text: "done"}, err
+					return provider.Output{Text: "done", SessionID: sourceSession}, err
 				}
 			case "review":
 				reviewers++
@@ -156,6 +173,19 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 	}
 	if len(reports) != wantReports {
 		t.Fatalf("persisted scans = %d, analyzer calls = %d", len(reports), scans)
+	}
+	if data, err := os.ReadFile(preserved); err != nil || string(data) != "project-owned" {
+		t.Fatalf("Qlty cleanup altered existing project data: %q %v", data, err)
+	}
+	for _, cwd := range scannerWorkspaces {
+		if _, err := os.Stat(cwd); !os.IsNotExist(err) {
+			t.Fatalf("owned scanner checkout remains after evidence persistence: %s: %v", cwd, err)
+		}
+	}
+	if problem != "missing" {
+		if _, err := os.Stat(filepath.Join(repo, ".qlty", "qlty.toml")); err != nil {
+			t.Fatalf("the project lost its tracked analyzer configuration: %v", err)
+		}
 	}
 	for _, report := range reports {
 		evidence, err := store.Decode[map[string]any](report)

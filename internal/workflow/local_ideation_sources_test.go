@@ -35,20 +35,15 @@ func (git *ideationGitHubSpy) Issues(context.Context, string) ([]model.Issue, er
 const localIdeationFixtureDay = "2026-11-24"
 
 func TestLocalGitIdeationUsesRepositoryEvidenceWithoutGitHub(t *testing.T) {
-	for _, trigger := range []string{"initial", "manual"} {
-		t.Run(trigger, func(t *testing.T) {
-			fixture := prepareNoveltyTest(t, nil)
-			head := configureLocalIdeationProject(t, &fixture)
-			spy := &ideationGitHubSpy{err: errors.New(`gh: expected the "[HOST/]OWNER/REPO" format`)}
-			fixture.engine.GitHub = spy
-
-			runID := dispatchLocalIdeationFixture(t, fixture, trigger == "initial")
-			assertLocalIdeationEvidence(t, fixture, runID, head)
-			assertLocalReconciliationRetainsOutage(t, fixture)
-			if spy.sourcesCalls != 0 || spy.issueCalls != 0 {
-				t.Fatalf("local-only project used remote sources: %+v", spy)
-			}
-		})
+	fixture := prepareNoveltyTest(t, nil)
+	head := configureLocalIdeationProject(t, &fixture)
+	spy := &ideationGitHubSpy{err: errors.New(`gh: expected the "[HOST/]OWNER/REPO" format`)}
+	fixture.engine.GitHub = spy
+	runID := dispatchLocalIdeationFixture(t, fixture)
+	assertLocalIdeationEvidence(t, fixture, runID, head)
+	assertLocalReconciliationRetainsOutage(t, fixture)
+	if spy.sourcesCalls != 0 || spy.issueCalls != 0 {
+		t.Fatalf("local-only project used remote sources: %+v", spy)
 	}
 }
 
@@ -81,7 +76,7 @@ func TestBaseraSmokeIdeationUsesCommittedReadme(t *testing.T) {
 	}
 	spy := &ideationGitHubSpy{err: errors.New("the Basera fixture has no GitHub credentials")}
 	fixture.engine.GitHub = spy
-	runID := dispatchLocalIdeationFixture(t, fixture, false)
+	runID := dispatchLocalIdeationFixture(t, fixture)
 	assertLocalIdeationSnapshot(t, fixture, runID, head)
 	if commits := fixture.fixture.commits; len(commits) == 0 || commits[0] != head {
 		t.Fatalf("adapter did not read the pinned Basera checkout: %v", commits)
@@ -110,45 +105,25 @@ func configureLocalIdeationProject(t *testing.T, fixture *noveltyTestFixture) st
 	return head
 }
 
-func queueLocalIdeationFixture(t *testing.T, fixture noveltyTestFixture, initial bool) string {
+func dispatchLocalIdeationFixture(t *testing.T, fixture noveltyTestFixture) string {
 	t.Helper()
-	ctx, db, projectID := t.Context(), fixture.engine.Store, fixture.project.ID
-	at := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	if initial {
-		work := store.InitialProjectWork(projectID, at)
-		requireWorkflowSuccess(t, db.Write(ctx, work, nil))
-		for _, change := range work {
-			if op, ok := change.Value.(model.Operation); ok && op.Kind == "ideation" {
-				return change.ID
-			}
-		}
-		t.Fatal("initial project work omitted the ideation operation")
-		return ""
-	}
-	runID := store.ID()
-	requireWorkflowSuccess(t, db.Put(ctx, "operations", runID, model.Operation{
-		Kind: "ideation", Subject: projectID, Stage: "queued", StartedAt: at.Format(time.RFC3339),
-		Input: map[string]any{"day": localIdeationFixtureDay, "fresh": true},
-	}, 0))
-	return runID
-}
-
-func dispatchLocalIdeationFixture(t *testing.T, fixture noveltyTestFixture, initial bool) string {
-	t.Helper()
-	runID := queueLocalIdeationFixture(t, fixture, initial)
 	e, ctx := fixture.engine, t.Context()
+	setOnboardingProjectStatus(t, e, fixture.project, "approved")
+	at := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
+	requireWorkflowSuccess(t, e.enqueueScheduledIdeation(ctx, DefaultSettings().Ideation, at))
 	e.dispatchQueuedIdeation(ctx)
 	e.background.Wait()
-	if initial {
-		waiting, _ := inspectOnboardingIdeation(t, e, runID)
-		if waiting.Stage != "queued" || !strings.Contains(waiting.Error, "waiting for project setup") || len(fixture.fixture.generationPrompts) != 0 {
-			t.Fatalf("local automatic ideation did not wait for setup: %+v", waiting)
+	rows, err := e.Store.List(ctx, "operations")
+	requireWorkflowSuccess(t, err)
+	for _, row := range rows {
+		op, err := store.Decode[model.Operation](row)
+		requireWorkflowSuccess(t, err)
+		if isScheduledIdeation(op) && op.Subject == fixture.project.ID {
+			return row.ID
 		}
-		setOnboardingProjectStatus(t, e, fixture.project, "approved")
-		e.dispatchQueuedIdeation(ctx)
-		e.background.Wait()
 	}
-	return runID
+	t.Fatal("local Git fixture did not queue a scheduled operation")
+	return ""
 }
 
 func assertLocalIdeationEvidence(t *testing.T, fixture noveltyTestFixture, runID, head string) {

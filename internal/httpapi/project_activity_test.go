@@ -93,7 +93,7 @@ func TestPausedProjectRejectsManualIdeationWithoutQueuingOperation(t *testing.T)
 	r.Header.Set(idempotencyKeyHeader, "paused-ideation")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
-	if w.Code != 409 || !strings.Contains(w.Body.String(), `"project_paused"`) {
+	if w.Code != 404 || !strings.Contains(w.Body.String(), `"route_not_found"`) {
 		t.Fatalf("ideation: %d %s", w.Code, w.Body)
 	}
 	operations, err := s.Store.List(ctx, "operations")

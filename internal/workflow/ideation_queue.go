@@ -63,32 +63,23 @@ func (e *Engine) runQueuedIdeation(ctx context.Context, project model.Project, r
 	if err != nil {
 		return err
 	}
-	var guards []store.Change
-	registration, err := e.registrationIdeation(ctx, record.ID, op)
+	if !isScheduledIdeation(op) || op.Subject != project.ID {
+		return store.ErrConflict
+	}
+	projectRecord, err := e.Store.Get(ctx, "projects", project.ID)
 	if err != nil {
 		return err
 	}
-	if registration {
-		marked := op.RecordRegistrationIdeationTrigger()
-		admission, err := e.onboardingIdeationAdmission(ctx, project.ID)
-		if err != nil {
-			return err
-		}
-		project, guards = admission.project, admission.guards
-		if admission.hold != "" {
-			if op.Error == admission.hold && !marked {
-				return nil
-			}
-			op.Error = admission.hold
-			changes := append(guards, store.Change{Kind: "operations", ID: record.ID, Value: op, Expected: record.Version})
-			return e.Store.Write(store.WithoutSettingsSource(ctx), changes, nil)
-		}
+	project, err = e.dispatchProject(ctx, project.ID)
+	if err != nil || project.Status == "draft" {
+		return err
 	}
+	guard := store.VersionPrecondition("projects", project.ID, projectRecord.Version)
 	op.Stage, op.Owner, op.Error, op.FinishedAt = "running", e.owner, "", ""
 	if op.StartedAt == "" {
 		op.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	changes := append(guards, store.Change{Kind: "operations", ID: record.ID, Value: op, Expected: record.Version})
+	changes := []store.Change{guard, {Kind: "operations", ID: record.ID, Value: op, Expected: record.Version}}
 	if err := e.Store.Write(store.WithoutSettingsSource(ctx), changes, nil); err != nil {
 		return err
 	}

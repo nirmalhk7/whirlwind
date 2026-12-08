@@ -21,7 +21,7 @@ func hookAttempt(t *testing.T) *agentAttempt {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &agentAttempt{agentRun: &agentRun{Engine: e, task: task, project: project, input: provider.Input{CWD: path}}, chosen: model.Provider{ID: "fake"}}
+	return &agentAttempt{agentRun: &agentRun{Engine: e, task: task, project: project, input: provider.Input{Role: "plan", CWD: path}}, chosen: model.Provider{ID: "fake"}}
 }
 
 func waitHookRecord(t *testing.T, a *agentAttempt, kind string) model.Record {
@@ -183,7 +183,11 @@ func assertHookCancelled(t *testing.T, kind string) {
 }
 
 func TestPendingHumanDecisionDoesNotFallbackToNextProvider(t *testing.T) {
-	h := newRetryHarness(t, model.AgentChoice{Provider: "fake", Model: "first"}, model.AgentChoice{Provider: "fake", Model: "next"})
+	h := newRetryHarness(t)
+	row, err := h.engine.Store.Get(t.Context(), "agents", "plan")
+	requireWorkflowSuccess(t, err)
+	chain := []model.AgentChoice{{Provider: "fake", Model: "first"}, {Provider: "fake", Model: "next"}}
+	requireWorkflowSuccess(t, h.engine.Store.Put(t.Context(), "agents", "plan", model.AgentConfig{Role: "plan", Chain: chain}, row.Version))
 	calls := 0
 	started := make(chan struct{})
 	h.engine.Adapter = func(model.Provider) provider.Adapter {
@@ -196,10 +200,13 @@ func TestPendingHumanDecisionDoesNotFallbackToNextProvider(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { _, err := h.run(ctx); done <- err }()
+	go func() {
+		_, err := h.engine.agent(ctx, h.project, h.task, provider.Input{Role: "plan", CWD: h.cwd, Prompt: "Plan"})
+		done <- err
+	}()
 	<-started
 	cancel()
-	err := <-done
+	err = <-done
 	if !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("pending question fell through to another model: calls=%d err=%v", calls, err)
 	}

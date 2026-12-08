@@ -14,7 +14,7 @@ const (
 	onboardingFixtureFailedSetup    = "failed-setup"
 )
 
-func TestParityOnboardingQueuesExactlyOneDurableIdeation(t *testing.T) {
+func TestParityOnboardingQueuesSetupWithoutIdeation(t *testing.T) {
 	s := setup(t)
 	repo := t.TempDir()
 	mustCommand(t, repo, "git", "init", "--quiet")
@@ -27,25 +27,17 @@ func TestParityOnboardingQueuesExactlyOneDurableIdeation(t *testing.T) {
 		t.Fatalf("registration receipt changed: %v", err)
 	}
 	var count int
-	if err := s.Store.DB.QueryRow("SELECT count(*) FROM ideation_runs WHERE status='queued'").Scan(&count); err != nil || count != 1 {
-		t.Fatalf("initial queued run count=%d: %v", count, err)
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM ideation_runs").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("registration scheduled an ideation run: %d: %v", count, err)
 	}
 	operations, err := s.Store.List(context.Background(), "operations")
 	requireAPISuccess(t, err)
-	var ideationID string
-	for _, record := range operations {
-		op, decodeErr := store.Decode[model.Operation](record)
-		requireAPISuccess(t, decodeErr)
-		if op.Kind == "ideation" {
-			if ideationID != "" {
-				t.Fatal("duplicate initial ideation operation")
-			}
-			ideationID = record.ID
-		}
+	if len(operations) != 1 {
+		t.Fatalf("expected one durable setup operation, got %d", len(operations))
 	}
-	var id string
-	if err := s.Store.DB.QueryRow("SELECT run_id FROM ideation_runs").Scan(&id); err != nil || id != ideationID {
-		t.Fatalf("run identity diverged: %s %v", id, err)
+	op, err := store.Decode[model.Operation](operations[0])
+	if err != nil || op.Kind != "project_setup" || op.Stage != "queued" {
+		t.Fatalf("unexpected registration work: %+v %v", op, err)
 	}
 }
 

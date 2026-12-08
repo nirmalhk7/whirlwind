@@ -16,7 +16,7 @@ func TestParityQueuedIdeationPreservesPartialOutcome(t *testing.T) {
 	f := prepareNoveltyTest(t, []string{`{"unique":true}`})
 	ctx := context.Background()
 	// Persist one accepted direction before interrupted generation is resumed.
-	op := model.Operation{Kind: "ideation", Subject: f.project.ID, Stage: "queued", Input: map[string]string{"day": "2026-11-11"}}
+	op := model.Operation{Kind: "ideation", Subject: f.project.ID, Stage: "queued", Input: map[string]string{"day": "2026-11-11", "trigger": scheduledIdeationTrigger}}
 	requireWorkflowSuccess(t, f.engine.Store.Put(ctx, "operations", outcomePartialRunID, op, 0))
 	id, _, err := f.engine.Store.ReserveIdeaCandidate(ctx, outcomePartialRunID, "expand")
 	requireWorkflowSuccess(t, err)

@@ -30,10 +30,6 @@ type IdeationSchedule struct {
 	IntervalTimezone      string `json:"interval_timezone,omitempty"`
 }
 
-func (s IdeationSchedule) OnRegistrationEnabled() bool {
-	return s.OnRegistration == nil || *s.OnRegistration
-}
-
 func DefaultSettings() Settings {
 	return Settings{GlobalSlots: 4, ProjectSlots: 2, ReconciliationSeconds: 300, ProviderStatusCheckSeconds: model.DefaultProviderStatusCheckSeconds, Ideation: IdeationSchedule{MaxAttemptsPerDirection: 5, Cron: "*/10 * * * *", HistoryTokenBudget: 4000, HistoryRunTokenBudget: 12000, HistoryRecordLimit: 12, NoveltyRepairAttempts: 3}}
 }
