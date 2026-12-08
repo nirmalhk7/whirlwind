@@ -270,7 +270,7 @@ func codingConflictFixtureFor(t *testing.T, name string) (*Engine, model.Executi
 	submissionGit(t, repo, "commit", "-m", "Base content")
 	project, err := e.Project(ctx, task.ProjectID)
 	requireWorkflowSuccess(t, err)
-	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &task))
+	prepareLegacyWorkspaceFixture(t, e, project, &task)
 	unit := model.Unit{ID: "resolution", Objective: "Keep both edits", Base: task.Base, AllowedPaths: []string{name, "ordinary.txt"}}
 	unit.Branch, unit.Worktree = unitWorktreeIdentity(task, unit.ID)
 	requireWorkflowSuccess(t, e.worktree(ctx, project.Path, unit.Worktree, unit.Branch, unit.Base))

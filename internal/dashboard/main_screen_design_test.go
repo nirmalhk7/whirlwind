@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
@@ -26,7 +27,7 @@ func TestDashboardShowsCompactRoleLabels(t *testing.T) {
 			record("delivered", model.ExecutionPlan{ID: "delivered", ProjectID: "p", Stage: "complete"}),
 		},
 		"inbox": {
-			record("review", model.Notification{TaskID: "delivered", Role: "review", Kind: "Changes requested", Message: "Reviewer requested changes from Coder"}),
+			record("review", model.Notification{TaskID: "delivered", Role: "review", Kind: "permission", Message: "Reviewer needs permission"}),
 			record("delivery", model.Notification{TaskID: "delivered", Kind: "delivery", Message: "Local delivery ready"}),
 		},
 		"sessions":   {record("code", model.Attempt{AttemptID: "code", ProjectID: "p", Role: "code", ProviderName: "Codex", Status: "running"})},
@@ -36,7 +37,7 @@ func TestDashboardShowsCompactRoleLabels(t *testing.T) {
 	rendered := screenText(screen)
 	for _, want := range []string{
 		"ID (optimize) · Improve indexing", "Awaiting approval · PL · Improve catalog",
-		"RE · RE requested changes from CD", "FZ · Local delivery ready",
+		"RE · Reviewer needs permission", "FZ · Local delivery ready",
 		"CD · Codex · running", "ID · failed",
 	} {
 		if !strings.Contains(rendered, want) {
@@ -399,7 +400,7 @@ func TestInboxShowsSavedFinalizerDeliveryWithoutRecordedRole(t *testing.T) {
 	}
 }
 
-func TestInboxSkipsAutomaticReviewAcceptanceButShowsFinalizationApproval(t *testing.T) {
+func TestInboxSkipsAutomaticReviewHandoffsButShowsFinalizationApproval(t *testing.T) {
 	d := New()
 	screen := dashboardScreen(t, d)
 	screen.SetSize(200, 45)
@@ -419,14 +420,70 @@ func TestInboxSkipsAutomaticReviewAcceptanceButShowsFinalizationApproval(t *test
 	})
 	d.ForceDraw()
 	rendered := screenText(screen)
-	for _, want := range []string{"RE requested changes from CD", "Local delivery ready", "Awaiting approval · FZ · Approve local finalization"} {
+	for _, want := range []string{"Local delivery ready", "Awaiting approval · FZ · Approve local finalization"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("Inbox omitted %q", want)
 		}
 	}
-	for _, hidden := range []string{"Reviewer accepted the candidate", "Old approval request"} {
+	for _, hidden := range []string{"Reviewer accepted the candidate", "Changes requested", "Old approval request"} {
 		if strings.Contains(rendered, hidden) {
 			t.Errorf("Inbox showed %q", hidden)
 		}
+	}
+}
+
+func TestInboxPlanKeepsItsRowThroughReviewAndOpensCheckout(t *testing.T) {
+	d := New(t.TempDir())
+	screen := dashboardScreen(t, d)
+	const branch = "codex/delivery/plan-example-v1"
+	plan := model.ExecutionPlan{
+		ID: "plan", ProjectID: "p", Stage: "plan_approval", Issue: model.Issue{Title: "Add sharing"},
+		PlanDocument: &model.PlanDocument{Hash: "approved-hash", CreatedAt: "2026-12-01T10:00:00Z"},
+	}
+	idea := record("idea", model.Idea{ID: "idea", ProjectID: "p", Title: "Another idea", DecisionStatus: "draft"})
+	idea.UpdatedAt = "2026-12-02T10:00:00Z"
+	snapshot := control.Snapshot{
+		"projects": {record("p", model.Project{ID: "p", Name: "Site", Path: "/tmp/Pat's site"})},
+		"ideas":    {idea},
+	}
+	present := func() {
+		snapshot["execution_plans"] = []model.Record{record(plan.ID, plan)}
+		d.Present(snapshot)
+	}
+	present()
+	for i, row := range d.inboxRows {
+		if row.taskID == plan.ID {
+			d.inbox.SetCurrentItem(i)
+		}
+	}
+	selected := d.inboxRows[d.inbox.GetCurrentItem()].id
+	plan.PlanDocument.ApprovedHash = plan.PlanDocument.Hash
+	for _, state := range []struct{ stage, status string }{
+		{"coding", "in_coding"}, {"review", "in_reviewing"}, {"repair", "in_coding"},
+		{"review", "in_reviewing"}, {"paused", "paused"}, {"submitting", "finalizing"},
+		{"complete", "complete"},
+	} {
+		plan.Stage = state.stage
+		if state.stage == "complete" {
+			plan.Delivery = &model.LocalDelivery{Stage: "complete", Branch: branch, DeliveryCommit: "delivered",
+				FinishedAt: "2026-12-03T10:00:00Z", Message: "Earlier finalizer summary"}
+			snapshot["inbox"] = []model.Record{record("delivery", model.Notification{
+				TaskID: plan.ID, Kind: "delivery", Message: "Earlier finalizer summary",
+			})}
+		}
+		present()
+		index := d.inbox.GetCurrentItem()
+		d.ForceDraw()
+		if len(d.inboxRows) != 2 || d.inboxRows[index].id != selected || !strings.Contains(screenText(screen), " · "+state.status+" · PL · Add sharing") {
+			t.Fatalf("%s did not retain one selected plan row: %v", state.stage, inboxLabels(d))
+		}
+	}
+	d.SetFocus(d.inbox)
+	d.ForceDraw()
+	x, y, _, _ := d.inbox.GetInnerRect()
+	_, event := d.captureInboxClick(tview.MouseLeftClick, tcell.NewEventMouse(x+1, y+d.inbox.GetCurrentItem(), tcell.Button1, tcell.ModNone))
+	const command = `git -C '/tmp/Pat'"'"'s site' switch -- 'codex/delivery/plan-example-v1'`
+	if event != nil || d.modal != d.detail || !strings.Contains(d.detail.GetText(false), command) {
+		t.Fatalf("clicking completed plan did not open its checkout command: %q", d.detail.GetText(false))
 	}
 }

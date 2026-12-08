@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/github"
@@ -353,7 +352,6 @@ func (step *taskStep) applyReview(review model.Review) error {
 		step.task.Stage = "publishing"
 		return nil
 	}
-	step.recordReviewChangesRequested(review)
 	step.task.Stage = "repair"
 	step.task.Handoff.NextAction = "correct unresolved review findings"
 	// The new review, its progress, and the next stage share one fenced write.
@@ -363,26 +361,6 @@ func (step *taskStep) applyReview(review model.Review) error {
 	}
 	step.pending = append(step.pending, progress)
 	return nil
-}
-
-func (step *taskStep) recordReviewChangesRequested(review model.Review) {
-	details := []string{review.Summary}
-	for _, finding := range review.Findings {
-		if finding.Blocking && !finding.Resolved {
-			details = append(details, finding.Message)
-		}
-	}
-	for _, result := range review.Adherence.Results {
-		if result.Status != "pass" && result.Explanation != "" {
-			details = append(details, result.ID+": "+result.Explanation)
-		}
-	}
-	notice := model.Notification{
-		ID: store.ID(), TaskID: step.task.ID, Role: "review", EvidenceID: step.task.ReviewID,
-		Kind: "Changes requested", Message: "Reviewer requested changes from Coder",
-		Current: strings.TrimSpace(strings.Join(details, "\n")), NextAction: "Coder will receive this review in Repair",
-	}
-	step.pending = append(step.pending, store.Change{Kind: "inbox", ID: notice.ID, Value: notice})
 }
 
 func criticalApprovalMessage(task model.ExecutionPlan, policyHash string) string {

@@ -178,6 +178,9 @@ def open_plan_review(session, objective):
 
 def initial_session(session, data):
     see(session, b"Terminal Fixture")
+    see(session, b"Draft export idea")
+    if "Changes requested" in terminal_text(session.output):
+        raise AssertionError("automatic reviewer handoff appeared in Inbox")
     (data / "block-snapshot").touch()
     try:
         checked_wait(
@@ -186,9 +189,12 @@ def initial_session(session, data):
             "blocked background snapshot",
         )
         step(session, b"?", b"Keyboard instructions")
+        if "Run ID (Projects)" in terminal_text(session.output):
+            raise AssertionError("keyboard help offers manual ideation")
         close_modal(session)
     finally:
         (data / "block-snapshot-release").touch()
+    send(session, b"i")
     see(session, b"fixture-fail")
     runs = terminal_text(session.output)
     if "Auto ideation" in runs or not re.search(r"(?m)^.ID [o·] failed\b", runs):
@@ -201,7 +207,19 @@ def initial_session(session, data):
     step(session, ENTER, b"Run error: fixture ideation failed")
     see(session, b"Trigger: project registration (automatic)")
     close_modal(session)
+    start = send(session, DOWN + ENTER)
+    see(session, b"Run logs", start, raw=True)
+    see(session, b"run=cancel-attempt", start, raw=True)
+    step(session, ESCAPE, b"returned from run logs")
     send(session, b"\t")
+    checked_wait(
+        session,
+        lambda: any(
+            "idea_draft_fixture" in line and "Draft export idea" in line
+            for line in terminal_text(session.output).splitlines()
+        ),
+        "idea ID displayed on its Inbox row",
+    )
     step(
         session,
         inbox_row_click(session, "Draft export idea", "draft"),
@@ -276,6 +294,16 @@ def initial_session(session, data):
     )
     open_plan_review(session, b"Verify revised fixture output")
     decision(session, data, "plan.review", 1, b"\t" + ENTER)
+    checked_wait(
+        session,
+        lambda: find_inbox_row(session, "Verify revised fixture output", "in_coding") is not None,
+        "approved plan still in Inbox with in_coding status",
+    )
+    checked_wait(
+        session,
+        lambda: find_inbox_row(session, "Inspect plan in review", "in_reviewing") is not None,
+        "reviewing plan in Inbox with in_reviewing status",
+    )
 
     # Open a saved clarification and leave without submitting a decision.
     select_plan(session, 2, b"Which fixture encoding?")
@@ -298,7 +326,12 @@ def reopened_session(session, data):
     send(session, b"\t\t\t")
     select_plan(session, 2, b"Which fixture encoding?")
     answer_fixture_question(session, data)
-    select_plan(session, 3, b"Reviewed commit: reviewed-fixture", keep_open=True)
+    step(
+        session,
+        inbox_row_click(session, "Inspect completed fixture", "complete"),
+        b"Checkout command",
+    )
+    see(session, b"switch -- 'delivery/fixture'")
     see(session, b"Inspect completed fixture")
     see(session, b"State: complete")
     see(session, b"Recovery and budget at time of inspection")

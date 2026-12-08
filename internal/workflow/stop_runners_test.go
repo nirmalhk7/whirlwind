@@ -85,7 +85,7 @@ func TestStoppedFlagBlocksRunnersUntilCleared(t *testing.T) {
 		call func() error
 	}{
 		{"task", func() error { return e.Step(ctx, task.ID) }},
-		{"ideation", func() error { return e.IdeateWhenAvailable(ctx, project, stoppedRunDay) }},
+		{"ideation", func() error { return e.Ideate(ctx, project, stoppedRunDay) }},
 		{"provider", func() error { _, err := e.TestProviderConnection(ctx, model.Provider{ID: "fake"}); return err }},
 		{"capacity", func() error { return e.acquire(ctx, project) }},
 	} {
@@ -184,7 +184,6 @@ func assertStoppedRunnerCalls(t *testing.T, fixture stoppedRunnerFixture) {
 		run  func() error
 	}{
 		{"task step", func() error { return e.Step(ctx, task.ID) }},
-		{"manual ideation", func() error { return e.IdeateWhenAvailable(ctx, project, stoppedRunDay) }},
 		{"direct ideation", func() error { return e.Ideate(ctx, project, stoppedRunDay) }},
 		{"provider connectivity", func() error { return stoppedProviderConnection(e, ctx, p) }},
 		{"model discovery", func() error { return stoppedProviderModels(e, ctx, p) }},

@@ -99,7 +99,7 @@ func loadSnapshot(ctx context.Context, data string) (control.Snapshot, error) {
 }
 
 func loadSupervisorSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, bool, error) {
-	snapshot, started, callErr := loadOnlineSnapshot(ctx, client)
+	snapshot, started, callErr := loadOnlineSnapshot(ctx, data, client)
 	if callErr != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -141,22 +141,17 @@ func loadReadOnlySnapshot(ctx context.Context, data string) (control.Snapshot, e
 	return markSupervisor(snapshot, false), nil
 }
 
-func loadOnlineSnapshot(ctx context.Context, client *control.Client) (control.Snapshot, bool, error) {
+func loadOnlineSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, bool, error) {
 	snapshot := control.Snapshot{}
-	started, err := completeOnlineSnapshot(ctx, client, snapshot)
-	return snapshot, started, err
-}
-
-func completeOnlineSnapshot(ctx context.Context, client *control.Client, snapshot control.Snapshot) (bool, error) {
 	started := false
 	for _, kind := range []string{"projects", "execution_plans", "ideas", "operations", "directions", "sessions", "questions", "permissions", "verification", "reviews", "inbox", "plan_versions", "agents", "providers", "project_status", "settings"} {
-		read, err := completeOnlineRecords(ctx, client, snapshot, kind)
+		read, err := completeOnlineRecords(ctx, data, client, snapshot, kind)
 		started = started || read
 		if err != nil {
-			return started, fmt.Errorf("inspect %s: %w", kind, err)
+			return snapshot, started, fmt.Errorf("inspect %s: %w", kind, err)
 		}
 	}
-	return started, completeOnlineEvents(ctx, client, snapshot)
+	return snapshot, started, completeOnlineEvents(ctx, client, snapshot)
 }
 
 func completeOnlineEvents(ctx context.Context, client *control.Client, snapshot control.Snapshot) error {

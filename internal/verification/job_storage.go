@@ -36,6 +36,10 @@ func openJob(m JobManifest) (*jobRunner, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openJobAtRoot(m, rootPath)
+}
+
+func openJobAtRoot(m JobManifest, rootPath string) (*jobRunner, error) {
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return nil, err

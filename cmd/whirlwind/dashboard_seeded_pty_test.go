@@ -32,7 +32,7 @@ const (
 
 const (
 	fixtureProject       = "terminal-project"
-	fixtureDraftIdea     = "draft-idea"
+	fixtureDraftIdea     = "idea_draft_fixture"
 	fixtureCancelIdea    = "cancel-idea"
 	fixtureArchiveIdea   = "rejected-idea"
 	fixtureDraftPlan     = "draft-plan"
@@ -57,6 +57,13 @@ func TestSeededHumanWorkflowThroughPTY(t *testing.T) {
 	w := workflow.New(s, nil, data)
 	w.PlansRoot = filepath.Join(data, "plans")
 	hash := seedTerminalWorkflow(t, s, w, data)
+	mustSeedTerminal(t, s.Put(t.Context(), "verification", "oversized-check", map[string]string{
+		"output": strings.Repeat("result", 100_000),
+	}, 0))
+	mustSeedTerminal(t, s.Put(t.Context(), "inbox", "old-review-handoff", model.Notification{
+		TaskID: fixturePausedPlan, Role: "review", Kind: "Changes requested",
+		Message: "Reviewer requested changes from Coder", FirstAt: fixtureDeadline,
+	}, 0))
 	startSeededTerminalControl(t, s, w, data)
 	python, err := exec.LookPath("python3")
 	mustSeedTerminal(t, err)
@@ -73,6 +80,11 @@ func TestSeededHumanWorkflowThroughPTY(t *testing.T) {
 		if !strings.Contains(string(actions), want) {
 			t.Errorf("dashboard log omitted %q", want)
 		}
+	}
+	requests, err := os.ReadFile(filepath.Join(data, terminalFixtureRequestsFile))
+	mustSeedTerminal(t, err)
+	if strings.Contains(string(requests), "ideation.start") {
+		t.Fatal("dashboard submitted a manual ideation request")
 	}
 	assertSeededTerminalDecisions(t, s, data, hash)
 	assertTerminalQueueCommands(t, s, data)
@@ -292,6 +304,13 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 	rejected.PlanDocument = nil
 	mustSeedTerminal(t, w.WriteLocalPlan(ctx, project, &rejected))
 	save("execution_plans", rejected.ID, rejected)
+	save("execution_plans", "reviewing-plan", model.ExecutionPlan{
+		ID: "reviewing-plan", ProjectID: project.ID, Stage: "review",
+		Issue: model.Issue{Title: "Inspect plan in review"},
+		PlanDocument: &model.PlanDocument{
+			Hash: "review-fixture", ApprovedHash: "review-fixture", CreatedAt: terminalFixtureRunStart,
+		},
+	})
 	return draft.PlanDocument.Hash
 }
 

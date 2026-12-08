@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"time"
 
 	"whirlwind/internal/model"
@@ -16,7 +17,9 @@ func (e *Engine) Daily(ctx context.Context) {
 	if settings.Stopped {
 		return
 	}
-	e.dispatchQueuedIdeation(ctx)
+	if err := e.retireQueuedIdeation(ctx); err != nil && ctx.Err() == nil {
+		log.Printf("retire obsolete ideation requests: %v", err)
+	}
 	e.runIdeationSchedule(ctx, settings.Ideation, time.Now())
 }
 
@@ -33,11 +36,11 @@ func (e *Engine) runIdeationSchedule(ctx context.Context, schedule IdeationSched
 	}
 	for _, r := range projects {
 		p, err := store.Decode[model.Project](r)
-		if err != nil || p.Paused {
+		if err != nil || !ideationSetupReady(p) {
 			continue
 		}
-		if err := e.runDailyProject(ctx, p, day); err != nil {
-			continue
+		if err := e.runDailyProject(ctx, p, day); err != nil && !errors.Is(err, store.ErrLeased) && ctx.Err() == nil {
+			log.Printf("scheduled ideation for project %s: %v", p.ID, err)
 		}
 	}
 }
@@ -65,6 +68,14 @@ func (e *Engine) runDailyProject(ctx context.Context, p model.Project, day strin
 }
 
 func (e *Engine) runScheduledIdeation(ctx context.Context, p model.Project, day, key string) error {
+	current, _, err := e.ideationProject(ctx, p.ID)
+	if errors.Is(err, errIdeationSetupPending) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p = current
 	blocked, recovered, err := e.checkSetupBlock(ctx, p)
 	if err != nil || blocked {
 		return err
@@ -116,7 +127,7 @@ func scheduledRetryAllowed(data []byte, recovered bool) bool {
 
 func (e *Engine) runDailyAttempt(ctx context.Context, p model.Project, day, key string) error {
 	if err := e.Ideate(ctx, p, day); err != nil {
-		if errors.Is(err, errIncompleteIdeation) || errors.Is(err, ErrProjectPaused) || errors.Is(err, store.ErrIdeationDraftLimit) || errors.Is(err, context.Canceled) {
+		if errors.Is(err, errIdeationSetupPending) || errors.Is(err, errIncompleteIdeation) || errors.Is(err, ErrProjectPaused) || errors.Is(err, store.ErrLeased) || errors.Is(err, store.ErrIdeationDraftLimit) || errors.Is(err, context.Canceled) {
 			return nil
 		}
 		var setup *setupFailure

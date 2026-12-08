@@ -73,6 +73,7 @@ func (run *verificationRun) localCheckManifest(policy model.Policy, checks []mod
 			return verification.JobManifest{}, err
 		}
 	} else {
+		manifest.HostQlty = !run.agentTool && slices.ContainsFunc(manifest.Commands, verification.CommandRunsQltyCheck)
 		manifest.Sandbox = nativeVerificationSandbox(policy)
 		profile, err := execution.ForPolicy(task.Worktree, true, task.PlanDocument.PolicyHash, manifest.Sandbox)
 		if err != nil {

@@ -34,6 +34,9 @@ func (step *taskStep) reviewerWorktree(commit, perspective string) (string, erro
 	if err := submissionClean(ctx, source); err != nil {
 		return "", errors.New("review candidate must be clean before creating reviewer snapshots")
 	}
+	if step.task.SharedWorktree {
+		return source, nil
+	}
 	id := digest([]any{step.task.ID, step.task.PlanVersion, commit, perspective})
 	path := filepath.Join(filepath.Dir(source), ".whirlwind-review", id)
 	metadata := model.ReviewerWorktree{ID: id, TaskID: step.task.ID, SourceWorktree: source, Worktree: path, Commit: commit, Perspective: perspective, PlanVersion: step.task.PlanVersion}

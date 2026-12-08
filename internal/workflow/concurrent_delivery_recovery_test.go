@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,8 +81,8 @@ func TestConcurrentApprovedPlansIsolateCorrectionAndReconcileAfterRestart(t *tes
 	if firstDelivery.Branch == peerDelivery.Branch || firstDelivery.Worktree == peerDelivery.Worktree || firstDelivery.Tree == peerDelivery.Tree {
 		t.Fatalf("crossed delivery identities: A=%+v B=%+v", firstDelivery, peerDelivery)
 	}
-	assertConcurrentDeliveryContents(t, firstDelivery, "plan-a-unit", concurrentPlanBFile)
-	assertConcurrentDeliveryContents(t, peerDelivery, "plan-b-unit", concurrentPlanAFile)
+	assertConcurrentDeliveryContents(t, project.Path, firstDelivery, "plan-a-unit", concurrentPlanBFile)
+	assertConcurrentDeliveryContents(t, project.Path, peerDelivery, "plan-b-unit", concurrentPlanAFile)
 	if got := submissionGit(t, project.Path, gitRevParseCommand, "refs/heads/main"); got != mainBefore {
 		t.Fatalf("local delivery modified the source branch: %s != %s", got, mainBefore)
 	}
@@ -177,18 +178,19 @@ func reviewConcurrentCandidate(t *testing.T, ctx context.Context, engine *Engine
 	return plan
 }
 
-func assertConcurrentDeliveryContents(t *testing.T, delivery *model.LocalDelivery, unit, peer string) {
+func assertConcurrentDeliveryContents(t *testing.T, project string, delivery *model.LocalDelivery, unit, peer string) {
 	t.Helper()
 	own, want := concurrentPlanFile(unit)
-	content, err := os.ReadFile(filepath.Join(delivery.Worktree, own))
+	ref := "refs/heads/" + delivery.Branch
+	content, err := exec.CommandContext(t.Context(), "git", "-C", project, "show", ref+":"+own).Output()
 	requireWorkflowSuccess(t, err)
 	if string(content) != want {
 		t.Fatalf("%s delivered %q in %s, want %q", delivery.Branch, content, own, want)
 	}
-	if _, err := os.Stat(filepath.Join(delivery.Worktree, peer)); !os.IsNotExist(err) {
-		t.Fatalf("%s contains sibling content %s: %v", delivery.Branch, peer, err)
+	if _, err := submissionGitRun(t.Context(), project, "cat-file", "-e", ref+":"+peer); err == nil {
+		t.Fatalf("%s contains sibling content %s", delivery.Branch, peer)
 	}
-	if reflog := submissionGit(t, delivery.Worktree, "reflog", "show", "--format=%H", "refs/heads/"+delivery.Branch); reflog != delivery.ReviewedCommit {
+	if reflog := submissionGit(t, project, "reflog", "show", "--format=%H", ref); reflog != delivery.ReviewedCommit {
 		t.Fatalf("expected exactly one ref update for %s, got %q", delivery.Branch, reflog)
 	}
 }
@@ -315,11 +317,17 @@ func assertCompletedPortableDelivery(t *testing.T, ctx context.Context, engine *
 		delivery.ReviewedCommit != want.ReviewedCommit || delivery.Base != want.Base {
 		t.Fatalf("delivery %s has wrong provenance: %+v", want.ID, delivery)
 	}
-	if got := submissionGit(t, delivery.Worktree, gitRevParseCommand, "HEAD", "refs/heads/"+delivery.Branch); got != want.ReviewedCommit+"\n"+want.ReviewedCommit {
-		t.Fatalf("delivery branch or worktree diverged: %q", got)
+	project, err := engine.Project(ctx, want.ProjectID)
+	requireWorkflowSuccess(t, err)
+	ref := "refs/heads/" + delivery.Branch
+	if got := submissionGit(t, project.Path, gitRevParseCommand, ref); got != want.ReviewedCommit {
+		t.Fatalf("delivery branch diverged: %q", got)
 	}
-	if got := submissionGit(t, delivery.Worktree, gitRevParseCommand, "HEAD^{tree}"); got != delivery.Tree {
+	if got := submissionGit(t, project.Path, gitRevParseCommand, ref+"^{tree}"); got != delivery.Tree {
 		t.Fatalf("delivery tree diverged: %q != %q", got, delivery.Tree)
+	}
+	if _, err := os.Stat(delivery.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("delivery worktree survived completion: %v", err)
 	}
 	requireWorkflowSuccess(t, engine.Step(ctx, want.ID))
 	if _, after := localStoredTask(t, engine, want.ID); after != version {

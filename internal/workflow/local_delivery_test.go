@@ -170,7 +170,7 @@ func TestPublishingRoutesToLocalDeliveryWithoutRemotePublication(t *testing.T) {
 
 func TestAcceptedCandidateCompletesAsExactLocalDelivery(t *testing.T) {
 	ctx := context.Background()
-	e, task, _, _ := acceptedDeliveryFixture(t)
+	e, task, project, _ := acceptedDeliveryFixture(t)
 	for range 3 {
 		requireWorkflowSuccess(t, e.Step(ctx, task.ID))
 	}
@@ -185,10 +185,11 @@ func TestAcceptedCandidateCompletesAsExactLocalDelivery(t *testing.T) {
 	if got := submissionGit(t, task.Worktree, deliveryFixtureRevParse, deliveryFixtureHeadRefs+delivery.Branch); got != task.ReviewedCommit {
 		t.Fatalf("delivery branch points at %s, want reviewed commit %s", got, task.ReviewedCommit)
 	}
-	if got := submissionGit(t, delivery.Worktree, deliveryFixtureRevParse, "HEAD"); got != task.ReviewedCommit {
-		t.Fatalf("finalizer worktree points at %s, want reviewed commit %s", got, task.ReviewedCommit)
+	if _, err := os.Stat(delivery.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("finalizer worktree survived completion: %v", err)
 	}
-	if delivery.Message != "Exact candidate accepted for local delivery." || len(delivery.UnmetRequirements) != 0 || delivery.Adherence == nil || delivery.Adherence.Score <= 80 {
+	wantReport := "git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'"
+	if delivery.Message != wantReport || len(delivery.UnmetRequirements) != 0 || delivery.Adherence == nil || delivery.Adherence.Score <= 80 {
 		t.Fatalf("delivery report incomplete: %+v", delivery)
 	}
 	publications, err := e.Store.List(ctx, "publications")
@@ -228,9 +229,8 @@ func TestAcceptedDeliveryShowsEveryUnmetRequirementToFinalizer(t *testing.T) {
 		t.Fatalf("finalizer was not given the truthful unmet requirement: %q", prompt)
 	}
 	for _, required := range []string{
-		"Return only the following checkout options",
+		"Return only the following Bash checkout command",
 		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
-		"cd '" + delivery.Worktree + "'",
 	} {
 		if !strings.Contains(prompt, required) {
 			t.Fatalf("Finalizer prompt omitted %q", required)

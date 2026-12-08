@@ -15,14 +15,15 @@ import (
 const persistenceErrorFormat = "%w: %w"
 
 type verificationRun struct {
-	engine  *Engine
-	ctx     context.Context
-	task    *model.ExecutionPlan
-	id      string
-	head    string
-	value   map[string]any
-	version int
-	owner   store.ArtifactOwner
+	agentTool bool
+	engine    *Engine
+	ctx       context.Context
+	task      *model.ExecutionPlan
+	id        string
+	head      string
+	value     map[string]any
+	version   int
+	owner     store.ArtifactOwner
 }
 
 func (e *Engine) startVerification(ctx context.Context, p model.Project, t *model.ExecutionPlan) (*verificationRun, error) {

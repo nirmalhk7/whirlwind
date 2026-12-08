@@ -11,13 +11,23 @@ import (
 	"whirlwind/internal/store"
 )
 
-func (e *Engine) ensureIdeationOperation(ctx context.Context, p model.Project, day string) (context.Context, func(error) error, error) {
+func (e *Engine) ensureIdeationOperation(ctx context.Context, p model.Project, day string, projectVersion int) (context.Context, func(error) error, error) {
 	if operationID(ctx) != "" {
 		return ctx, func(error) error { return nil }, nil
 	}
 	id := store.ID()
-	op := model.Operation{Kind: "ideation", Subject: p.ID, Stage: "running", Owner: e.owner, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), Input: map[string]string{"project_id": p.ID, "day": day}}
-	if err := e.Store.Put(ctx, "operations", id, op, 0); err != nil {
+	input := map[string]string{"project_id": p.ID, "day": day}
+	if _, scheduled := ctx.Value(ideationScheduleSlotKey{}).(time.Time); scheduled {
+		input["trigger"], input["occurrence"] = "cron", ideationScheduleSlot(ctx, day)
+	}
+	op := model.Operation{Kind: "ideation", Subject: p.ID, Stage: "running", Owner: e.owner, StartedAt: time.Now().UTC().Format(time.RFC3339Nano), Input: input}
+	changes := []store.Change{
+		store.VersionPrecondition("projects", p.ID, projectVersion),
+		{Kind: "operations", ID: id, Value: op},
+	}
+	if err := e.Store.Write(ctx, changes, nil); errors.Is(err, store.ErrConflict) {
+		return ctx, nil, errIdeationSetupPending
+	} else if err != nil {
 		return ctx, nil, err
 	}
 	finish := func(failure error) error {

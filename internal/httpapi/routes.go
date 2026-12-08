@@ -94,7 +94,6 @@ func (q apiRequest) dispatch() error {
 		{"POST", "inbox", "", false, q.clearInbox},
 		{"GET", "runners", "", false, q.runnerStatus},
 		{"POST", "runners", "", false, q.stopRunners},
-		{"POST", "projects", "ideation", false, q.ideate},
 		{"POST", "projects", "policy", false, q.confirmPolicy},
 		{"POST", "projects", "embedding-evaluation", false, q.evaluateEmbeddings},
 		{"DELETE", "directions", "group", false, q.deleteDirectionGroup},

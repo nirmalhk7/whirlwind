@@ -43,7 +43,6 @@ func TestPausedProjectBlocksExecutionWithStaleProjectSnapshot(t *testing.T) {
 	}{
 		{"task", func() error { return e.Step(ctx, task.ID) }},
 		{"ideation", func() error { return e.Ideate(ctx, p, stoppedRunDay) }},
-		{"queued ideation", func() error { return e.IdeateWhenAvailable(ctx, p, stoppedRunDay) }},
 		{"agent", func() error { _, err := e.agent(ctx, p, task, provider.Input{Role: "plan", CWD: path}); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +97,7 @@ func TestProjectPauseDoesNotRecordScheduledFailure(t *testing.T) {
 	}
 }
 
-func TestStopProjectCancelsActiveAndQueuedWorkOnlyForThatProject(t *testing.T) {
+func TestStopProjectCancelsActiveWorkOnlyForThatProject(t *testing.T) {
 	e, task, path := testEngine(t)
 	initial, _ := e.Store.Get(context.Background(), "execution_plans", task.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -120,7 +119,7 @@ func TestStopProjectCancelsActiveAndQueuedWorkOnlyForThatProject(t *testing.T) {
 			return provider.Output{}, ctx.Err()
 		})
 	}
-	stepDone, otherDone, queuedDone := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	stepDone, otherDone := make(chan error, 1), make(chan error, 1)
 	go func() { stepDone <- e.Step(ctx, task.ID) }()
 	go func() {
 		_, err := e.agent(ctx, other, model.ExecutionPlan{ID: "other-task"}, provider.Input{Role: "plan", CWD: path, Prompt: "other"})
@@ -133,23 +132,15 @@ func TestStopProjectCancelsActiveAndQueuedWorkOnlyForThatProject(t *testing.T) {
 			t.Fatal("agents did not start")
 		}
 	}
-	lease, err := e.Store.Claim(ctx, "generation:"+p.ID, "another-worker", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = e.Store.Release(context.Background(), "generation:"+p.ID, "another-worker", lease.Fence) }()
-	go func() { queuedDone <- e.IdeateWhenAvailable(ctx, p, stoppedRunDay) }()
 	setProjectPaused(t, e, p.ID, true)
 	e.StopProject(p.ID)
-	for _, done := range []chan error{stepDone, queuedDone} {
-		select {
-		case err := <-done:
-			if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrProjectPaused) {
-				t.Fatalf("work not paused: %v", err)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("project work did not stop")
+	select {
+	case err := <-stepDone:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrProjectPaused) {
+			t.Fatalf("work not paused: %v", err)
 		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("project work did not stop")
 	}
 	select {
 	case err := <-otherDone:

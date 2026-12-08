@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 const [scenario, project, variant] = process.argv.slice(2);
 const input = createInterface({ input: process.stdin });
@@ -61,10 +61,10 @@ async function code() {
   const outside = [
     join(cwd, ".git"),
     join(cwd, ".whirlwind.yaml"),
-    join(cwd, "..", "integration", "result.txt"),
     join(project, "result.txt"),
     join(project, ".git", "config"),
   ];
+  if (basename(cwd) !== "shared") outside.push(join(cwd, "..", "integration", "result.txt"));
   for (const file of outside) {
     assert.throws(() => appendFileSync(file, "unexpected write"), { code: /EPERM|EACCES/ });
   }

@@ -28,7 +28,7 @@ func (e *Engine) validateStandaloneCheckProof(ctx context.Context, input runtime
 		if result.Name != input.check.Name {
 			continue
 		}
-		if !runtimeIdentityComplete(result.Runtime) || !reflect.DeepEqual(result.Runtime, input.result.Runtime) || !reflect.DeepEqual(result.Command, input.result.Command) || !reflect.DeepEqual(result.ExitCode, input.result.ExitCode) {
+		if !reflect.DeepEqual(result.Runtime, input.result.Runtime) || !reflect.DeepEqual(result.Command, input.result.Command) || !reflect.DeepEqual(result.ExitCode, input.result.ExitCode) {
 			return errors.New("standalone check proof does not match retained command result")
 		}
 		return e.validateStandaloneResultContent(ctx, result, input.result)

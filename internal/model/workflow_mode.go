@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 const PersonalMode = "personal"
@@ -106,6 +107,17 @@ type LocalDelivery struct {
 	PlanVersion       int        `json:"plan_version,omitempty"`
 	Score             float64    `json:"score,omitempty"`
 	Stage             string     `json:"stage,omitempty"`
+}
+
+// CheckoutCommand returns the shell command for opening the local delivery branch.
+func (d LocalDelivery) CheckoutCommand(projectPath string) string {
+	if projectPath == "" || d.Branch == "" {
+		return ""
+	}
+	quote := func(value string) string {
+		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+	}
+	return "git -C " + quote(projectPath) + " switch -- " + quote(d.Branch)
 }
 
 type ReviewerWorktree struct {

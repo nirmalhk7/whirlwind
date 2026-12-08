@@ -13,14 +13,15 @@ import (
 	"whirlwind/internal/model"
 )
 
-// This checks real CLI/catalog discovery in onboarding isolation. It does not
-// certify scanner installation or imply that any language-specific scan ran.
+// Catalog discovery is a Whirlwind-owned setup command. It uses a private
+// staging directory and runs directly, even when nono is unavailable.
 func TestProjectSetupReadsActualQltyCatalogWithoutSourceWrites(t *testing.T) {
 	if _, err := exec.LookPath("qlty"); err != nil {
 		t.Fatalf("installed Qlty required for setup acceptance: %v", err)
 	}
 	binary, base := parityRunnerFixture(t)
 	manifest := projectSetupFixture(t, base, nil)
+	manifest.Launcher = ""
 	root := t.TempDir()
 	manifest.Root = filepath.Join(root, "jobs", "job")
 	manifest.Quality = &model.QualitySnapshot{Root: root, Files: map[string]string{
@@ -35,6 +36,11 @@ func TestProjectSetupReadsActualQltyCatalogWithoutSourceWrites(t *testing.T) {
 	requireVerificationSuccess(t, err)
 	if !report.Passed {
 		t.Fatalf("native setup metadata discovery failed: %+v", report.Results)
+	}
+	for _, result := range report.Results {
+		if result.Runtime.Kind != "host" || !result.Runtime.CleanupVerified || result.Runtime.Workspace == manifest.Repository {
+			t.Fatalf("setup metadata did not run directly in a disposable checkout: %+v", result.Runtime)
+		}
 	}
 	version, _, err := ReadJobStreams(manifest.Root, 0)
 	requireVerificationSuccess(t, err)

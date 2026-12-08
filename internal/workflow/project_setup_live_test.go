@@ -235,7 +235,7 @@ func assertNativeSetupOperationCounts(t *testing.T, ctx context.Context, e *Engi
 			ideationCount++
 		}
 	}
-	if setupCount != 3 || ideationCount != 1 {
+	if setupCount != 3 || ideationCount != 0 {
 		t.Fatalf("native onboarding duplicated or lost work: setup=%d ideation=%d", setupCount, ideationCount)
 	}
 

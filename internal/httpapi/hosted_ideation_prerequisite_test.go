@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,10 +9,9 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/projectregistry"
-	"whirlwind/internal/store"
 )
 
-func TestIdeationChecksSelectedGitHubAccessBeforeQueueing(t *testing.T) {
+func TestIdeationChecksSelectedGitHubAccess(t *testing.T) {
 	for _, tc := range []ideationPrerequisiteCase{
 		{name: "local checkout does not need gh"},
 		{name: "agentic hosted uses scoped connections", hosted: true, agentic: true},
@@ -56,31 +54,12 @@ func assertIdeationPrerequisite(t *testing.T, tc ideationPrerequisiteCase) {
 		requireAPISuccess(t, os.WriteFile(filepath.Join(tools, "gh"), []byte(body), 0700))
 	}
 	t.Setenv("PATH", tools)
-	command := LocalCommand{Operation: "ideation.start", ProjectID: project.ID, ExpectedVersion: 1, IdempotencyKey: "ideation", Payload: json.RawMessage(`{"fresh":true,"goal":"Explain exports"}`)}
-	_, startErr := server.ExecuteLocal(t.Context(), command)
-	operations, err := server.Store.List(t.Context(), "operations")
-	requireAPISuccess(t, err)
+	err = server.Engine.CheckIdeationPrerequisites(t.Context(), project)
 	if tc.wantError != "" {
-		assertIdeationPrerequisiteRejected(t, server, project.ID, tc.wantError, startErr, operations)
+		if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+			t.Fatalf("expected prerequisite %q: %v", tc.wantError, err)
+		}
 		return
 	}
-	requireAPISuccess(t, startErr)
-	if len(operations) != 1 {
-		t.Fatalf("expected one durable run, got %d", len(operations))
-	}
-	op, err := store.Decode[model.Operation](operations[0])
 	requireAPISuccess(t, err)
-	if op.Kind != "ideation" || op.Stage != "queued" || op.Subject != project.ID {
-		t.Fatalf("incorrect durable request: %+v", op)
-	}
-}
-
-func assertIdeationPrerequisiteRejected(t *testing.T, server *Server, projectID, wantError string, startErr error, operations []model.Record) {
-	t.Helper()
-	if startErr == nil || !strings.Contains(startErr.Error(), wantError) || len(operations) != 0 {
-		t.Fatalf("expected prerequisite %q before any queue write: %v, operations=%d", wantError, startErr, len(operations))
-	}
-	if _, err := server.Store.Get(t.Context(), "ideation_briefs", projectID); err != store.ErrNotFound {
-		t.Fatalf("rejected request persisted a brief: %v", err)
-	}
 }

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"whirlwind/internal/control"
+	"whirlwind/internal/model"
+	"whirlwind/internal/store"
 )
 
-func completeOnlineRecords(ctx context.Context, client *control.Client, snapshot control.Snapshot, kind string) (bool, error) {
+func completeOnlineRecords(ctx context.Context, data string, client *control.Client, snapshot control.Snapshot, kind string) (bool, error) {
 	started := false
 	var cursor int64
 	for {
@@ -17,6 +21,9 @@ func completeOnlineRecords(ctx context.Context, client *control.Client, snapshot
 		if err != nil {
 			if legacySettingsUnavailable(kind, cursor, err) {
 				return started, nil
+			}
+			if (kind == "verification" || kind == "execution_plans") && err.Error() == "inspection record exceeds safe local page size" {
+				return true, readLocalDashboardRecords(ctx, data, snapshot, kind)
 			}
 			return started, err
 		}
@@ -30,6 +37,23 @@ func completeOnlineRecords(ctx context.Context, client *control.Client, snapshot
 		}
 		cursor = page.NextCursor
 	}
+}
+
+// Large output or delivery diffs can exceed a socket page. Read those records
+// from the same SQLite index and keep the rest of the snapshot online.
+func readLocalDashboardRecords(ctx context.Context, data string, snapshot control.Snapshot, kind string) error {
+	reader, err := store.OpenReadOnly(store.StateDatabasePath(data))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Close() }()
+	records, err := reader.List(ctx, kind)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(records, func(a, b model.Record) int { return cmp.Compare(a.CreatedOrder, b.CreatedOrder) })
+	snapshot[kind] = records
+	return nil
 }
 
 func validateOnlineRecordPage(page control.RecordPage, kind string, cursor int64) error {

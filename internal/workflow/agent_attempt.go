@@ -85,6 +85,9 @@ func persistedAttemptStart(state model.Attempt) time.Time {
 
 func (a *agentAttempt) executionHooks() provider.Hooks {
 	hooks := provider.Hooks{Questions: a.questions, Event: a.event, Permission: a.permission, RunCheck: a.runCheck}
+	if a.input.Role == "code" {
+		hooks.SaveCodingQlty = a.saveCodingQlty
+	}
 	if a.input.Role == "finalizer" && a.input.Purpose == "local_finalization" {
 		hooks.FinalizeDelivery = a.finalizeDelivery
 	}

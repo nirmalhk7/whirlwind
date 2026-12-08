@@ -82,6 +82,49 @@ func TestDashboardRendersInboxPane(t *testing.T) {
 	}
 }
 
+func TestInboxShowsIdeaIDOnProposalAndAgentNotice(t *testing.T) {
+	d := New()
+	screen := dashboardScreen(t, d)
+	const ideaID = "idea_native_share"
+	d.Present(control.Snapshot{
+		"projects": {record("p", model.Project{ID: "p", Name: "Site"})},
+		"ideas": {record(ideaID, model.Idea{
+			ID: ideaID, ProjectID: "p", Title: "Native sharing", Direction: "expand", DecisionStatus: "approved",
+		})},
+		"execution_plans": {record("plan", model.ExecutionPlan{
+			ID: "plan", IdeaID: ideaID, ProjectID: "p", Stage: "repair",
+		})},
+		"inbox": {record("notice", model.Notification{
+			ID: "notice", TaskID: "plan", Kind: "permission", Role: "review", Message: "Reviewer needs permission",
+		})},
+	})
+	d.ForceDraw()
+	frame := screenText(screen)
+	for _, title := range []string{"Native sharing", "Reviewer needs permission"} {
+		found := false
+		for _, line := range strings.Split(frame, "\n") {
+			if strings.Contains(line, title) && strings.Contains(line, ideaID) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("Inbox row for %q does not display %s", title, ideaID)
+		}
+	}
+}
+
+func TestSavedIdeaShowsGitHubSource(t *testing.T) {
+	const issueURL = "https://github.com/example/site/issues/42"
+	idea := model.Idea{ID: "idea_native_share", Evidence: []model.EvidenceRef{{
+		Kind: "integration", Ref: "app://github:42", URL: issueURL, Summary: "Add device sharing",
+	}}}
+	details := ideaDetails(idea)
+	if !strings.Contains(details, "GitHub") || !strings.Contains(details, issueURL) {
+		t.Fatalf("saved idea does not identify its GitHub issue: %s", details)
+	}
+}
+
 func TestInboxOrdersAcrossProjectsAndKeepsTheSelectedPlan(t *testing.T) {
 	d := New()
 	screen := dashboardScreen(t, d)

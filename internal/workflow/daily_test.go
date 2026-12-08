@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"whirlwind/internal/store"
 )
 
 const (
@@ -41,6 +43,42 @@ func TestScheduledIdeationRunsAlongsideSelectedWork(t *testing.T) {
 	requireWorkflowSuccess(t, err)
 	if f.fixture.generations == 0 || len(ideas) != 4 {
 		t.Fatalf("selected work blocked scheduled Ideation: provider calls=%d, saved ideas=%d", f.fixture.generations, len(ideas))
+	}
+}
+
+func TestScheduledIdeationWaitsForSetupWithoutConsumingOccurrence(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
+	e, ctx := f.engine, t.Context()
+	when := time.Date(2026, 11, 23, 16, 0, 0, 0, time.UTC)
+	schedule := IdeationSchedule{Cron: "CRON_TZ=UTC */5 * * * *"}
+	key := f.project.ID + ":" + dailyFixtureFirstLocalSlot
+	for _, status := range []string{"draft", "error"} {
+		setOnboardingProjectStatus(t, e, f.project, status)
+		e.runIdeationSchedule(ctx, schedule, when)
+		if f.fixture.generations != 0 {
+			t.Fatalf("project in %s reached the provider %d times", status, f.fixture.generations)
+		}
+		if _, err := e.Store.Get(ctx, "schedules", key); err != store.ErrNotFound {
+			t.Fatalf("blocked setup consumed the occurrence: %v", err)
+		}
+	}
+	setOnboardingProjectStatus(t, e, f.project, "approved")
+	for range 2 {
+		e.runIdeationSchedule(ctx, schedule, when)
+	}
+	if f.fixture.generations != 1 {
+		t.Fatalf("approved project generated %d times, want exactly one", f.fixture.generations)
+	}
+}
+
+func TestScheduledIdeationRejectsStaleReadyProject(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
+	stale := f.project
+	stale.Status = "approved"
+	setOnboardingProjectStatus(t, f.engine, f.project, "error")
+	requireWorkflowSuccess(t, f.engine.runScheduledIdeation(t.Context(), stale, "2026-11-24", stale.ID+":"+"2026-11-24"))
+	if f.fixture.generations != 0 {
+		t.Fatal("scheduled ideation launched using a project snapshot that predated setup failure")
 	}
 }
 
@@ -123,5 +161,31 @@ func TestCrontabDispatchDeduplicatesByOccurrence(t *testing.T) {
 		if !strings.Contains(string(record.Data), `"day":"2026-11-23"`) {
 			t.Fatalf("display date lost: %s", record.Data)
 		}
+	}
+}
+
+func TestScheduledIdeationAdmissionRejectsProjectChangedBeforeRunWrite(t *testing.T) {
+	f := prepareNoveltyTest(t, nil)
+	e := f.engine
+	ctx := context.WithValue(t.Context(), ideationScheduleSlotKey{}, time.Date(2026, 11, 23, 16, 0, 0, 0, time.UTC))
+	setOnboardingProjectStatus(t, e, f.project, "approved")
+	project, version, err := e.ideationProject(ctx, f.project.ID)
+	requireWorkflowSuccess(t, err)
+	setOnboardingProjectStatus(t, e, f.project, "error")
+	if _, _, err := e.ensureIdeationOperation(ctx, project, "2026-11-23", version); err != errIdeationSetupPending {
+		t.Fatalf("run admitted using stale project version: %v", err)
+	}
+	records, err := e.Store.List(ctx, "operations")
+	requireWorkflowSuccess(t, err)
+	if len(records) != 0 {
+		t.Fatal("rejected admission wrote an ideation operation")
+	}
+}
+
+func TestEveryMinuteCronSelectsCurrentMinute(t *testing.T) {
+	now := time.Date(2026, 12, 7, 8, 46, 46, 0, time.UTC)
+	slot, err := (IdeationSchedule{Cron: "CRON_TZ=UTC * * * * *"}).latestOccurrence(now)
+	if err != nil || !slot.Equal(now.Truncate(time.Minute)) {
+		t.Fatalf("latest occurrence: %v, %v", slot, err)
 	}
 }

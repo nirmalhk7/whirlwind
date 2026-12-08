@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
+
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -58,7 +60,7 @@ finally:
 func TestTerminalRunTailFollowsNewEventsWithoutDuplicates(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("WHIRLWIND_DATA_DIR", directory)
-	database, err := store.Open(filepath.Join(directory, "whirlwind.db"))
+	database, err := store.Open(filepath.Join(directory, store.StateDatabaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +86,12 @@ func TestTerminalRunTailFollowsNewEventsWithoutDuplicates(t *testing.T) {
 		_, err := database.Capture(ctx, "run", "output", tailPlainTextType, []byte(tailLastMarker), 100, false)
 		appended <- err
 	}()
-	d.showRunLogs(0)
+	tab := tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone)
+	d.input(tab)
+	d.input(tab)
+	d.input(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone))
 	if err := <-appended; err != nil {
-		t.Fatalf("initial terminal logs never became available: %v", err)
+		t.Fatalf("Enter did not show initial run logs: %v (%s)", err, d.status.GetText(true))
 	}
 	body, err := os.ReadFile(capture)
 	if err != nil {

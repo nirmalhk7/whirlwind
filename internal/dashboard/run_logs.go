@@ -3,7 +3,6 @@ package dashboard
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 
 	"github.com/rivo/tview"
 
@@ -24,7 +23,7 @@ func (d *Dashboard) showRunLogs(index int) {
 		return
 	}
 	var err error
-	if !d.Suspend(func() { err = followRunLogs(filepath.Join(d.dataDirectory, "whirlwind.db"), row.id) }) {
+	if !d.Suspend(func() { err = followRunLogs(store.StateDatabasePath(d.dataDirectory), row.id) }) {
 		err = fmt.Errorf("terminal cannot be suspended")
 	}
 	if err != nil {

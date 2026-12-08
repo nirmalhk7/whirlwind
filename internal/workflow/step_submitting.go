@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
-	"whirlwind/internal/store"
 )
 
 // publishing advances tasks saved with the publication stage to local delivery.
@@ -22,6 +20,9 @@ func (step *taskStep) publishing() (bool, error) {
 func (step *taskStep) submitting() (bool, error) {
 	if step.task.Delivery == nil {
 		return step.prepareLocalDelivery()
+	}
+	if step.task.Delivery.Stage == deliveryCleanupPending {
+		return step.completeDeliveryCleanup()
 	}
 	if _, accepted, err := step.acceptedDeliveryReport(); err != nil || !accepted {
 		if err != nil {
@@ -167,18 +168,5 @@ func (step *taskStep) finishLocalDelivery() (bool, error) {
 	if _, err := promoteReviewedSnapshot(step.ctx, delivery.OriginalWorktree, delivery.Worktree, delivery.Branch, delivery.Base, delivery.ReviewedCommit); err != nil {
 		return true, fmt.Errorf("finalizer changed the accepted candidate snapshot: %w", err)
 	}
-	delivery.Message = strings.TrimSpace(out.Text)
-	delivery.Stage = "complete"
-	delivery.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	step.task.LastAttemptID = out.AttemptID
-	step.task.Stage = "complete"
-	step.task.Error = ""
-	step.task.Wait = nil
-	step.task.Handoff.NextAction = "Review the local delivery branch and commit; decide whether to push it"
-	notice := model.Notification{ID: store.ID(), TaskID: step.task.ID, Kind: "delivery", Message: "Local delivery ready at " + delivery.Branch + " (" + delivery.ReviewedCommit + ")"}
-	err = step.Store.Write(step.ctx, []store.Change{
-		{Kind: "execution_plans", ID: step.task.ID, Value: step.task, Expected: step.record.Version},
-		{Kind: "inbox", ID: notice.ID, Value: notice},
-	}, nil)
-	return true, err
+	return step.saveDeliveryAndClean(delivery.ReviewedCommit, out.AttemptID)
 }

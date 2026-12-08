@@ -50,8 +50,13 @@ func TestCodingNativeACPDeliversExactVerifiedTree(t *testing.T) {
 		task, _ := localStoredTask(t, e, plan.ID)
 		if task.Stage == "complete" {
 			if task.Delivery == nil || task.ReviewedCommit != candidate.CandidateCommit || task.Delivery.Tree != candidate.CandidateTree ||
-				submissionGit(t, task.Delivery.Worktree, nativeCodingFixtureRevParse, nativeCodingFixtureHeadTree) != candidate.CandidateTree {
+				submissionGit(t, project.Path, nativeCodingFixtureRevParse, task.Delivery.Branch+"^{tree}") != candidate.CandidateTree {
 				t.Fatalf("review or delivery changed the verified tree: %+v", task.Delivery)
+			}
+			for _, path := range []string{task.Worktree, task.Delivery.Worktree} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("finalized plan left temporary worktree %s: %v", path, err)
+				}
 			}
 			return
 		}

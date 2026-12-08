@@ -150,7 +150,9 @@ func integrationDiscoveryFixture(t *testing.T) (*Engine, model.Project, *integra
 
 func TestIntegrationContextUsesOnlyConfiguredConnectionsAndScopes(t *testing.T) {
 	e, project, adapter := integrationDiscoveryFixture(t)
-	ctx, finish, err := e.ensureIdeationOperation(context.Background(), project, "2026-11-30")
+	record, err := e.Store.Get(t.Context(), "projects", project.ID)
+	requireWorkflowSuccess(t, err)
+	ctx, finish, err := e.ensureIdeationOperation(t.Context(), project, "2026-11-30", record.Version)
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { requireWorkflowSuccess(t, finish(nil)) })
 	requireWorkflowSuccess(t, e.pinIdeationRunIdentity(ctx, project))
@@ -258,6 +260,29 @@ func TestUnannotatedAuthorizedSourceIsNotSelected(t *testing.T) {
 	}
 	if adapter.input.Role != "" {
 		t.Fatalf("ACP agent received an unselected integration broker: %+v", adapter.input)
+	}
+}
+
+func TestOptionalGitHubSelectsOnlyAnAuthorizedConnection(t *testing.T) {
+	e, _, _ := integrationDiscoveryFixture(t)
+	e.integrationPromptSource = func(string) (string, error) { return "Check @GitHub? when connected.", nil }
+	ctx := context.Background()
+	if err := e.Store.Put(ctx, "workflow_config", "global", model.WorkflowConfig{ActiveMode: model.AgenticMode}, 1); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := e.promptSelectedIntegrationSources(ctx, "ideate")
+	if err != nil || len(sources) != 0 {
+		t.Fatalf("unconfigured GitHub prevented local ideation: %v, %v", sources, err)
+	}
+	config := model.WorkflowConfig{ActiveMode: model.AgenticMode, Integrations: model.IntegrationSettings{Sources: []model.IntegrationSource{
+		{Provider: "fake", Ref: "mcp://github", Scopes: []string{contextFixtureRepositoryScope}},
+	}}}
+	if err := e.Store.Put(ctx, "workflow_config", "global", config, 2); err != nil {
+		t.Fatal(err)
+	}
+	sources, err = e.promptSelectedIntegrationSources(ctx, "ideate")
+	if err != nil || len(sources) != 1 || sources[0].Ref != "mcp://github" {
+		t.Fatalf("configured GitHub was not selected: %v, %v", sources, err)
 	}
 }
 

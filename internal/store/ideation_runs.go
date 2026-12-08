@@ -4,28 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 
 	"whirlwind/internal/model"
 )
 
-// OriginalIdeationOperation returns the first durable event for an operation.
-// Older queued jobs can acquire an owner before they retry, so current owner
-// alone cannot establish how they were created.
-func (s *Store) OriginalIdeationOperation(ctx context.Context, id string) (model.Operation, error) {
-	var data []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT data FROM events WHERE kind='operations' AND resource_id=? ORDER BY id LIMIT 1", id).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return model.Operation{}, ErrNotFound
-	}
-	if err != nil {
-		return model.Operation{}, err
-	}
-	return Decode[model.Operation](model.Record{Data: data})
+// QueuedIdeationOperations lists requests created before ideation became scheduled only.
+func (s *Store) QueuedIdeationOperations(ctx context.Context) ([]model.Record, error) {
+	return s.listRecords(ctx, `SELECT r.rowid,r.id,r.version,r.data,r.updated_at
+		FROM ideation_runs i JOIN resources r ON r.kind='operations' AND r.id=i.run_id
+		WHERE i.status='queued' ORDER BY r.updated_at,r.id`)
 }
 
-// Operations retain their existing identity; this projection supports durable
-// intake independently from the optional periodic schedule.
+// Operations retain their existing identity in the ideation run projection.
 func syncIdeationRunTx(ctx context.Context, tx *sql.Tx, id string, data []byte) error {
 	var op model.Operation
 	if err := json.Unmarshal(data, &op); err != nil {

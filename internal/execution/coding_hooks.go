@@ -1,9 +1,12 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -30,51 +33,80 @@ func (execution agentHookExecution) runCodingChecks(ctx context.Context, phase s
 	if agent.ReadOnly {
 		return fmt.Errorf("%s requires a writable coding worktree", phase)
 	}
-	policy := model.SandboxPolicy{AllowedDomains: execution.policy.VerificationAllowedDomains}
-	if execution.policy.Sandbox != nil {
-		policy.ReadRoots = execution.policy.Sandbox.ReadRoots
-	}
-	profile, err := ForPolicy(agent.CWD, false, agent.PolicyHash, &policy)
-	if err != nil {
-		return err
-	}
-	profile.Launcher = agent.Launcher
-	profile.AllowedPaths = []string{"**"}
-	profile.ProtectedFiles = agent.ProtectedFiles
 	prepared, err := prepareAgentHookChecks(checks)
 	if err != nil {
 		return err
 	}
 	for i, check := range prepared {
-		checkProfile := profile
 		command := checks[i].Command
-		if len(command) > 1 && filepath.Base(command[0]) == "npm" && command[1] == "install" &&
-			!slices.Contains(profile.Domains, "registry.npmjs.org") {
-			checkProfile.Domains = append(slices.Clone(profile.Domains), "registry.npmjs.org")
+		var err error
+		if len(command) > 1 && filepath.Base(command[0]) == "qlty" && (command[1] == "check" || command[1] == "smells") {
+			err = execution.runCodingQlty(ctx, agent.CWD, phase, check)
+		} else {
+			err = runCodingCheck(ctx, agent.CWD, phase, check, nil)
 		}
-		if err := runCodingCheck(ctx, checkProfile, phase, check); err != nil {
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func runCodingCheck(ctx context.Context, profile Profile, phase string, check model.Check) error {
+func (execution agentHookExecution) runCodingQlty(ctx context.Context, cwd string, phase string, check model.Check) (result error) {
+	root, err := os.MkdirTemp("", "whirlwind-coding-qlty-")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.RemoveAll(root)) }()
+	snapshot := filepath.Join(root, "source")
+	if _, err := freezeHookSnapshot(ctx, cwd, snapshot); err != nil {
+		return fmt.Errorf("freeze %s Qlty source: %w", phase, err)
+	}
+	snapshot, err = filepath.EvalSymlinks(snapshot)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(check.Command, "--sarif") {
+		check.Command = append(slices.Clone(check.Command[:2]), append([]string{"--sarif"}, check.Command[2:]...)...)
+	}
+	home, temp := filepath.Join(root, "home"), filepath.Join(root, "tmp")
+	for _, dir := range []string{home, temp} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			return err
+		}
+	}
+	var sarif codingHookSARIF
+	runErr := runCodingCheck(ctx, snapshot, phase, check, &sarif, "HOME="+home, "TMPDIR="+temp)
+	if execution.saveQlty == nil {
+		return runErr
+	}
+	if sarif.data.Len() == 0 && runErr != nil {
+		return runErr
+	}
+	if err := execution.saveQlty(ctx, phase, check.Name, sarif.data.Bytes()); err != nil {
+		return fmt.Errorf("save %s Qlty findings: %w", phase, err)
+	}
+	return runErr
+}
+
+func runCodingCheck(ctx context.Context, cwd string, phase string, check model.Check, stdout io.Writer, runtimeEnv ...string) error {
 	timeout := 5 * time.Minute
 	if check.TimeoutSeconds > 0 {
 		timeout = time.Duration(check.TimeoutSeconds) * time.Second
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd, err := Command(checkCtx, check.Command, profile)
-	if err != nil {
-		return fmt.Errorf("%s check %q: %w", phase, check.Name, err)
-	}
+	cmd := process.Command(checkCtx, check.Command[0], check.Command[1:]...)
+	cmd.Dir = cwd
+	cmd.Env = append(filteredEnvironment(cmd.Env, Profile{}), runtimeEnv...)
 	for name, value := range check.Environment {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	var output codingHookOutput
 	cmd.Stdout, cmd.Stderr = &output, &output
+	if stdout != nil {
+		cmd.Stdout = stdout
+	}
 	if err := process.Run(cmd); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -84,12 +116,22 @@ func runCodingCheck(ctx context.Context, profile Profile, phase string, check mo
 			return &hookFailure{
 				event: phase,
 				diagnostics: fmt.Sprintf("%s (%s) in %s: %v\n%s", check.Name, strings.Join(check.Command, " "),
-					profile.CWD, errors.Join(checkCtx.Err(), err), strings.TrimSpace(output.text)),
+					cwd, errors.Join(checkCtx.Err(), err), strings.TrimSpace(output.text)),
 			}
 		}
 		return fmt.Errorf("%s check %q: %w", phase, check.Name, err)
 	}
 	return nil
+}
+
+type codingHookSARIF struct{ data bytes.Buffer }
+
+func (out *codingHookSARIF) Write(p []byte) (int, error) {
+	const limit = 16 << 20
+	if len(p) > limit-out.data.Len() {
+		return 0, errors.New("coding hook SARIF exceeds 16 MiB")
+	}
+	return out.data.Write(p)
 }
 
 type codingHookOutput struct{ text string }

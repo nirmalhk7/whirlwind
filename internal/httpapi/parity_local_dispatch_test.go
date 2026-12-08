@@ -10,40 +10,19 @@ import (
 	"whirlwind/internal/store"
 )
 
-func TestParityManualIdeationReturnsDurablyQueuedRunWithoutLaunchingACP(t *testing.T) {
+func TestManualIdeationCommandIsUnavailable(t *testing.T) {
 	s := setup(t)
-	ctx := context.Background()
-	if err := s.Store.Put(ctx, "projects", "p", model.Project{ID: "p", Name: "Project", Path: t.TempDir()}, 0); err != nil {
+	ctx := t.Context()
+	if err := s.Store.Put(ctx, "projects", "p", model.Project{ID: "p", Name: "Project", Path: t.TempDir(), Status: "approved"}, 0); err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.Store.Get(ctx, "projects", "p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := LocalCommand{Operation: "ideation.start", ProjectID: "p", ExpectedVersion: project.Version, IdempotencyKey: "manual", Payload: json.RawMessage(`{"fresh":true}`)}
-	raw, err := s.ExecuteLocal(ctx, command)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var response map[string]string
-	if err := json.Unmarshal(raw, &response); err != nil {
-		t.Fatal(err)
-	}
-	operation, err := s.Store.Get(ctx, "operations", response["operation_id"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, _ := store.Decode[model.Operation](operation)
-	if run.Kind != "ideation" || run.Stage != "queued" {
-		t.Fatalf("control request bypassed durable supervisor queue: %+v", run)
-	}
-	replay, err := s.ExecuteLocal(ctx, command)
-	if err != nil || string(replay) != string(raw) {
-		t.Fatalf("manual run idempotency lost: %v", err)
+	command := LocalCommand{Operation: "ideation.start", ProjectID: "p", ExpectedVersion: 1, IdempotencyKey: "manual", Payload: json.RawMessage(`{"fresh":true}`)}
+	if _, err := s.ExecuteLocal(ctx, command); err == nil {
+		t.Error("manual ideation command was accepted")
 	}
 	records, err := s.Store.List(ctx, "operations")
-	if err != nil || len(records) != 1 {
-		t.Fatalf("manual replay queued another run: %d %v", len(records), err)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("manual ideation created operations: %d %v", len(records), err)
 	}
 }
 

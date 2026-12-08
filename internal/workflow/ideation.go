@@ -12,6 +12,40 @@ import (
 
 const ideationPrefix = "ideation:"
 
+var errIdeationSetupPending = errors.New("project setup must be ready before ideation")
+
+func ideationSetupReady(p model.Project) bool {
+	if p.Paused {
+		return false
+	}
+	switch p.Status {
+	case "approved", "complete":
+		return true
+	case "":
+		return !p.ManagedPolicy
+	default:
+		return false
+	}
+}
+
+func (e *Engine) ideationProject(ctx context.Context, id string) (model.Project, int, error) {
+	record, err := e.Store.Get(ctx, "projects", id)
+	if err != nil {
+		return model.Project{}, 0, err
+	}
+	project, err := store.Decode[model.Project](record)
+	if err != nil {
+		return model.Project{}, 0, err
+	}
+	if !ideationSetupReady(project) {
+		return model.Project{}, 0, errIdeationSetupPending
+	}
+	if project.ManagedPolicy {
+		project.Policy, err = e.projectPolicy(ctx, project)
+	}
+	return project, record.Version, err
+}
+
 func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resultErr error) {
 	ctx, release, err := e.projectRunnerContext(ctx, p.ID)
 	if err != nil {
@@ -28,17 +62,19 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = withIdeationHistoryBudget(ctx, e.settings(ctx).Ideation)
-	// Recheck after acquiring the lease: a scheduled project may have been unregistered.
-	if _, err := e.Project(ctx, p.ID); err != nil {
+	// Recheck setup after acquiring the generation lease.
+	current, version, err := e.ideationProject(ctx, p.ID)
+	if err != nil {
 		return err
 	}
+	p = current
 	if err := e.Store.CheckIdeationDraftLimit(ctx, p.ID); err != nil {
 		return err
 	}
 	if err := e.CheckIdeationPrerequisites(ctx, p); err != nil {
 		return err
 	}
-	ctx, finish, err := e.ensureIdeationOperation(ctx, p, day)
+	ctx, finish, err := e.ensureIdeationOperation(ctx, p, day, version)
 	if err != nil {
 		return err
 	}
@@ -55,27 +91,6 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 		return err
 	}
 	return e.resolveProjectNotices(ctx, p, "ideation")
-}
-
-func (e *Engine) IdeateWhenAvailable(ctx context.Context, p model.Project, day string) error {
-	ctx, release, err := e.projectRunnerContext(ctx, p.ID)
-	if err != nil {
-		return err
-	}
-	defer release()
-	for {
-		err := e.Ideate(ctx, p, day)
-		if !errors.Is(err, store.ErrLeased) {
-			return err
-		}
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
 }
 
 func (e *Engine) previousDirections(ctx context.Context, project string, terms ...string) ([]model.Direction, error) {

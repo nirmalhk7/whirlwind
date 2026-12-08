@@ -69,6 +69,7 @@ type Permission struct {
 }
 
 type Hooks struct {
+	SaveCodingQlty   func(context.Context, string, string, []byte) error
 	FinalizeDelivery func(context.Context) (FinalizationResult, error)
 	RunCheck         func(context.Context, string) (CheckResult, error)
 	Questions        func(context.Context, []model.Question) (map[string]string, error)

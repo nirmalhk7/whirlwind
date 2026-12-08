@@ -22,6 +22,7 @@ import (
 // JobManifest is trusted input from the local supervisor or an offline check
 // operator. It has no store handle or authority to change workflow state.
 type JobManifest struct {
+	HostQlty           bool                   `json:"host_qlty,omitempty"`
 	Purpose            string                 `json:"purpose,omitempty"`
 	ProjectID          string                 `json:"project_id,omitempty"`
 	OperationID        string                 `json:"operation_id,omitempty"`
@@ -170,7 +171,7 @@ func (m JobManifest) validateSnapshotPaths() error {
 		return errors.New("verification requires absolute repository, staging, and launcher paths")
 	}
 	for _, command := range m.Commands {
-		if !command.ProjectDirectory && m.OfflineDockerImage == "" && !filepath.IsAbs(m.Launcher) {
+		if !command.ProjectDirectory && !m.runsQltyDirectly(command) && m.OfflineDockerImage == "" && !filepath.IsAbs(m.Launcher) {
 			return errors.New("verification requires absolute repository, staging, and launcher paths")
 		}
 	}

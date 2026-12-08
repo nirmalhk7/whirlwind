@@ -21,6 +21,7 @@ func (d *Dashboard) openTaskDetails(index int) {
 	d.taskView = true
 	d.inspectTaskRecovery(d.planRows[index].ID)
 	d.selectPlan(index, "", "", 0)
+	d.detail.ScrollToBeginning()
 	d.detail.SetTitle(d.taskDetailsTitle(d.planRows[index]))
 	d.modal = d.detail
 	d.SetRoot(d.detail, true).SetFocus(d.detail)
@@ -34,6 +35,11 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	d.planID = plan.ID
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s\n\nState: %s | Plan version: %d\nDelivery branch: %s\nWorktree: %s\nReviewed commit: %s\nStored plan score (raw; not acceptance evidence): %g\n\n", planTitle(plan), plan.Stage, plan.PlanVersion, plan.Branch, plan.Worktree, plan.ReviewedCommit, plan.Score)
+	if project := d.projectIndex(plan.ProjectID); hasCompletedDelivery(plan) && project >= 0 {
+		if command := plan.Delivery.CheckoutCommand(d.projectRows[project].Path); command != "" {
+			fmt.Fprintf(&text, "Checkout command\n%s\n\n", command)
+		}
+	}
 	if plan.PlanDocument != nil {
 		fmt.Fprintf(&text, "Plan document: %s\nApproved document hash: %s\n", plan.PlanDocument.Path, plan.PlanDocument.ApprovedHash)
 	}

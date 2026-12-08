@@ -8,8 +8,51 @@ import (
 	"strings"
 	"testing"
 
+	"whirlwind/internal/model"
 	"whirlwind/internal/process"
 )
+
+func TestWhirlwindCodingHooksRunDirectlyAndDiscardQltyFiles(t *testing.T) {
+	t.Setenv("WHIRLWIND_NONO_CLI", filepath.Join(t.TempDir(), "nonexistent-nono"))
+	hostHome := t.TempDir()
+	t.Setenv("HOME", hostHome)
+	cwd := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=Fixture", "-c", "user.email=fixture@example.org", "commit", "--allow-empty", "-qm", "initial"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = cwd
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("prepare Git fixture: %v: %s", err, output)
+		}
+	}
+	executable := filepath.Join(t.TempDir(), "qlty")
+	script := "#!/bin/sh\nmkdir -p .qlty \"$HOME/.qlty\" && touch .qlty/generated.tmp \"$HOME/.qlty/generated.tmp\"\nprintf '%s\\n' '{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"qlty\"}},\"results\":[]}]}'\n"
+	if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := ForPolicy(cwd, false, "fixture", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := agentHookExecution{profile: profile}
+	for _, phase := range []string{"pre_coding", "post_coding"} {
+		checks := []model.Check{
+			{Name: "script", Command: []string{"/usr/bin/touch", phase}},
+			{Name: "quality", Command: []string{executable, "check"}},
+		}
+		if err := execution.runCodingChecks(t.Context(), phase, checks); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(cwd, phase)); err != nil {
+			t.Fatalf("%s script did not run in the shared worktree: %v", phase, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".qlty", "generated.tmp")); !os.IsNotExist(err) {
+		t.Errorf("Qlty-generated file remains in coding worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(hostHome, ".qlty", "generated.tmp")); !os.IsNotExist(err) {
+		t.Errorf("Qlty-generated file remains in host home: %v", err)
+	}
+}
 
 // A stale OpenShell default or host-direct fallback breaks this real launch.
 func TestDefaultNonoCommandRunsWithoutOpenShell(t *testing.T) {

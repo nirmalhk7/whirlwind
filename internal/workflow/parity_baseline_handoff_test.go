@@ -44,12 +44,16 @@ func TestParityQltyBaselineAdvisoryReachesReviewerWithoutRewritingRawResults(t *
 	record, err := e.Store.Get(ctx, "verification", plan.VerificationID)
 	requireWorkflowSuccess(t, err)
 	var saved struct {
-		Raw    verification.JobReport `json:"runner_report"`
-		Report verification.Report    `json:"report"`
+		Manifest verification.JobManifest `json:"runner_manifest"`
+		Raw      verification.JobReport   `json:"runner_report"`
+		Report   verification.Report      `json:"report"`
 	}
 	requireWorkflowSuccess(t, json.Unmarshal(record.Data, &saved))
 	if saved.Raw.Passed || saved.Raw.Results[1].Status != "fail" || !saved.Report.Passed {
 		t.Fatalf("raw/qualified outcomes lost: %+v", saved)
+	}
+	if saved.Raw.Results[1].Runtime.Kind != "host" || saved.Raw.Results[0].Runtime.Kind != "nono" {
+		t.Fatal("expected supervisor Qlty on host and ordinary check in nono")
 	}
 	step := taskStep{Engine: e, ctx: ctx, task: plan, project: project}
 	if err := step.validateReviewRunnerReport(head); err != nil {
@@ -59,6 +63,10 @@ func TestParityQltyBaselineAdvisoryReachesReviewerWithoutRewritingRawResults(t *
 	proof := runtimeProofInput{task: plan, provenance: provenance, check: project.Policy.Checks[1], result: saved.Report.Results[1]}
 	if err := e.validateStandaloneCheckProof(ctx, proof); err != nil {
 		t.Fatalf("qualified proof rejected: %v", err)
+	}
+	saved.Raw.Results[0].Runtime = saved.Raw.Results[1].Runtime
+	if _, err := completeRunnerStreams(saved.Manifest, saved.Raw); err == nil {
+		t.Fatal("ordinary check accepted with host execution evidence")
 	}
 	proof.result.Output = strings.ReplaceAll(proof.result.Output, "Existing finding", "Forged accepted finding")
 	if err := e.validateStandaloneCheckProof(ctx, proof); err == nil {

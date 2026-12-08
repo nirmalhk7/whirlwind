@@ -59,10 +59,9 @@ func testDeliverySnapshotRecovery(t *testing.T, checkpointFailure bool) {
 		paused.Delivery == nil || paused.Delivery.Stage != "prepared" || paused.PlanDocument.ApprovedHash != approved.PlanDocument.ApprovedHash {
 		t.Fatalf("expected recoverable prepared delivery after %q, got %+v", wantError, paused)
 	}
-	var worktrees, reflog string
+	var reflog string
 	if checkpointFailure {
 		assertDeliverySnapshot(t, project.Path, delivery.Worktree, ref, approved.ReviewedCommit, delivery.Tree)
-		worktrees = submissionGit(t, project.Path, "worktree", "list", "--porcelain")
 		reflog = submissionGit(t, project.Path, "reflog", "show", "--format=%H", ref)
 		if reflog != approved.ReviewedCommit {
 			t.Fatalf("expected one publication of the accepted commit, got reflog %q", reflog)
@@ -81,11 +80,12 @@ func testDeliverySnapshotRecovery(t *testing.T, checkpointFailure bool) {
 	assertPortableReviewAccepted(t, ctx, engine, approved)
 	requireWorkflowSuccess(t, engine.SetPlanPaused(ctx, approved.ID, version, false))
 	assertCompletedPortableDelivery(t, ctx, engine, approved)
-	assertDeliverySnapshot(t, project.Path, delivery.Worktree, ref, approved.ReviewedCommit, delivery.Tree)
+	if got := submissionGit(t, project.Path, gitRevParseCommand, ref+"^{tree}"); got != delivery.Tree {
+		t.Fatalf("recovered branch has tree %q, want %q", got, delivery.Tree)
+	}
 	assertOneDeliveryNoticeEach(t, ctx, engine, approved.ID)
-	if checkpointFailure && (worktrees != submissionGit(t, project.Path, "worktree", "list", "--porcelain") ||
-		reflog != submissionGit(t, project.Path, "reflog", "show", "--format=%H", ref)) {
-		t.Fatal("recovery rewrote the delivery ref or registered another worktree")
+	if checkpointFailure && reflog != submissionGit(t, project.Path, "reflog", "show", "--format=%H", ref) {
+		t.Fatal("recovery rewrote the delivery ref")
 	}
 }
 

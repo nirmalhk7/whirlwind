@@ -31,9 +31,7 @@ func prepareUnitCheckpointFixture(t *testing.T, ctx context.Context) (*Engine, m
 	e, task, project, ready := approvedUnitCheckpointFixture(t)
 	project.Policy.RunTimeoutSeconds = 60
 	e.Adapter = func(model.Provider) provider.Adapter { return unitAgent{} }
-	if err := e.prepareWorkspace(ctx, project, &task); err != nil {
-		t.Fatal(err)
-	}
+	prepareLegacyWorkspaceFixture(t, e, project, &task)
 	if err := e.runUnits(ctx, project, &task, ready); err != nil {
 		t.Fatalf("create durable unit checkpoints: %v", err)
 	}

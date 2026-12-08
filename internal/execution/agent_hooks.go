@@ -37,8 +37,9 @@ func RunAgentHooks[T any](
 	ctx context.Context, profile Profile, projectPolicy model.Policy, hooks, codingHooks model.AgentHookChecks,
 	round func(context.Context, string) (T, func(context.Context) error, error),
 	observe func(event string, err error),
+	saveQlty func(context.Context, string, string, []byte) error,
 ) (result T, err error) {
-	hookExecution := agentHookExecution{profile: profile, policy: projectPolicy, observe: observe}
+	hookExecution := agentHookExecution{profile: profile, policy: projectPolicy, observe: observe, saveQlty: saveQlty}
 	if !IsNonoLauncher(profile.Launcher) {
 		return result, fmt.Errorf("%w: agent lifecycle hooks require native nono", ErrSandbox)
 	}
@@ -73,9 +74,10 @@ func RunAgentHooks[T any](
 }
 
 type agentHookExecution struct {
-	profile Profile
-	policy  model.Policy
-	observe func(string, error)
+	profile  Profile
+	policy   model.Policy
+	observe  func(string, error)
+	saveQlty func(context.Context, string, string, []byte) error
 }
 
 func (execution agentHookExecution) run(ctx context.Context, event string, checks []model.Check) error {

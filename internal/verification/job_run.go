@@ -157,13 +157,18 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	var quality jobQltyEvidence
 	var out, diagnostics capped
 	setupInstall := r.manifest.isQltySetupInstall(command)
+	directQlty := r.manifest.runsQltyDirectly(command)
 	if command.ProjectDirectory {
 		err = r.root.MkdirAll("runner-home", 0700)
 		if err == nil {
-			result.Runtime, err = executeProjectCheck(run, stage, command, &out, &diagnostics)
+			result.Runtime, err = executeProjectCheck(run, stage, "", command, &out, &diagnostics)
 		}
 	} else {
-		profile, err = r.prepareCommandRuntime(run, stage, command)
+		if directQlty {
+			profile, err = r.prepareHostQltyRuntime(run, stage, command)
+		} else {
+			profile, err = r.prepareCommandRuntime(run, stage, command)
+		}
 		if setupInstall || isQltyCheckCommand(command.Command) {
 			if r.manifest.Quality == nil {
 				return result, errors.New("verification with Qlty requires frozen external quality configuration")
@@ -173,7 +178,11 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 			}
 		}
 		if err == nil {
-			profile, err = executeJobProcess(run, stage, command, profile, &out, &diagnostics)
+			if directQlty {
+				result.Runtime, err = executeProjectCheck(run, stage, profile.RuntimeDir, command, &out, &diagnostics)
+			} else {
+				profile, err = executeJobProcess(run, stage, command, profile, &out, &diagnostics)
+			}
 		}
 	}
 	classifyJobCommand(&result, run, err, profile, diagnostics)
@@ -201,7 +210,7 @@ func (r *jobRunner) executeCommand(ctx context.Context, stage string, index int,
 	return result, nil
 }
 
-func executeProjectCheck(ctx context.Context, directory string, command JobCommand, stdout, stderr *capped) (RuntimeIdentity, error) {
+func executeProjectCheck(ctx context.Context, directory, runtimeDir string, command JobCommand, stdout, stderr *capped) (RuntimeIdentity, error) {
 	runtime := RuntimeIdentity{Kind: "host", Workspace: directory}
 	args, err := resolveJobCommand(directory, command)
 	if err != nil {
@@ -209,6 +218,10 @@ func executeProjectCheck(ctx context.Context, directory string, command JobComma
 	}
 	child := process.Command(ctx, args[0], args[1:]...)
 	child.Dir, child.Stdout, child.Stderr = directory, stdout, stderr
+	if runtimeDir != "" {
+		child.Env = verificationRunnerEnvironment(runtimeDir, child.Env)
+		child.Env = append(child.Env, "HOME="+filepath.Join(runtimeDir, "home"), "TMPDIR="+filepath.Join(runtimeDir, "tmp"))
+	}
 	for key, value := range command.Environment {
 		child.Env = append(child.Env, key+"="+value)
 	}
@@ -221,6 +234,33 @@ func executeProjectCheck(ctx context.Context, directory string, command JobComma
 		runtime.CleanupVerified = true
 	}
 	return runtime, err
+}
+
+func (r *jobRunner) prepareHostQltyRuntime(ctx context.Context, stage string, command JobCommand) (execution.Profile, error) {
+	profile := execution.Profile{CWD: stage, RuntimeDir: filepath.Join(r.root.Name(), "runtime", command.Name)}
+	for _, dir := range []string{"home", "tmp"} {
+		if err := r.root.MkdirAll(filepath.Join("runtime", command.Name, dir), 0700); err != nil {
+			return profile, err
+		}
+	}
+	if r.manifest.isQltySetupInstall(command) || isQltyCheckCommand(command.Command) {
+		if r.manifest.Quality == nil {
+			return profile, errors.New("verification with Qlty requires frozen external quality configuration")
+		}
+		if err := r.prepareQltyRuntime(ctx, stage, &profile); err != nil {
+			return profile, err
+		}
+	}
+	return profile, nil
+}
+
+func (r *jobRunner) executeQltyProbe(ctx context.Context, stage string, command, probe JobCommand, profile execution.Profile, output, diagnostics *capped) error {
+	if r.manifest.runsQltyDirectly(command) {
+		_, err := executeProjectCheck(ctx, stage, profile.RuntimeDir, probe, output, diagnostics)
+		return err
+	}
+	_, err := executeJobProcess(ctx, stage, probe, profile, output, diagnostics)
+	return err
 }
 
 func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, command JobCommand) (execution.Profile, error) {
@@ -350,7 +390,7 @@ func (r *jobRunner) preflightQlty(ctx context.Context, stage string, command Job
 	if err == nil && r.manifest.isQltySetupInstall(command) {
 		probe := JobCommand{Command: []string{command.Command[0], "--version"}}
 		var output, diagnostics capped
-		if _, err = executeJobProcess(ctx, stage, probe, profile, &output, &diagnostics); err == nil {
+		if err = r.executeQltyProbe(ctx, stage, command, probe, profile, &output, &diagnostics); err == nil {
 			var ok bool
 			evidence.version, ok = strings.CutPrefix(strings.TrimSpace(output.String()), "qlty ")
 			if !ok || evidence.version == "" || strings.ContainsAny(evidence.version, "\x00\r\n") {
@@ -377,7 +417,7 @@ func (r *jobRunner) qualifyQltyCatalog(ctx context.Context, stage string, comman
 		TimeoutSeconds: min(command.TimeoutSeconds, 60),
 	}
 	var output, diagnostics capped
-	if _, err := executeJobProcess(ctx, stage, probe, profile, &output, &diagnostics); err != nil {
+	if err := r.executeQltyProbe(ctx, stage, command, probe, profile, &output, &diagnostics); err != nil {
 		return "", fmt.Errorf("preflight check for the Qlty plugin catalog failed: %w", err)
 	}
 	const mismatch = "effective Qlty plugin catalog differs from approved identity; rerun project setup and approval"

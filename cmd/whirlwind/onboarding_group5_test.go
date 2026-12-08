@@ -15,7 +15,7 @@ import (
 	"whirlwind/internal/store"
 )
 
-func TestManualIdeationWaitsForActiveGeneration(t *testing.T) {
+func TestCronDoesNotConsumeOccurrenceWhileGenerationIsLeased(t *testing.T) {
 	f := newOnboardingFixture(t, "codex")
 	var record model.Record
 	if err := json.Unmarshal(f.request(t, "POST", onboardingProjectsPath, map[string]string{"name": "Fixture", "path": f.repo}, 201), &record); err != nil {
@@ -30,27 +30,18 @@ func TestManualIdeationWaitsForActiveGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var queued struct {
-		ID string `json:"operation_id"`
-	}
-	if err := json.Unmarshal(f.request(t, "POST", "/projects/"+project.ID+"/ideation", map[string]any{}, 202), &queued); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(100 * time.Millisecond)
-	operation, err := f.server.Store.Get(f.ctx, "operations", queued.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var status struct {
-		Stage string `json:"stage"`
-	}
-	if err := json.Unmarshal(operation.Data, &status); err != nil || status.Stage != "running" {
-		t.Fatalf("manual generation did not wait: %s %v", operation.Data, err)
+	f.enableIdeationCron(t)
+	f.server.Engine.Daily(f.ctx)
+	for _, kind := range []string{"operations", "schedules"} {
+		records, err := f.server.Store.List(f.ctx, kind)
+		if err != nil || len(records) != 0 {
+			t.Fatalf("active generation lease caused cron to write %s: %d, %v", kind, len(records), err)
+		}
 	}
 	if err := f.server.Store.Release(f.ctx, key, "scheduled", lease.Fence); err != nil {
 		t.Fatal(err)
 	}
-	waitOnboardingOperation(t, f, queued.ID)
+	f.verifyIdeation(t, project, "codex")
 }
 
 func removeOnboardingPolicy(t *testing.T, f onboardingFixture) {

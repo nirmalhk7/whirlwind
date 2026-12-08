@@ -29,7 +29,6 @@ func TestRequestContracts(t *testing.T) {
 		{method: "GET", path: "/api/v1/execution_plans/missing", status: 404, errorCode: "not_found"},
 		{method: "POST", path: "/api/v1/execution_plans/missing/unknown", status: 428, errorCode: "precondition_required"},
 		{method: "POST", path: "/api/v1/execution_plans/missing/unknown", version: "1", status: 404, errorCode: "not_found"},
-		{method: "POST", path: "/api/v1/projects//ideation", body: `{}`, status: 422, errorCode: "invalid_input"},
 		{method: "POST", path: "/api/v1/questions/cancelled/answers", body: `{"answers":{}}`, version: "99", status: 409, errorCode: "invalid_stage"},
 		{method: "PATCH", path: "/api/v1/inbox/missing", version: "1", status: 404, errorCode: "not_found"},
 	}

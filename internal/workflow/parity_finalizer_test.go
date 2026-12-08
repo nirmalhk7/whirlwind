@@ -151,9 +151,8 @@ func TestParityFinalizerReadsLargeAcceptedDiffFromItsWorktree(t *testing.T) {
 	}
 	for _, required := range []string{
 		want, plan.Plan.Specification, delivery.VerificationID,
-		"Return only the following checkout options",
+		"Return only the following Bash checkout command",
 		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
-		"cd '" + delivery.Worktree + "'",
 	} {
 		if !strings.Contains(input.Prompt, required) {
 			t.Fatalf("Finalizer prompt omitted %q", required)
@@ -203,6 +202,13 @@ func runNativeFinalizerPeer(ctx context.Context, input provider.Input) error {
 
 func TestParityFinalizerScopedOperationPublishesAcceptedTreeIdempotently(t *testing.T) {
 	e, plan, project, _ := acceptedParityDeliveryFixture(t)
+	ownedSnapshot := strings.Repeat("a", 64)
+	unrelatedSnapshot := strings.Repeat("b", 64)
+	snapshots := filepath.Join(e.Root, "check-snapshots")
+	for name, owner := range map[string]string{ownedSnapshot: plan.ID, unrelatedSnapshot: "unrelated-plan"} {
+		requireWorkflowSuccess(t, os.MkdirAll(filepath.Join(snapshots, name), 0700))
+		requireWorkflowSuccess(t, e.Store.Put(t.Context(), "coding_check_snapshots", name, owner, 0))
+	}
 	var delivered provider.FinalizationResult
 	e.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(ctx context.Context, in provider.Input, h provider.Hooks) (provider.Output, error) {
@@ -220,6 +226,19 @@ func TestParityFinalizerScopedOperationPublishesAcceptedTreeIdempotently(t *test
 	saved, _ := localStoredTask(t, e, plan.ID)
 	if saved.Stage != "complete" || delivered.Commit == "" || delivered.Branch == "" {
 		t.Fatalf("trusted operation did not complete: %+v %+v", saved.Delivery, delivered)
+	}
+	wantReport := "git -C '" + project.Path + "' switch -- '" + delivered.Branch + "'"
+	if saved.Delivery.Message != wantReport {
+		t.Errorf("delivery report = %q, want exact checkout command %q", saved.Delivery.Message, wantReport)
+	}
+	if _, err := os.Stat(saved.Delivery.Worktree); !os.IsNotExist(err) {
+		t.Errorf("temporary delivery worktree survived successful finalization: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(snapshots, ownedSnapshot)); !os.IsNotExist(err) {
+		t.Errorf("finished plan snapshot survived successful finalization: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(snapshots, unrelatedSnapshot)); err != nil {
+		t.Errorf("unrelated plan snapshot was removed: %v", err)
 	}
 	if !strings.HasPrefix(delivered.Branch, "codex/delivery/plan-") {
 		t.Fatalf("new delivery branch retains obsolete task terminology: %s", delivered.Branch)

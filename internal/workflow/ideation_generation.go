@@ -94,7 +94,6 @@ func (e *Engine) notifyGeneratedDirections(ctx context.Context, project model.Pr
 	return e.Store.Notify(ctx, "", "ideas_ready", message)
 }
 
-// IdeateWhenAvailable queues a manual run behind active generation for this project.
 func (e *Engine) generateDirections(ctx context.Context, p model.Project, prompt string, previous []model.Direction, snapshot discoverySnapshot) ([]model.Direction, error) {
 	var err error
 	ctx, err = e.withDurableIdeationHistoryBudget(ctx, p.ID)
@@ -315,9 +314,11 @@ func reservedDirectionsOnly(directions []model.Direction, pending map[string]str
 func (request directionGenerationRequest) bindGeneratedDirections(directions []model.Direction) {
 	for n := range directions {
 		directions[n].ProjectID = request.project.ID
-		if id := request.candidateIDs[directions[n].Category]; id != "" {
-			directions[n].ID = id
+		id := request.candidateIDs[directions[n].Category]
+		if id == "" {
+			id = model.NewIdeaID()
 		}
+		directions[n].ID = id
 	}
 }
 

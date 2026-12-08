@@ -1,26 +1,47 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
+	"whirlwind/internal/workflow"
 )
 
 func (f onboardingFixture) verifyIdeation(t *testing.T, project model.Project, chosen string) {
 	t.Helper()
-	var queued struct {
-		ID string `json:"operation_id"`
+	f.enableIdeationCron(t)
+	f.server.Engine.Daily(f.ctx)
+	runs, err := f.server.Store.List(f.ctx, "operations")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(f.request(t, "POST", "/projects/"+project.ID+"/ideation", map[string]any{}, 202), &queued); err != nil || queued.ID == "" {
-		t.Fatalf("ideation was not queued: %+v, %v", queued, err)
+	var complete bool
+	for _, record := range runs {
+		op, err := store.Decode[model.Operation](record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if op.Kind == "ideation" && op.Subject == project.ID {
+			if op.Stage != "complete" {
+				t.Fatalf("cron ideation ended in %s: %s", op.Stage, op.Error)
+			}
+			complete = true
+		}
 	}
-	waitOnboardingOperation(t, f, queued.ID)
+	if !complete {
+		records, err := f.server.Store.List(f.ctx, "schedules")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range records {
+			t.Logf("schedule %s: %s", record.ID, record.Data)
+		}
+		t.Fatalf("cron wrote no completed ideation run for project %s (setup %q)", project.ID, project.Status)
+	}
 	var directions []model.Record
 	if err := json.Unmarshal(f.request(t, "GET", "/directions", nil, 200), &directions); err != nil || len(directions) != 4 {
 		t.Fatalf("agent reply not applied: %d directions, %v", len(directions), err)
@@ -42,60 +63,21 @@ func (f onboardingFixture) verifyIdeation(t *testing.T, project model.Project, c
 	}
 }
 
-func waitOnboardingOperation(t *testing.T, f onboardingFixture, id string) {
+func (f onboardingFixture) enableIdeationCron(t *testing.T) {
 	t.Helper()
-	startup, cancelStartup := context.WithTimeout(f.ctx, time.Minute)
-	defer cancelStartup()
-	ctx := startup
-	phase := "waiting for ACP session readiness"
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		record, err := f.server.Store.Get(ctx, "operations", id)
-		if err != nil {
-			t.Fatalf("onboarding ideation %s (%s): read operation: %v", id, phase, err)
-		}
-		var operation struct{ Stage, Error string }
-		if err := json.Unmarshal(record.Data, &operation); err != nil {
-			t.Fatal(err)
-		}
-		if operation.Stage == "complete" {
-			return
-		}
-		if operation.Stage == "failed" {
-			t.Fatalf("onboarding ideation %s (%s): %s", id, phase, operation.Error)
-		}
-		if ctx == startup && onboardingSessionReady(t, ctx, f.server.Store, id) {
-			var cancelCompletion context.CancelFunc
-			ctx, cancelCompletion = context.WithTimeout(f.ctx, 30*time.Second)
-			defer cancelCompletion()
-			cancelStartup()
-			phase = "waiting for ideation completion after ACP session readiness"
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("onboarding ideation %s (%s): %v", id, phase, ctx.Err())
-		case <-ticker.C:
-		}
+	record, err := f.server.Store.Get(f.ctx, "settings", "global")
+	if err != nil && err != store.ErrNotFound {
+		t.Fatal(err)
 	}
-}
+	settings := workflow.DefaultSettings()
+	if err == nil {
+		mustSeedTerminal(t, json.Unmarshal(record.Data, &settings))
+	}
+	settings.Ideation.Cron = "CRON_TZ=UTC * * * * *"
+	if err := f.server.Store.Put(f.ctx, "settings", "global", settings, record.Version); err != nil {
+		t.Fatal(err)
+	}
 
-func onboardingSessionReady(t *testing.T, ctx context.Context, s *store.Store, id string) bool {
-	t.Helper()
-	records, err := s.List(ctx, "sessions")
-	if err != nil {
-		t.Fatalf("onboarding ideation %s: read ACP readiness: %v", id, err)
-	}
-	for _, record := range records {
-		attempt, err := store.Decode[model.Attempt](record)
-		if err != nil {
-			t.Fatalf("onboarding ideation %s: decode ACP readiness: %v", id, err)
-		}
-		if attempt.OperationID == id && attempt.SessionID == onboardingSessionID {
-			return true
-		}
-	}
-	return false
 }
 
 func TestGoOnboardingRejectsInvalidSetup(t *testing.T) {

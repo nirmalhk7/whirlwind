@@ -72,6 +72,57 @@ func TestAgentReceivesOnlyItsHooksFromGlobalSettings(t *testing.T) {
 	}
 }
 
+func TestCodingHookStoresOnlyQltyFindingsAndLocations(t *testing.T) {
+	e, task, _ := testEngine(t)
+	ctx := t.Context()
+	attempt := &agentAttempt{agentRun: &agentRun{Engine: e, task: task,
+		project: model.Project{ID: task.ProjectID}, input: provider.Input{Role: "code"}}, id: "coding-attempt"}
+	sarif := []byte(`{
+		"version":"2.1.0",
+		"runs":[{
+			"tool":{"driver":{"name":"Qlty","version":"1.0.0"}},
+			"invocations":[{"executionSuccessful":true}],
+			"results":[{
+				"ruleId":"sample-rule","level":"warning","message":{"text":"Fix the check"},
+				"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/app.js"},
+					"region":{"startLine":12,"startColumn":3,"snippet":{"text":"discard this source snippet"}}}}],
+				"properties":{"discardThisProperty":"fixture"}
+			}]
+		}]
+	}`)
+	requireWorkflowSuccess(t, attempt.saveCodingQlty(ctx, "post_coding", "quality", sarif))
+	rows, err := e.Store.List(ctx, "coding_hook_findings")
+	requireWorkflowSuccess(t, err)
+	if len(rows) != 1 {
+		t.Fatalf("stored %d reports, want one", len(rows))
+	}
+	var result struct {
+		Phase    string `json:"phase"`
+		Findings []struct {
+			Rule      string `json:"rule"`
+			Locations []struct {
+				URI    string `json:"uri"`
+				Line   int    `json:"start_line"`
+				Column int    `json:"start_column"`
+			} `json:"locations"`
+		} `json:"findings"`
+	}
+	requireWorkflowSuccess(t, json.Unmarshal(rows[0].Data, &result))
+	if result.Phase != "post_coding" || len(result.Findings) != 1 || result.Findings[0].Rule != "sample-rule" ||
+		len(result.Findings[0].Locations) != 1 {
+		t.Fatalf("missing normalized Qlty finding: %s", rows[0].Data)
+	}
+	location := result.Findings[0].Locations[0]
+	if location.URI != "src/app.js" || location.Line != 12 || location.Column != 3 {
+		t.Fatalf("incorrect finding location: %+v", location)
+	}
+	for _, omitted := range []string{"discard this source snippet", "discardThisProperty", "invocations"} {
+		if strings.Contains(string(rows[0].Data), omitted) {
+			t.Errorf("stored unnecessary SARIF data %q", omitted)
+		}
+	}
+}
+
 type agentHookSettingsSource struct {
 	path  string
 	once  sync.Once

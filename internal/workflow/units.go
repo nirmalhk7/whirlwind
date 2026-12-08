@@ -109,6 +109,9 @@ func (r *unitRun) restoreStoredCheckpoint(record model.Record) (bool, error) {
 }
 
 func unitWorktreeIdentity(task model.ExecutionPlan, unitID string) (string, string) {
+	if task.SharedWorktree {
+		return task.Branch, task.Worktree
+	}
 	unitName := safe(unitID)
 	return task.Branch + "-" + unitName, filepath.Join(filepath.Dir(task.Worktree), unitName)
 }
@@ -158,7 +161,7 @@ func (r *unitRun) validateCheckpointCommit(previous model.Unit) error {
 	if err != nil {
 		return err
 	}
-	if head != previous.Commit {
+	if head != previous.Commit && !(r.task.SharedWorktree && previous.Stage == "integrated") {
 		return errors.New("durable unit checkpoint commit does not match its worktree HEAD")
 	}
 	if previous.Stage == "integrated" {

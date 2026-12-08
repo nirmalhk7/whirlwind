@@ -110,6 +110,7 @@ type Attempt struct {
 	SandboxID             string          `json:"sandbox_id,omitempty"`
 	ExecutionLabelValue   string          `json:"execution_label_value,omitempty"`
 	LifecycleFile         string          `json:"lifecycle_file,omitempty"`
+	RuntimeDirectory      string          `json:"runtime_directory,omitempty"`
 	GatewayName           string          `json:"gateway_name,omitempty"`
 	GatewayEndpoint       string          `json:"gateway_endpoint,omitempty"`
 	Workspace             string          `json:"workspace,omitempty"`

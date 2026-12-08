@@ -50,6 +50,7 @@ type ExecutionPlan struct {
 	Stage                  string                  `json:"stage"`
 	Plan                   *PlanSpecification      `json:"plan,omitempty"`
 	Worktree               string                  `json:"worktree,omitempty"`
+	SharedWorktree         bool                    `json:"shared_worktree,omitempty"`
 	Branch                 string                  `json:"branch,omitempty"`
 	Base                   string                  `json:"base,omitempty"`
 	ReviewedCommit         string                  `json:"reviewed_commit,omitempty"`

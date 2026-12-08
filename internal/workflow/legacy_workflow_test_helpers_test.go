@@ -2,12 +2,26 @@ package workflow
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
+
+func prepareLegacyWorkspaceFixture(t *testing.T, e *Engine, project model.Project, task *model.ExecutionPlan) {
+	t.Helper()
+	ctx := t.Context()
+	base, err := e.base(ctx, project)
+	requireWorkflowSuccess(t, err)
+	task.Base = base
+	task.Branch = fmt.Sprintf("codex/whirlwind-%s-v%d", task.ID, task.PlanVersion)
+	task.Worktree = filepath.Join(e.Root, "worktrees", task.ID, fmt.Sprintf("v%d", task.PlanVersion), "integration")
+	requireWorkflowSuccess(t, e.worktree(ctx, project.Path, task.Worktree, task.Branch, base))
+	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, task))
+}
 
 func completeAcceptedLocalDeliveryFixture(t *testing.T, engine *Engine, task model.ExecutionPlan, project model.Project, record model.Record) model.ExecutionPlan {
 	t.Helper()

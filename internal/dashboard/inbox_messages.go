@@ -13,6 +13,7 @@ import (
 
 type inboxRow struct {
 	id, projectID, taskID, directionID string
+	ideaID                             string
 	status, kind, title, message       string
 	prefix                             string
 	at                                 time.Time
@@ -30,7 +31,7 @@ func (d *Dashboard) refreshInbox(ideas map[string]*model.Record, directionNotice
 	for _, direction := range d.directionRows {
 		d.inboxRows = append(d.inboxRows, d.inboxProposalRow(direction, ideas[direction.ID]))
 	}
-	d.addPendingPlanReviews()
+	d.addInboxPlans()
 	d.addProjectSetupNotices()
 	d.addInboxNotifications()
 	for _, notice := range directionNotices {
@@ -78,6 +79,16 @@ func (d *Dashboard) renderInboxRows(selectedID string, selected int) {
 				prefix = project + strings.Repeat(" ", width-tview.TaggedStringWidth(project)) + " · " + prefix
 			}
 		}
+		ideaID := row.ideaID
+		if ideaID == "" {
+			ideaID = row.directionID
+		}
+		if ideaID == "" {
+			ideaID = d.inboxPlans[row.taskID].IdeaID
+		}
+		if strings.HasPrefix(ideaID, "idea_") {
+			prefix += tview.Escape(ideaID) + " · "
+		}
 		d.inboxRows[i].prefix = prefix
 		d.inbox.AddItem(prefix+tview.Escape(row.title), "", 0, nil)
 		if row.id == selectedID {
@@ -100,8 +111,8 @@ func inboxStatusLabel(status string) string {
 		return "unknown"
 	case "draft":
 		return "[#666666]draft[-]"
-	case "approved":
-		return "[green::b]approved[-::-]"
+	case "approved", "complete":
+		return "[green::b]" + status + "[-::-]"
 	case "error", "failed":
 		return "[red::b]" + status + "[-::-]"
 	case "in_process", "Awaiting approval":
@@ -130,21 +141,61 @@ func (d *Dashboard) addInboxNotifications() {
 	d.addNotices(notices, questions, permissions)
 }
 
-func (d *Dashboard) addPendingPlanReviews() {
+func (d *Dashboard) addInboxPlans() {
 	for _, record := range d.snapshot["execution_plans"] {
 		plan, err := store.Decode[model.ExecutionPlan](record)
 		if err != nil || (d.projectIndex(plan.ProjectID) < 0 && (len(d.projectRows) != 0 || plan.ProjectID != "")) {
 			continue
 		}
 		d.inboxPlans[plan.ID] = plan
-		if plan.Stage != "plan_approval" || plan.PlanDocument == nil || plan.PlanDocument.Hash == "" {
+		status := inboxPlanStatus(plan)
+		if status == "" {
 			continue
 		}
+		at := firstInboxTime(record.UpdatedAt)
+		if plan.PlanDocument != nil {
+			at = firstInboxTime(plan.PlanDocument.CreatedAt, record.UpdatedAt)
+		}
+		if hasCompletedDelivery(plan) {
+			at = firstInboxTime(plan.Delivery.FinishedAt, record.UpdatedAt)
+		}
 		d.inboxRows = append(d.inboxRows, inboxRow{
-			id: "plan:" + plan.ID, projectID: plan.ProjectID, taskID: plan.ID, kind: agentRoleLabel("plan"), status: "Awaiting approval",
-			title: planTitle(plan), at: firstInboxTime(plan.PlanDocument.CreatedAt, record.UpdatedAt),
+			id: "plan:" + plan.ID, projectID: plan.ProjectID, taskID: plan.ID, kind: agentRoleLabel("plan"), status: status,
+			title: planTitle(plan), at: at,
 		})
 	}
+}
+
+func inboxPlanStatus(plan model.ExecutionPlan) string {
+	if hasCompletedDelivery(plan) {
+		return "complete"
+	}
+	document := plan.PlanDocument
+	if document == nil || document.Hash == "" || plan.Cancelled() {
+		return ""
+	}
+	if plan.Stage == "plan_approval" {
+		return "Awaiting approval"
+	}
+	if document.ApprovedHash != document.Hash {
+		return ""
+	}
+	switch plan.Stage {
+	case "coding", "repair":
+		return "in_coding"
+	case "review":
+		return "in_reviewing"
+	case "publishing", "submitting":
+		return "finalizing"
+	case "approval":
+		return "Awaiting finalization approval"
+	default:
+		return plan.Stage
+	}
+}
+
+func hasCompletedDelivery(plan model.ExecutionPlan) bool {
+	return plan.Stage == "complete" && plan.Delivery != nil && plan.Delivery.Stage == "complete"
 }
 
 func (d *Dashboard) projectIndex(projectID string) int {
@@ -211,7 +262,7 @@ func (d *Dashboard) addAttemptNotice(attemptID, noticeID, taskID, status, messag
 				projectID = task.ProjectID
 			}
 			if role := agentRoleLabel(attempt.Role); role != "" && (d.projectIndex(projectID) >= 0 || projectID == "" && len(d.projectRows) == 1) {
-				d.inboxRows = append(d.inboxRows, inboxRow{id: noticeID, projectID: projectID, taskID: taskID,
+				d.inboxRows = append(d.inboxRows, inboxRow{id: noticeID, projectID: projectID, taskID: taskID, ideaID: attempt.IdeaID,
 					at: timestamp, status: status, kind: role, title: message, message: fullMessage})
 			}
 		}
@@ -229,10 +280,13 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 		record := d.snapshot["inbox"][i]
 		timestamp := firstInboxTime(notice.FirstAt, notice.LastAt, record.UpdatedAt)
 		id := "notice:" + record.ID
-		if notice.Resolved || (notice.Role == "review" && notice.Kind == "Accepted") {
+		if notice.Resolved || (notice.Role == "review" && (notice.Kind == "Accepted" || notice.Kind == "Changes requested")) {
 			continue
 		}
 		task, hasTask := d.inboxPlans[notice.TaskID]
+		if notice.Kind == "delivery" && hasCompletedDelivery(task) {
+			continue
+		}
 		role := agentRoleLabel(notice.Role)
 		status := notice.Kind
 		if notice.Kind == "critical_approval" {
@@ -245,10 +299,6 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 			role = agentRoleLabel("finalizer")
 		}
 		if role != "" && hasTask {
-			// This notice was persisted with the full role names by older runs.
-			if notice.Role == "review" && notice.Kind == "Changes requested" && notice.Message == "Reviewer requested changes from Coder" {
-				notice.Message = agentRoleLabel("review") + " requested changes from " + agentRoleLabel("code")
-			}
 			d.inboxRows = append(d.inboxRows, inboxRow{id: id, projectID: task.ProjectID, taskID: notice.TaskID,
 				at: timestamp, status: status, kind: role, title: notice.Message, message: messageText(notice)})
 			continue

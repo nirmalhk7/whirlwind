@@ -71,9 +71,7 @@ func TestParallelUnitsIntegrateAllCommits(t *testing.T) {
 	e, task, project, ready := approvedUnitCheckpointFixture(t)
 	project.Policy.RunTimeoutSeconds = 60
 	e.Adapter = func(model.Provider) provider.Adapter { return unitAgent{} }
-	if err := e.prepareWorkspace(ctx, project, &task); err != nil {
-		t.Fatal(err)
-	}
+	prepareLegacyWorkspaceFixture(t, e, project, &task)
 	if err := e.runUnits(ctx, project, &task, ready); err != nil {
 		t.Fatalf("run approved implementation units: %v", err)
 	}
@@ -138,6 +136,7 @@ func TestUnitFailureWaitsForSiblingCheckpoint(t *testing.T) {
 	}
 	project.Policy.ParallelUnits = true
 	project.Policy.RunTimeoutSeconds = 60
+	prepareLegacyWorkspaceFixture(t, e, project, &task)
 	if err := e.code(ctx, project, &task); !errors.Is(err, failure) {
 		t.Fatalf("expected unit failure, got %v", err)
 	}

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/rivo/tview"
@@ -74,6 +75,20 @@ func ideaProvenance(idea model.Idea) string {
 	}
 	if idea.PredecessorID != "" {
 		body += "\nPredecessor: " + idea.PredecessorID + "\nReconsideration reason: " + idea.RevisitReason
+	}
+	for _, evidence := range idea.Evidence {
+		source, _ := url.Parse(evidence.URL)
+		if evidence.Kind != "github" && (source == nil || !strings.EqualFold(source.Hostname(), "github.com")) {
+			continue
+		}
+		ref := evidence.URL
+		if ref == "" {
+			ref = evidence.Ref
+		}
+		body += "\nGitHub source: " + ref
+		if evidence.Summary != "" {
+			body += " · " + evidence.Summary
+		}
 	}
 	return body
 }

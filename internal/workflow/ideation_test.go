@@ -116,6 +116,16 @@ func TestIncompleteFourCategoryGenerationIsSavedButReturnsActionableError(t *tes
 	}
 }
 
+func TestGeneratedIdeasUseSupervisorAssignedIDs(t *testing.T) {
+	directions, err := decodeGeneratedIdeas(`[{"id":"model-id","category":"expand","title":"Add native shares"}]`)
+	requireWorkflowSuccess(t, err)
+	request := directionGenerationRequest{project: model.Project{ID: "site"}}
+	request.bindGeneratedDirections(directions)
+	if len(directions) != 1 || !strings.HasPrefix(directions[0].ID, "idea_") {
+		t.Fatalf("generated idea did not receive a supervisor ID: %+v", directions)
+	}
+}
+
 func TestIdeationRepairsOnlyMissingCategoriesAndPreservesAcceptedCandidates(t *testing.T) {
 	prepared := prepareNoveltyTest(t, []string{`{"unique":true}`, `{"unique":true}`})
 	batch := ideaBatch(t)

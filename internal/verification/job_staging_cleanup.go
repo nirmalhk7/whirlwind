@@ -9,12 +9,70 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"whirlwind/internal/process"
 )
 
 const (
 	verificationCheckoutDir = "checkout"
 	checkoutDraftPrefix     = "checkout-preparing-"
 )
+
+// ReleaseJobStaging removes only staging directories owned by a finished plan's
+// job. The journal, reports, and streams remain available for evidence export.
+func ReleaseJobStaging(manifest JobManifest) error {
+	info, err := os.Lstat(manifest.Root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return errors.New("verification staging root is not a private directory")
+	}
+	runner, err := openJobAtRoot(manifest, manifest.Root)
+	if err != nil {
+		return err
+	}
+	defer runner.close()
+	results := make([]JobResult, len(manifest.Commands))
+	unverified := false
+	for i := range results {
+		results[i] = runner.results[i]
+		if (runner.started[i] || results[i].Runtime.ExecutionID != "") && !results[i].Runtime.CleanupVerified {
+			unverified = true
+		}
+	}
+	if unverified {
+		if manifest.OfflineDockerImage != "" {
+			return fmt.Errorf("verification job %s still has unverified container cleanup", manifest.JobID)
+		}
+		if err := process.Reap(filepath.Join(manifest.Root, "processes")); err != nil {
+			return err
+		}
+		// Cleanup has independent proof from the process registry. Do not
+		// change the persisted verification result or claim the check ran.
+		for i := range results {
+			results[i].Runtime.CleanupVerified = true
+		}
+	}
+	if err := runner.releaseCompletedStaging(JobReport{Results: results}); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(manifest.Root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "host-home" || strings.HasPrefix(entry.Name(), "npm-staging-") {
+			if err := runner.root.RemoveAll(entry.Name()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 type checkoutOwnership struct {
 	Manifest string

@@ -311,11 +311,12 @@ func offlineProjectSetupManifest(manifest verification.JobManifest, project mode
 }
 
 func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verification.JobManifest, project model.Project, rules model.Policy, evidence projectSetupEvidence) (verification.JobManifest, error) {
-	if !evidence.Onboarding {
-		manifest.Commands = projectDirectoryChecks(rules.Checks)
-		if !slices.ContainsFunc(manifest.Commands, func(command verification.JobCommand) bool { return !command.ProjectDirectory }) {
-			return manifest, manifest.Validate()
+	manifest.Commands = projectDirectoryChecks(rules.Checks)
+	if !slices.ContainsFunc(manifest.Commands, func(command verification.JobCommand) bool { return !command.ProjectDirectory }) {
+		if evidence.Onboarding {
+			return e.onboardingSetupManifest(ctx, manifest, project, rules.Checks, evidence)
 		}
+		return manifest, manifest.Validate()
 	}
 	manifest.Sandbox = nativeVerificationSandbox(rules)
 	profile, err := execution.ForPolicy(project.Path, true, project.PolicyHash, manifest.Sandbox)
@@ -323,7 +324,7 @@ func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verifi
 		return verification.JobManifest{}, err
 	}
 	if !execution.IsNonoLauncher(profile.Launcher) {
-		return verification.JobManifest{}, errors.New("project setup requires native nono")
+		return verification.JobManifest{}, errors.New("sandboxed setup commands require native nono")
 	}
 	if bundle := e.settings(ctx).NpmDependencies[project.Path]; bundle != "" {
 		manifest.NpmDependencies, err = verification.FreezeNpmDependencies(bundle)

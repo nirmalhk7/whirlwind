@@ -47,7 +47,7 @@ func (e *Engine) executeUnits(ctx context.Context, p model.Project, t *model.Exe
 		}
 		// Parallel agents need an explicit per-attempt runtime cap so one cannot
 		// reserve the entire remaining task allowance ahead of its siblings.
-		ready = selectUnitBatch(t.Plan.Units, ready, limit, p.Policy.ParallelUnits && p.Policy.RunTimeoutSeconds > 0)
+		ready = selectUnitBatch(t.Plan.Units, ready, limit, !t.SharedWorktree && p.Policy.ParallelUnits && p.Policy.RunTimeoutSeconds > 0)
 		if err := e.runUnits(ctx, p, t, ready); err != nil {
 			return err
 		}
@@ -68,7 +68,12 @@ func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model
 		}
 		t.Base = base
 		t.Branch = fmt.Sprintf("codex/whirlwind-%s-v%d", t.ID, t.PlanVersion)
-		t.Worktree = filepath.Join(e.Root, "worktrees", t.ID, fmt.Sprintf("v%d", t.PlanVersion), "integration")
+		root, err := projectWorktreeRoot(ctx, p.Path)
+		if err != nil {
+			return err
+		}
+		t.SharedWorktree = true
+		t.Worktree = filepath.Join(root, safe(t.ID), fmt.Sprintf("v%d", t.PlanVersion), "shared")
 		if err = e.worktree(ctx, p.Path, t.Worktree, t.Branch, base); err != nil {
 			return err
 		}
@@ -79,20 +84,27 @@ func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model
 		if errors.Is(lookupErr, store.ErrNotFound) {
 			e.freezeCandidatePilot(ctx, p, *t)
 		}
-		return e.Store.Put(ctx, "workspaces", key, map[string]string{"Base": t.Base, "Branch": t.Branch, "Path": t.Worktree}, 0)
+		return e.Store.Put(ctx, "workspaces", key, workspaceRecord{t.Base, t.Branch, t.Worktree, t.SharedWorktree}, 0)
 	}
 	return nil
 }
+
+type workspaceRecord struct {
+	Base, Branch, Path string
+	Shared             bool
+}
+
 func (e *Engine) restoreWorkspace(ctx context.Context, t *model.ExecutionPlan) {
 	record, err := e.Store.Get(ctx, "workspaces", fmt.Sprintf("%s:%d", t.ID, t.PlanVersion))
 	if err != nil {
 		return
 	}
-	var saved struct{ Base, Branch, Path string }
+	var saved workspaceRecord
 	if json.Unmarshal(record.Data, &saved) == nil {
 		t.Base = saved.Base
 		t.Branch = saved.Branch
 		t.Worktree = saved.Path
+		t.SharedWorktree = saved.Shared
 	}
 }
 func (e *Engine) restoreUnits(ctx context.Context, t *model.ExecutionPlan) map[string]bool {

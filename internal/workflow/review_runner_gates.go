@@ -3,6 +3,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -22,7 +23,7 @@ func (step *taskStep) qualifiedRunnerReport(manifest verification.JobManifest, r
 		}
 		return report, nil
 	}
-	baseline, err := step.retainedRunnerBaseline(checks)
+	baseline, err := step.retainedRunnerBaseline(manifest.HostQlty, checks)
 	if err != nil {
 		return report, err
 	}
@@ -51,6 +52,10 @@ func completeRunnerStreams(manifest verification.JobManifest, raw verification.J
 		owned := runtimeIdentityComplete(result.Runtime)
 		if manifest.OfflineDockerImage != "" {
 			owned = managedOfflineResult(manifest, result)
+		} else if result.Runtime.Kind == "host" {
+			relative, err := filepath.Rel(manifest.Root, result.Runtime.Workspace)
+			owned = err == nil && relative != "." && filepath.IsLocal(relative) &&
+				hostQltyRuntimeComplete(manifest.HostQlty, manifest.Commands[index], result.Runtime)
 		}
 		if result.Autofix != nil || result.Status == "error" || result.Status == "timeout" || !owned || !result.Runtime.CleanupVerified {
 			return report, errors.New("runner report contains incomplete execution or pending source fixes")
@@ -69,7 +74,12 @@ func completeRunnerStreams(manifest verification.JobManifest, raw verification.J
 	return report, nil
 }
 
-func (step *taskStep) retainedRunnerBaseline(checks []model.Check) (verification.Report, error) {
+func hostQltyRuntimeComplete(hostQlty bool, command verification.JobCommand, runtime verification.RuntimeIdentity) bool {
+	return hostQlty && !command.ProjectDirectory && verification.CommandRunsQltyCheck(command) &&
+		runtime.Kind == "host" && filepath.IsAbs(runtime.Workspace) && runtime.CleanupVerified
+}
+
+func (step *taskStep) retainedRunnerBaseline(hostQlty bool, checks []model.Check) (verification.Report, error) {
 	key := qualityBaselineKey(step.task, evidenceDigest(step.project.Policy), structuredChecks(checks))
 	record, err := step.Store.Get(step.ctx, "quality_baselines", key)
 	if err != nil {
@@ -80,8 +90,10 @@ func (step *taskStep) retainedRunnerBaseline(checks []model.Check) (verification
 		return verification.Report{}, err
 	}
 	for _, result := range baseline.Results {
-		if !runtimeIdentityComplete(result.Runtime) || !result.Runtime.CleanupVerified || result.Autofix != nil {
-			return verification.Report{}, errors.New("baseline lacks complete isolated execution evidence")
+		owned := runtimeIdentityComplete(result.Runtime) ||
+			hostQltyRuntimeComplete(hostQlty, verification.JobCommand{Command: result.Command}, result.Runtime)
+		if !owned || result.Autofix != nil {
+			return verification.Report{}, errors.New("baseline lacks complete execution evidence")
 		}
 	}
 	return baseline, nil

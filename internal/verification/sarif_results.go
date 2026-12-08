@@ -103,6 +103,65 @@ func ValidateJobSARIF(output []byte) error {
 	return nil
 }
 
+type SARIFFinding struct {
+	Tool      string          `json:"tool"`
+	Rule      string          `json:"rule"`
+	Severity  string          `json:"severity"`
+	Message   string          `json:"message"`
+	Locations []SARIFLocation `json:"locations"`
+}
+
+type SARIFLocation struct {
+	URI         string `json:"uri"`
+	StartLine   int    `json:"start_line,omitempty"`
+	StartColumn *int   `json:"start_column,omitempty"`
+	EndLine     *int   `json:"end_line,omitempty"`
+	EndColumn   *int   `json:"end_column,omitempty"`
+}
+
+// SARIFHookFindings keeps only actionable findings and physical locations.
+func SARIFHookFindings(output []byte) ([]SARIFFinding, error) {
+	if err := ValidateJobSARIF(output); err != nil {
+		return nil, err
+	}
+	var report struct {
+		Runs []baselineSARIFRun `json:"runs"`
+	}
+	if err := json.Unmarshal(output, &report); err != nil {
+		return nil, err
+	}
+	findings := []SARIFFinding{}
+	for _, run := range report.Runs {
+		var results []baselineSARIFResult
+		if err := json.Unmarshal(run.Results, &results); err != nil {
+			return nil, err
+		}
+		for _, result := range results {
+			locations := []SARIFLocation{}
+			for _, location := range result.Locations {
+				physical := location.Physical
+				saved := SARIFLocation{URI: physical.Artifact.URI}
+				if physical.Region != nil {
+					region := physical.Region
+					saved.StartLine, saved.StartColumn = region.StartLine, region.StartColumn
+					saved.EndLine, saved.EndColumn = region.EndLine, region.EndColumn
+				}
+				locations = append(locations, saved)
+			}
+			message := result.Message.Text
+			if message == "" {
+				message = result.Message.Markdown
+			}
+			level := result.Level
+			if level == "" {
+				level = "warning"
+			}
+			findings = append(findings, SARIFFinding{run.Tool.Driver.Name, result.RuleID, level, message, locations})
+		}
+	}
+	return findings, nil
+}
+
 func (run baselineSARIFRun) findings() ([]baselineFinding, error) {
 	if run.Tool.Driver.Name == "" || len(run.Invocations) == 0 {
 		return nil, errors.New("SARIF report lacks tool identity or completed invocation evidence")

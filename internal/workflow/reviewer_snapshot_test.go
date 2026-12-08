@@ -2,12 +2,42 @@ package workflow
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"whirlwind/internal/github"
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 )
+
+func TestNewCodingUnitsAndReviewShareProjectWorktree(t *testing.T) {
+	e, task, repo := testEngine(t)
+	ctx := context.Background()
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	task.Worktree, task.Base, task.Branch = "", "", ""
+	task.PlanVersion = 1
+	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &task))
+	repo, err = canonicalPath(repo)
+	requireWorkflowSuccess(t, err)
+	relative, err := filepath.Rel(repo, task.Worktree)
+	if err != nil || relative == "." || !filepath.IsLocal(relative) {
+		t.Errorf("expected isolated checkout inside project %q, got %q", repo, task.Worktree)
+	}
+	unit := model.Unit{ID: "main"}
+	run := &unitRun{Engine: e, ctx: ctx, project: project, task: task, unit: &unit}
+	requireWorkflowSuccess(t, run.prepareWorktree())
+	head, err := submissionCommit(ctx, task.Worktree, "HEAD")
+	requireWorkflowSuccess(t, err)
+	step := &taskStep{Engine: e, ctx: ctx, task: task, project: project}
+	for _, perspective := range []string{"primary", "security"} {
+		path, err := step.reviewerWorktree(head, perspective)
+		requireWorkflowSuccess(t, err)
+		if unit.Worktree != task.Worktree || path != unit.Worktree {
+			t.Errorf("coder=%q reviewer=%q candidate=%q", unit.Worktree, path, task.Worktree)
+		}
+	}
+}
 
 func TestReviewerWorktreesAreDistinctDetachedCopiesOfReviewedCommit(t *testing.T) {
 	e, task, repo := testEngine(t)

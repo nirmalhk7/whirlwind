@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"reflect"
-	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -69,14 +68,8 @@ func TestUnmetReviewReturnsToCodingWithoutChangingApprovedRequirements(t *testin
 		t.Fatalf("unmet review finalized or published a candidate: %+v", step.task)
 	}
 	for _, pending := range step.pending {
-		if notice, ok := pending.Value.(model.Notification); ok && pending.Kind == "inbox" {
-			if notice.Role != "review" || notice.TaskID != task.ID || notice.Kind != "Changes requested" ||
-				!strings.Contains(notice.Current, review.Findings[0].Message) {
-				t.Fatalf("misleading dashboard review feedback: %+v", notice)
-			}
-			return
+		if pending.Kind == "inbox" {
+			t.Fatalf("automatic repair handoff created an Inbox entry: %+v", pending.Value)
 		}
 	}
-	t.Error("review findings were not published to the dashboard Inbox")
-
 }

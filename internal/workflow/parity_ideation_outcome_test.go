@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -12,11 +13,11 @@ const (
 	outcomePartialRunID = "partial-run"
 )
 
-func TestParityQueuedIdeationPreservesPartialOutcome(t *testing.T) {
+func TestParityIdeationPreservesPartialOutcome(t *testing.T) {
 	f := prepareNoveltyTest(t, []string{`{"unique":true}`})
 	ctx := context.Background()
 	// Persist one accepted direction before interrupted generation is resumed.
-	op := model.Operation{Kind: "ideation", Subject: f.project.ID, Stage: "queued", Input: map[string]string{"day": "2026-11-11"}}
+	op := model.Operation{Kind: "ideation", Subject: f.project.ID, Stage: "running", Owner: f.engine.owner, Input: map[string]string{"day": "2026-11-11"}}
 	requireWorkflowSuccess(t, f.engine.Store.Put(ctx, "operations", outcomePartialRunID, op, 0))
 	id, _, err := f.engine.Store.ReserveIdeaCandidate(ctx, outcomePartialRunID, "expand")
 	requireWorkflowSuccess(t, err)
@@ -30,10 +31,11 @@ func TestParityQueuedIdeationPreservesPartialOutcome(t *testing.T) {
 			requireWorkflowSuccess(t, f.engine.Store.CompleteIdeaCandidate(ctx, candidate, nil, "similar candidate"))
 		}
 	}
-	record, _ := f.engine.Store.Get(ctx, "operations", outcomePartialRunID)
-	lease, err := f.engine.Store.Claim(ctx, "operation:partial-run", f.engine.owner, 60000000000)
-	requireWorkflowSuccess(t, err)
-	requireWorkflowSuccess(t, f.engine.runQueuedIdeation(ctx, f.project, record, "operation:partial-run", lease.Fence))
+	failure := f.engine.Ideate(WithOperation(ctx, outcomePartialRunID), f.project, "2026-11-11")
+	if !errors.Is(failure, errIncompleteIdeation) {
+		t.Fatalf("resumed ideation outcome: %v", failure)
+	}
+	requireWorkflowSuccess(t, f.engine.finishIdeationOperation(ctx, outcomePartialRunID, failure))
 	saved, err := f.engine.Store.Get(ctx, "operations", outcomePartialRunID)
 	requireWorkflowSuccess(t, err)
 	result, _ := store.Decode[model.Operation](saved)
@@ -102,27 +104,17 @@ func TestParityIdeationIgnoresModelCandidatesWithoutRemainingAllowance(t *testin
 	}
 }
 
-func TestIdeationFinalizersCompleteWhenNoIdeaQualifies(t *testing.T) {
+func TestIdeationFinalizerCompletesWhenNoIdeaQualifies(t *testing.T) {
 	e, _, _ := testEngine(t)
-	ctx := context.Background()
-	for _, test := range []struct {
-		name   string
-		finish func(context.Context, string, error) error
-	}{
-		{"scheduled", e.finishIdeationOperation},
-		{"queued", e.finishQueuedIdeation},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			op := model.Operation{Kind: "ideation", Stage: "running", Owner: e.owner}
-			requireWorkflowSuccess(t, e.Store.Put(ctx, "operations", test.name, op, 0))
-			requireWorkflowSuccess(t, test.finish(ctx, test.name, errIncompleteIdeation))
-			record, err := e.Store.Get(ctx, "operations", test.name)
-			requireWorkflowSuccess(t, err)
-			saved, err := store.Decode[model.Operation](record)
-			requireWorkflowSuccess(t, err)
-			if saved.Stage != "complete" || saved.FailureKind != model.IdeationNoQualifyingDirection || saved.FinishedAt == "" {
-				t.Fatalf("empty ideation should finish with a typed outcome: %+v", saved)
-			}
-		})
+	ctx := t.Context()
+	op := model.Operation{Kind: "ideation", Stage: "running", Owner: e.owner}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "operations", "run", op, 0))
+	requireWorkflowSuccess(t, e.finishIdeationOperation(ctx, "run", errIncompleteIdeation))
+	record, err := e.Store.Get(ctx, "operations", "run")
+	requireWorkflowSuccess(t, err)
+	saved, err := store.Decode[model.Operation](record)
+	requireWorkflowSuccess(t, err)
+	if saved.Stage != "complete" || saved.FailureKind != model.IdeationNoQualifyingDirection || saved.FinishedAt == "" {
+		t.Fatalf("empty ideation should finish with a typed outcome: %+v", saved)
 	}
 }

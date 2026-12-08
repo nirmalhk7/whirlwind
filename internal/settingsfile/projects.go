@@ -59,7 +59,7 @@ func (c *configurationChanges) projectValues(doc Document, policies map[string]p
 	for _, entry := range doc.Projects {
 		status, exists := seen[entry.Path]
 		if !exists {
-			status, err = c.onboardProject(entry, previous[entry.Path], doc.Workers.Ideation.OnRegistrationEnabled())
+			status, err = c.onboardProject(entry, previous[entry.Path])
 			if err != nil {
 				return err
 			}
@@ -102,7 +102,7 @@ func projectHealthBindings(ctx context.Context, s *store.Store) (map[string]mode
 	return bindings, nil
 }
 
-func (c *configurationChanges) onboardProject(entry projectSetting, previous model.ProjectStatus, ideate bool) (model.ProjectStatus, error) {
+func (c *configurationChanges) onboardProject(entry projectSetting, previous model.ProjectStatus) (model.ProjectStatus, error) {
 	path := entry.Path
 	status := model.ProjectStatus{Path: path, Status: "ERR"}
 	if !filepath.IsAbs(path) {
@@ -148,7 +148,7 @@ func (c *configurationChanges) onboardProject(entry projectSetting, previous mod
 		return status, c.ctx.Err()
 	}
 	if len(registrations) == 0 {
-		c.registerProject(loaded, ideate)
+		c.registerProject(loaded)
 		status.ProjectID = loaded.ID
 	} else {
 		c.preserveCheckoutIdentity(registrations, loaded.Repo, loaded.RemoteURL)
@@ -158,8 +158,8 @@ func (c *configurationChanges) onboardProject(entry projectSetting, previous mod
 	return status, nil
 }
 
-func (c *configurationChanges) registerProject(project model.Project, ideate bool) {
+func (c *configurationChanges) registerProject(project model.Project) {
 	project.Status = "draft"
 	c.values = append(c.values, store.UnregisteredCheckoutPrecondition(project), store.Change{Kind: "projects", ID: project.ID, Value: project})
-	c.values = append(c.values, store.ProjectRegistrationWork(project.ID, time.Now(), ideate)...)
+	c.values = append(c.values, store.InitialProjectWork(project.ID, time.Now())...)
 }

@@ -42,7 +42,7 @@ func (a ProcessAdapter) runWithAgentHooks(ctx context.Context, p model.Provider,
 		in.hookRuntimeDir = dir
 	}
 	run := providerHookRun{adapter: a, provider: p, input: in, hooks: h, deferDelivery: len(checks.After) > 0, sessionID: in.SessionID}
-	result, err := execution.RunAgentHooks(ctx, profile, in.Policy, checks, codingHooks, run.round, run.observe)
+	result, err := execution.RunAgentHooks(ctx, profile, in.Policy, checks, codingHooks, run.round, run.observe, h.SaveCodingQlty)
 	if err != nil {
 		result.Text = ""
 	}

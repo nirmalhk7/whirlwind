@@ -12,7 +12,7 @@ import (
 	"whirlwind/prompts/agents"
 )
 
-var integrationAnnotation = regexp.MustCompile(`(?:^|[^[:alnum:]_@])@([[:alpha:]][[:alnum:]_-]*)\b`)
+var integrationAnnotation = regexp.MustCompile(`(?:^|[^[:alnum:]_@])@([[:alpha:]][[:alnum:]_-]*)\b(\?)?`)
 
 func parseIntegrationAnnotations(prompt string) []string {
 	seen := map[string]bool{}
@@ -44,6 +44,12 @@ func (e *Engine) promptSelectedIntegrationSources(ctx context.Context, role stri
 		return nil, nil
 	}
 	allowed := e.WorkflowConfiguration(ctx).Integrations.Sources
+	required := map[string]bool{}
+	for _, match := range integrationAnnotation.FindAllStringSubmatch(trustedPrompt, -1) {
+		if match[2] == "" {
+			required[integrationNameKey(match[1])] = true
+		}
+	}
 	selected := make([]model.IntegrationSource, 0, len(annotations))
 	for _, annotation := range annotations {
 		matches := []model.IntegrationSource{}
@@ -54,6 +60,9 @@ func (e *Engine) promptSelectedIntegrationSources(ctx context.Context, role stri
 		}
 		switch len(matches) {
 		case 0:
+			if !required[integrationNameKey(annotation)] {
+				continue
+			}
 			return nil, fmt.Errorf("prompt integration @%s is not in the authorized integration source list", annotation)
 		case 1:
 			selected = append(selected, matches[0])

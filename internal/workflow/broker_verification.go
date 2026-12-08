@@ -39,6 +39,7 @@ func (a *agentAttempt) runIndependentBrokerCheck(ctx context.Context, source, he
 	if err != nil {
 		return verification.Result{}, err
 	}
+	run.agentTool = true
 	checks, err := brokerCheckCommands(a.project.Policy, check.Name)
 	if err != nil {
 		return verification.Result{}, err
@@ -73,7 +74,10 @@ func (a *agentAttempt) runIndependentCodingCheck(ctx context.Context, check mode
 	}
 	source := filepath.Join(root, identity)
 	a.gitMu.Lock()
-	err := a.freezeCodingCheck(ctx, root, source, fingerprint, files)
+	err := a.recordCodingSnapshot(ctx, identity)
+	if err == nil {
+		err = a.freezeCodingCheck(ctx, root, source, fingerprint, files)
+	}
 	a.gitMu.Unlock()
 	if err != nil {
 		return verification.Result{}, err
@@ -83,6 +87,21 @@ func (a *agentAttempt) runIndependentCodingCheck(ctx context.Context, check mode
 		return verification.Result{}, err
 	}
 	return a.runIndependentBrokerCheck(ctx, source, head, check)
+}
+
+func (a *agentAttempt) recordCodingSnapshot(ctx context.Context, identity string) error {
+	record, err := a.Store.Get(ctx, "coding_check_snapshots", identity)
+	if errors.Is(err, store.ErrNotFound) {
+		return a.Store.Put(ctx, "coding_check_snapshots", identity, a.task.ID, 0)
+	}
+	if err != nil {
+		return err
+	}
+	owner, err := store.Decode[string](record)
+	if err == nil && owner != a.task.ID {
+		return store.ErrConflict
+	}
+	return err
 }
 
 // Copy into a private repository before committing the dirty snapshot. The

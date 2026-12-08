@@ -79,6 +79,7 @@ func (execution *agentAttempt) launch() error {
 		execution.state.SandboxName = a.input.Execution.SandboxName
 		execution.state.ExecutionLabelValue = a.input.Execution.ExecutionLabelValue
 		execution.state.LifecycleFile = a.input.Execution.LifecycleFile
+		execution.state.RuntimeDirectory = a.input.Execution.RuntimeDir
 		execution.state.GatewayName = a.input.Execution.GatewayName
 		execution.state.GatewayEndpoint = a.input.Execution.GatewayEndpoint
 		execution.state.Workspace = a.input.Execution.Workspace

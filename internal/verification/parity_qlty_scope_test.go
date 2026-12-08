@@ -96,9 +96,14 @@ suggested = "targets"
 	manifest.Commands = []JobCommand{{Name: "quality", Mode: "autofix", Command: argv, ReportFormat: "sarif", TimeoutSeconds: 60}}
 	snapshot := qualifyNativeScopeScanner(t, binary, manifest, root, configuration)
 	manifest.Quality = &snapshot
+	manifest.HostQlty = true
+	manifest.Launcher = ""
 	report, err := RunLocalJob(t.Context(), binary, manifest, nil)
 	if err != nil || !model.SameQualityIdentity(snapshot.Identity, report.QualityIdentity) {
 		failNativeQltyJob(t, manifest, "scope scan did not use its approved scanner runtime", report, err)
+	}
+	if len(report.Results) != 1 || report.Results[0].Runtime.Kind != "host" || !report.Results[0].Runtime.CleanupVerified {
+		t.Fatalf("automatic Qlty scan needs host execution evidence: %+v", report.Results)
 	}
 	assertQltyProbeReport(t, manifest.Root, argv, tracked, newFile, unchanged)
 	if git(qltyProbeRevParse, "HEAD") != manifest.CandidateCommit || git("status", "--porcelain", "-uall") != "" {

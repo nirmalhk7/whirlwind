@@ -19,6 +19,30 @@ func (m JobManifest) isQltySetupInstall(command JobCommand) bool {
 		command.Name == "qlty-install" && slices.Equal(command.Command, []string{"qlty", "install", "--no-upgrade-check"})
 }
 
+// Host Qlty execution is reserved for supervisor-owned checks and setup tools.
+func (m JobManifest) runsQltyDirectly(command JobCommand) bool {
+	if m.OfflineDockerImage != "" || command.ProjectDirectory {
+		return false
+	}
+	if m.HostQlty && CommandRunsQltyCheck(command) {
+		return true
+	}
+	if m.Purpose != ProjectSetupPurpose {
+		return false
+	}
+	if m.isQltySetupInstall(command) {
+		return true
+	}
+	return slices.Equal(command.Command, []string{"qlty", "--version"}) ||
+		slices.Equal(command.Command, []string{"qlty", "config", "show", "--no-upgrade-check"}) ||
+		slices.Equal(command.Command, []string{"qlty", "plugins", "list", "--no-upgrade-check"})
+}
+
+// CommandRunsQltyCheck identifies a Qlty scan independently of its launch mode.
+func CommandRunsQltyCheck(command JobCommand) bool {
+	return isQltyCheckCommand(command.Command)
+}
+
 // SetupQltyTools pins the operator's preinstalled scanner packages before qualification.
 type SetupQltyTools struct {
 	Path   string `json:"path"`

@@ -179,8 +179,8 @@ func (run nativeAgenticRun) assertDelivery(t *testing.T, done model.ExecutionPla
 	if attempt.Role != "finalizer" || strings.Contains(string(prompt), "create PR") {
 		t.Fatalf("local delivery used an unexpected Finalizer contract: %s", attempt.Role)
 	}
-	if got := submissionGit(t, delivery.Worktree, submissionRevParse, "HEAD^{tree}"); got != run.tree {
-		t.Fatalf("Finalizer worktree has tree %s, want %s", got, run.tree)
+	if _, err := os.Stat(delivery.Worktree); !os.IsNotExist(err) {
+		t.Fatalf("finalizer worktree survived completion: %v", err)
 	}
 	ref := submissionGit(t, run.project.Path, submissionRevParse, "refs/heads/"+delivery.Branch)
 	if ref != delivery.DeliveryCommit || submissionGit(t, run.project.Path, submissionRevParse, ref+"^{tree}") != run.tree {
@@ -656,13 +656,14 @@ func (f *agenticWorkflowFixture) verifySubmission(done model.ExecutionPlan) {
 	if done.Delivery == nil || done.Delivery.Stage != "complete" {
 		t.Fatalf("local delivery record missing: %+v", done.Delivery)
 	}
-	if got := submissionGit(t, done.Delivery.Worktree, submissionRevParse, "HEAD^{tree}"); got != submissionGit(t, done.Worktree, submissionRevParse, done.ReviewedCommit+"^{tree}") {
+	ref := "refs/heads/" + done.Delivery.Branch
+	if got := submissionGit(t, f.project.Path, submissionRevParse, ref+"^{tree}"); got != submissionGit(t, f.project.Path, submissionRevParse, done.ReviewedCommit+"^{tree}") {
 		t.Fatal("local delivery changed accepted tree")
 	}
-	if got := submissionGit(t, done.Delivery.Worktree, "show", "-s", "--format=%s", "refs/heads/"+done.Delivery.Branch); got == "" {
+	if got := submissionGit(t, f.project.Path, "show", "-s", "--format=%s", ref); got == "" {
 		t.Fatal("local delivery branch does not reference the reviewed commit")
 	}
-	if got := submissionGit(t, done.Delivery.Worktree, submissionRevParse, "refs/heads/"+done.Delivery.Branch); got != done.ReviewedCommit {
+	if got := submissionGit(t, f.project.Path, submissionRevParse, ref); got != done.ReviewedCommit {
 		t.Fatalf("local delivery branch differs from reviewed HEAD: %s", got)
 	}
 	publications, err := f.e.Store.List(f.ctx, "publications")

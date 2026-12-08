@@ -50,8 +50,9 @@ func TestApprovedIdeaPlanUsesStablePrefixedUUID(t *testing.T) {
 }
 
 func TestIdeaPlannerReceivesExactApprovedCommandArguments(t *testing.T) {
+	engine, _, _ := testEngine(t)
 	step := taskStep{
-		Engine: &Engine{},
+		Engine: engine,
 		ctx:    t.Context(),
 		project: model.Project{Policy: model.Policy{Checks: []model.Check{
 			{Name: "test", Command: []string{"npm", "run", "test"}},

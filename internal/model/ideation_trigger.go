@@ -12,13 +12,6 @@ func (operation Operation) RegistrationIdeation() bool {
 	return registrationInput && operation.Owner == ""
 }
 
-// HasLegacyRegistrationInput identifies queued input written before triggers
-// were recorded. The original operation event determines whether it was automatic.
-func (operation Operation) HasLegacyRegistrationInput() bool {
-	trigger, registrationInput := operation.ideationTrigger()
-	return trigger == "" && registrationInput
-}
-
 func (operation Operation) ideationTrigger() (string, bool) {
 	if operation.Kind != "ideation" {
 		return "", false
@@ -37,15 +30,4 @@ func (operation Operation) ideationTrigger() (string, bool) {
 		return "", false
 	}
 	return input.Trigger, input.ProjectID != "" && input.ProjectID == operation.Subject && input.Day != "" && input.Fresh == nil
-}
-
-// RecordRegistrationIdeationTrigger preserves the trigger when an operation
-// loaded from storage acquires a worker or is requeued after a lease conflict.
-func (operation *Operation) RecordRegistrationIdeationTrigger() bool {
-	input, ok := operation.Input.(map[string]any)
-	if !ok || input["trigger"] == RegistrationIdeationTrigger {
-		return false
-	}
-	input["trigger"] = RegistrationIdeationTrigger
-	return true
 }

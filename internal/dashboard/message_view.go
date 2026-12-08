@@ -42,7 +42,9 @@ func (d *Dashboard) viewMessage(index int) {
 		return
 	}
 	if index >= 0 && index < len(d.inboxRows) {
-		if task := d.inboxPlans[d.inboxRows[index].taskID]; task.Stage == "plan_approval" && task.PlanDocument != nil {
+		row := d.inboxRows[index]
+		task := d.inboxPlans[row.taskID]
+		if row.id == "plan:"+row.taskID || (task.Stage == "plan_approval" && task.PlanDocument != nil) {
 			d.openInboxSelection(index)
 			return
 		}

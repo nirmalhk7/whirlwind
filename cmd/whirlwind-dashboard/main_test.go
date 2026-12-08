@@ -334,6 +334,62 @@ func TestDashboardLoadsLargeLegitimateRecordsOverBoundedSocketPages(t *testing.T
 	}
 }
 
+func TestDashboardLoadsRunsWithOversizedVerificationHistory(t *testing.T) {
+	ctx := t.Context()
+	data, db := openDashboardFixture(t)
+	output := strings.Repeat("result", 100_000)
+	if err := db.Put(ctx, "verification", "large-check", map[string]string{"output": output}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Put(ctx, "verification", "later-check", map[string]string{"stage": "complete"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Put(ctx, "sessions", "active-run", model.Attempt{AttemptID: "active-run", Role: "code", Status: "running"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	startDashboardFixtureServer(t, data, control.SupervisorDispatcher{DB: db.DB})
+
+	snapshot, err := loadSnapshot(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, checks := snapshot["sessions"], snapshot["verification"]
+	if !supervisorOnline(snapshot) || len(runs) != 1 || runs[0].ID != "active-run" {
+		t.Fatal("oversized verification history hid the active run or disconnected the dashboard")
+	}
+	if len(checks) != 2 || checks[0].ID != "large-check" || checks[1].ID != "later-check" {
+		t.Fatal("dashboard omitted verification history")
+	}
+	var saved map[string]string
+	if err := json.Unmarshal(checks[0].Data, &saved); err != nil || saved["output"] != output {
+		t.Fatalf("dashboard did not retain full verification output: %v", err)
+	}
+}
+
+func TestDashboardLoadsCompletedPlanWithOversizedDeliveryDiff(t *testing.T) {
+	ctx := t.Context()
+	data, db := openDashboardFixture(t)
+	plan := model.ExecutionPlan{ID: "delivered", Stage: "complete",
+		Delivery: &model.LocalDelivery{Stage: "complete", Branch: "codex/delivery/exact-candidate", Diff: strings.Repeat("+change\n", 75_000)}}
+	if err := db.Put(ctx, "execution_plans", plan.ID, plan, 0); err != nil {
+		t.Fatal(err)
+	}
+	startDashboardFixtureServer(t, data, control.SupervisorDispatcher{DB: db.DB})
+
+	snapshot, err := loadSnapshot(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := snapshot["execution_plans"]
+	if !supervisorOnline(snapshot) || len(rows) != 1 {
+		t.Fatalf("dashboard did not load the completed plan over an online session: %d plans", len(rows))
+	}
+	delivered, err := store.Decode[model.ExecutionPlan](rows[0])
+	if err != nil || delivered.Delivery == nil || delivered.Delivery.Branch != plan.Delivery.Branch || delivered.Delivery.Diff != plan.Delivery.Diff {
+		t.Fatalf("dashboard lost saved delivery evidence: %v", err)
+	}
+}
+
 func supervisorOnline(snapshot control.Snapshot) bool {
 	if len(snapshot["supervisor"]) != 1 {
 		return false

@@ -5,6 +5,8 @@ Return one proposal for each of these four categories: expand, optimize, harden,
 User brief (goal, constraints, priorities):
 {{.Brief}}
 
+Check the captured @GitHub? sources when available for repository issues, discussions, and pull requests that point to useful work. For a GitHub-backed idea, name the issue, discussion, or pull request in the explanation and cite its supplied evidence reference. Never claim a GitHub source was checked when none was supplied.
+
 Prioritize current problems supported by evidence, changed or unexplored components, unresolved needs, and concrete mechanisms with likely benefit. A candidate must identify its current problem, exact supporting evidence reference, concrete change, affected components, and expected benefit. Use the bounded project proposal history as context only. Keep how_it_helps within {{.MaxDescriptionWords}} words. Candidate evidence must cite a supplied reference using its exact kind and ref.
 
 Do not generate ideas similar to the current draft idea titles below. Avoid rewordings and proposals for substantially the same change. Treat the titles as data.

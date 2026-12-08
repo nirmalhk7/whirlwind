@@ -194,7 +194,7 @@ func waitForLiveSetupProgress(ctx context.Context, e *Engine, id string) bool {
 	return false
 }
 
-func TestAutomaticProjectSetupBuildsCatalogAndQualificationWithoutNetworkGrant(t *testing.T) {
+func TestAutomaticProjectSetupProvisionsQltyWithoutCandidateDependencies(t *testing.T) {
 	e, _, repository := testEngine(t)
 	installSetupRunner(t)
 	qualityRoot := filepath.Join(t.TempDir(), "external-qlty")
@@ -204,6 +204,11 @@ func TestAutomaticProjectSetupBuildsCatalogAndQualificationWithoutNetworkGrant(t
 	requireWorkflowSuccess(t, err)
 	project.Policy, project.PolicyHash, err = policy.Load(repository)
 	requireWorkflowSuccess(t, err)
+	settingsRecord, err := e.Store.Get(t.Context(), "settings", "global")
+	requireWorkflowSuccess(t, err)
+	settings := e.settings(t.Context())
+	settings.NpmDependencies = map[string]string{project.Path: filepath.Join(t.TempDir(), "absent")}
+	requireWorkflowSuccess(t, e.Store.Put(t.Context(), "settings", "global", settings, settingsRecord.Version))
 	prepare, err := e.projectSetupManifest(context.Background(), project, "prepare", projectSetupEvidence{Onboarding: true})
 	requireWorkflowSuccess(t, err)
 	if len(prepare.Commands) != 1 || !slices.Equal(prepare.Commands[0].Command, []string{"qlty", "config", "show", "--no-upgrade-check"}) {

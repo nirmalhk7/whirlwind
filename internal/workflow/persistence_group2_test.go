@@ -109,8 +109,8 @@ func TestUncertainPublicationReconcilesFrozenIntent(t *testing.T) {
 	if completed.Stage != "complete" || completed.Delivery == nil || completed.Delivery.Stage != "complete" || finalizer.calls != 1 {
 		t.Fatalf("local delivery recovery duplicated or lost finalization: stage=%s delivery=%+v finalizer_calls=%d", completed.Stage, completed.Delivery, finalizer.calls)
 	}
-	if got := submissionGit(t, delivery.Worktree, "rev-parse", "HEAD"); got != delivery.ReviewedCommit {
-		t.Fatalf("recovered worktree changed reviewed commit: got=%s want=%s", got, delivery.ReviewedCommit)
+	if got := submissionGit(t, project.Path, "rev-parse", "refs/heads/"+delivery.Branch); got != delivery.ReviewedCommit {
+		t.Fatalf("recovered delivery branch changed reviewed commit: got=%s want=%s", got, delivery.ReviewedCommit)
 	}
 	publications, err := reopened.List(ctx, "publications")
 	if err != nil || len(publications) != 0 || completed.PR != "" {

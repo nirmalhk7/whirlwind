@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
@@ -47,21 +46,12 @@ func (step *taskStep) finishScopedLocalDelivery() (bool, error) {
 	if err := validateFinalizationReference(step.ctx, delivery.OriginalWorktree, receipt); err != nil {
 		return true, err
 	}
-	delivery.DeliveryCommit, delivery.Message, delivery.Stage, delivery.FinishedAt = receipt.Commit, strings.TrimSpace(out.Text), "complete", time.Now().UTC().Format(time.RFC3339Nano)
-	step.task.LastAttemptID, step.task.Stage, step.task.Error = out.AttemptID, "complete", ""
-	step.task.Wait = nil
-	step.task.Handoff.NextAction = "Inspect the local delivery branch, commit, diff and verification evidence"
-	notice := model.Notification{ID: store.ID(), TaskID: step.task.ID, Kind: "delivery", Message: "Local delivery ready at " + receipt.Branch + " (" + receipt.Commit + ")"}
-	return true, step.Store.Write(step.ctx, []store.Change{{Kind: "execution_plans", ID: step.task.ID, Value: step.task, Expected: step.record.Version}, {Kind: "inbox", ID: notice.ID, Value: notice}}, nil)
+	return step.saveDeliveryAndClean(receipt.Commit, out.AttemptID)
 }
 
 func finalizerReportInstructions(projectPath string, delivery *model.LocalDelivery) string {
-	quote := func(value string) string {
-		return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
-	}
-	return "\n\nReturn only the following checkout options in the final report, exactly as written. Each code block is a separate option for the operator. Do not execute them. Omit summaries, verification results, requirement commentary, and all other text from the report.\n\n" +
-		"```sh\ngit -C " + quote(projectPath) + " switch -- " + quote(delivery.Branch) + "\n```\n\n" +
-		"```sh\ncd " + quote(delivery.Worktree) + "\n```\n"
+	return "\n\nReturn only the following Bash checkout command in the final report. Do not execute it.\n\n" +
+		delivery.CheckoutCommand(projectPath)
 }
 
 func prepareScopedDeliveryWorktree(ctx context.Context, delivery *model.LocalDelivery) error {
