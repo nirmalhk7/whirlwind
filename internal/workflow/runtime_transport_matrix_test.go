@@ -112,6 +112,7 @@ func TestTransportDisconnectRecoveryAfterPersistedBackoffElapsed(t *testing.T) {
 func runTransportDisconnectRecovery(t *testing.T, role string, expireBackoff bool) {
 	t.Helper()
 	engine, task, cwd := testEngine(t)
+	persistRuntimeMatrixCodingBase(t, engine, task, role)
 	var err error
 	cwd, err = filepath.EvalSymlinks(cwd)
 	if err != nil {
@@ -214,6 +215,7 @@ func reopenTransportMatrixEngine(t *testing.T, engine *Engine) *Engine {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := New(reopened, engine.GitHub, engine.Root)
+	restarted.codingCheckRunner = cleanCodingQltyScan
 	if restarted.Owner() == engine.Owner() {
 		t.Fatal("recreated supervisor reused the prior runtime owner identity")
 	}

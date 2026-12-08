@@ -158,6 +158,7 @@ func TestParitySupervisorStagesQualityJobsUnderApprovedExternalRoot(t *testing.T
 		t.Fatal(err)
 	}
 	installNativeParityVerifier(t)
+	before := submissionGit(t, project.Path, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".qlty")
 	run, err := e.startVerification(ctx, project, &plan)
 	if err != nil {
 		t.Fatal(err)
@@ -182,8 +183,8 @@ func TestParitySupervisorStagesQualityJobsUnderApprovedExternalRoot(t *testing.T
 			t.Fatalf("verified external staging checkout was not released: %v", err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(project.Path, ".qlty")); !os.IsNotExist(err) {
-		t.Fatal("quality job changed original repository")
+	if after := submissionGit(t, project.Path, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".qlty"); after != before {
+		t.Fatalf("quality job changed original repository: before=%q after=%q", before, after)
 	}
 }
 

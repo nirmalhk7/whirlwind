@@ -243,12 +243,12 @@ func TestPermissionApprovalIsRevalidatedAndConsumedByFreshExactAction(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, project: project, task: task, input: provider.Input{Role: "code", CWD: cwd}}, id: "attempt-one", chosen: model.Provider{ID: "fake"}}
-	if err := e.Store.Put(ctx, "sessions", first.id, model.Attempt{AttemptID: first.id, Task: task.ID, ProjectID: task.ProjectID, Role: "code", PlanVersion: task.PlanVersion, Finished: true, Status: "paused"}, 0); err != nil {
+	first := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, project: project, task: task, input: provider.Input{Role: "plan", CWD: cwd}}, id: "attempt-one", chosen: model.Provider{ID: "fake"}}
+	if err := e.Store.Put(ctx, "sessions", first.id, model.Attempt{AttemptID: first.id, Task: task.ID, ProjectID: task.ProjectID, Role: "plan", PlanVersion: task.PlanVersion, Finished: true, Status: "paused"}, 0); err != nil {
 		t.Fatal(err)
 	}
 	action := provider.Permission{Tool: "command", Command: []string{"git", "status"}}
-	if _, err := first.requestPermission(ctx, action); !errors.Is(err, ErrHumanDecisionPending) {
+	if _, err := first.permission(ctx, action); !errors.Is(err, ErrHumanDecisionPending) {
 		t.Fatalf("initial action did not wait for approval: %v", err)
 	}
 	records, err := e.Store.List(ctx, "permissions")
@@ -263,7 +263,7 @@ func TestPermissionApprovalIsRevalidatedAndConsumedByFreshExactAction(t *testing
 	if err := e.Store.Put(ctx, "permissions", records[0].ID, saved, records[0].Version); err != nil {
 		t.Fatal(err)
 	}
-	second := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, project: project, task: task, input: provider.Input{Role: "code", CWD: cwd}}, id: "attempt-two", chosen: model.Provider{ID: "fake"}}
+	second := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, project: project, task: task, input: provider.Input{Role: "plan", CWD: cwd}}, id: "attempt-two", chosen: model.Provider{ID: "fake"}}
 	allowed, err := second.permission(ctx, action)
 	if err != nil || !allowed {
 		t.Fatalf("fresh exact action did not receive the saved decision: allowed=%v err=%v", allowed, err)
@@ -276,7 +276,7 @@ func TestPermissionApprovalIsRevalidatedAndConsumedByFreshExactAction(t *testing
 	if err := json.Unmarshal(updated.Data, &consumed); err != nil || consumed["consumed_by_attempt"] != "attempt-two" {
 		t.Fatalf("approval was not bound to the new attempt: %+v %v", consumed, err)
 	}
-	third := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, project: project, task: task, input: provider.Input{Role: "code", CWD: cwd}}, id: "attempt-three", chosen: model.Provider{ID: "fake"}}
+	third := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, project: project, task: task, input: provider.Input{Role: "plan", CWD: cwd}}, id: "attempt-three", chosen: model.Provider{ID: "fake"}}
 	allowed, err = third.permission(ctx, action)
 	if allowed || !errors.Is(err, ErrHumanDecisionPending) {
 		t.Fatalf("consumed approval was reused: allowed=%v err=%v", allowed, err)

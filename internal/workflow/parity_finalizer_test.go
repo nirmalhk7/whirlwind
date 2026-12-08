@@ -151,9 +151,8 @@ func TestParityFinalizerReadsLargeAcceptedDiffFromItsWorktree(t *testing.T) {
 	}
 	for _, required := range []string{
 		want, plan.Plan.Specification, delivery.VerificationID,
-		"Return only the following checkout options",
-		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
-		"cd '" + delivery.Worktree + "'",
+		"Invoke finalize_delivery with an empty object",
+		"No remote operations.",
 	} {
 		if !strings.Contains(input.Prompt, required) {
 			t.Fatalf("Finalizer prompt omitted %q", required)

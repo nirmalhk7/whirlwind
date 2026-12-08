@@ -117,6 +117,7 @@ type runtimeMatrixFixture struct {
 func newRuntimeMatrixFixture(t *testing.T, role string) (runtimeMatrixFixture, *Engine) {
 	t.Helper()
 	engine, task, cwd := testEngine(t)
+	persistRuntimeMatrixCodingBase(t, engine, task, role)
 	canonical, err := filepath.EvalSymlinks(cwd)
 	requireWorkflowSuccess(t, err)
 	project, err := engine.Project(context.Background(), task.ProjectID)
@@ -128,6 +129,18 @@ func newRuntimeMatrixFixture(t *testing.T, role string) (runtimeMatrixFixture, *
 	engine.Adapter = func(model.Provider) provider.Adapter { return adapter }
 	input := provider.Input{Role: role, CWD: canonical, Prompt: "recover this role"}
 	return runtimeMatrixFixture{task: task, project: project, input: input, first: first, fallback: fallback, adapter: adapter}, engine
+}
+
+// These tests restart an already accepted Coding candidate and exercise the
+// provider's recovery contract with controlled scanner evidence.
+func persistRuntimeMatrixCodingBase(t *testing.T, engine *Engine, task model.ExecutionPlan, role string) {
+	t.Helper()
+	if role != "code" {
+		return
+	}
+	persisted, version := localStoredTask(t, engine, task.ID)
+	persisted.Base = task.Base
+	requireWorkflowSuccess(t, engine.Store.Put(t.Context(), "execution_plans", task.ID, persisted, version))
 }
 
 func (fixture runtimeMatrixFixture) interruptFirstAttempt(t *testing.T, engine *Engine) {
@@ -157,6 +170,7 @@ func restartRuntimeMatrixSupervisor(t *testing.T, engine *Engine, adapter *runti
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := New(reopened, engine.GitHub, engine.Root)
+	restarted.codingCheckRunner = cleanCodingQltyScan
 	restarted.Adapter = func(model.Provider) provider.Adapter { return adapter }
 	return restarted
 }

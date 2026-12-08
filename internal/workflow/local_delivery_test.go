@@ -228,13 +228,16 @@ func TestAcceptedDeliveryShowsEveryUnmetRequirementToFinalizer(t *testing.T) {
 		t.Fatalf("finalizer was not given the truthful unmet requirement: %q", prompt)
 	}
 	for _, required := range []string{
-		"Return only the following checkout options",
-		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
-		"cd '" + delivery.Worktree + "'",
+		"Do not edit files",
+		"Reviewed commit: " + delivery.ReviewedCommit,
 	} {
 		if !strings.Contains(prompt, required) {
 			t.Fatalf("Finalizer prompt omitted %q", required)
 		}
+	}
+	checkout := "git -C '" + delivery.Worktree + "' switch --detach '" + delivery.DeliveryCommit + "'"
+	if len(delivery.CheckoutCommands) != 1 || delivery.CheckoutCommands[0] != checkout {
+		t.Fatalf("completed delivery checkout commands = %q, want %q", delivery.CheckoutCommands, checkout)
 	}
 }
 

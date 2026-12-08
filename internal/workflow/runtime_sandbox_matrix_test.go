@@ -180,6 +180,7 @@ func assertNonoHealthRecoveryRole(t *testing.T, role string) {
 	t.Helper()
 	t.Parallel()
 	engine, task, cwd := testEngine(t)
+	persistRuntimeMatrixCodingBase(t, engine, task, role)
 	cwd, err := filepath.EvalSymlinks(cwd)
 	requireWorkflowSuccess(t, err)
 	project, err := engine.Project(context.Background(), task.ProjectID)
@@ -208,6 +209,7 @@ func assertNonoHealthRecoveryRole(t *testing.T, role string) {
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := New(reopened, engine.GitHub, engine.Root)
+	restarted.codingCheckRunner = cleanCodingQltyScan
 	if restarted.Owner() == priorOwner {
 		t.Fatal("recreated supervisor reused the prior runtime owner")
 	}

@@ -57,6 +57,11 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 	t.Helper()
 	ctx := t.Context()
 	e, task, repo := testEngine(t)
+	if review && runtime.GOOS == "darwin" {
+		// Let the real sandbox run the independent verification checks after
+		// the injected Coding adapter and scanner have completed.
+		installNativeParityVerifier(t)
+	}
 	preserved := filepath.Join(repo, ".qlty", "results", "pre-existing")
 	requireWorkflowSuccess(t, os.MkdirAll(filepath.Dir(preserved), 0700))
 	requireWorkflowSuccess(t, os.WriteFile(preserved, []byte("project-owned"), 0600))
