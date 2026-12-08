@@ -10,7 +10,13 @@ import (
 )
 
 func (step *taskStep) finishStep(failure error, onFailure func(*taskStep, error)) error {
-	if onFailure == nil || !stepFailed(failure) {
+	if !stepFailed(failure) {
+		return failure
+	}
+	if onFailure == nil {
+		if errors.Is(failure, errCodingQlty) {
+			return errors.Join(failure, step.pauseOwnedFailure(step.ctx, failure))
+		}
 		return failure
 	}
 	onFailure(step, failure)

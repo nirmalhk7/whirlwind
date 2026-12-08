@@ -78,10 +78,13 @@ func TestManualIdeationHTTPRouteIsUnavailable(t *testing.T) {
 	response := httptest.NewRecorder()
 	s.Handler().ServeHTTP(response, req)
 	if response.Code != 404 {
-		t.Fatalf("manual ideation route returned %d: %s", response.Code, response.Body)
+		t.Fatalf("%d %s", response.Code, response.Body)
 	}
-	if _, err := s.Store.Get(ctx, "ideation_briefs", "p"); err != store.ErrNotFound {
-		t.Fatalf("deleted route wrote an ideation brief: %v", err)
+	for _, kind := range []string{"ideation_briefs", "execution_plans", "operations"} {
+		rows, err := s.Store.List(ctx, kind)
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("retired route changed %s: %d rows, %v", kind, len(rows), err)
+		}
 	}
 }
 

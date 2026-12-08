@@ -62,6 +62,12 @@ func (a *agentRun) runRemainingChoiceAttempts(source model.Provider, choice mode
 	for restarts <= 3 {
 		a.recoveryRestartCount = restarts
 		output, kind, execution, err := a.runChoiceAttempt(source)
+		if errors.Is(err, errCodingQlty) {
+			if errors.Is(err, errCodingQltyRepair) {
+				a.codingRepairChoice = choice
+			}
+			return output, false, err
+		}
 		if errors.Is(err, errAttemptDeadline) {
 			return output, a.canAdvanceAfterAttemptDeadline(err), fmt.Errorf("%s/%s: %w", source.ID, choice.Model, err)
 		}
@@ -274,6 +280,11 @@ func (a *agentRun) runChoiceAttempt(source model.Provider) (provider.Output, pro
 		return provider.Output{}, provider.FailureUnknown, nil, err
 	}
 	output, err := execution.execute()
+	if execution.adapterInvoked && a.codingQlty != nil {
+		if postErr := a.afterCoding(); postErr != nil {
+			return output, provider.FailureUnknown, execution, errors.Join(err, postErr)
+		}
+	}
 	err = a.wrapSetupFailure(source, err)
 	kind, failure := execution.failureKind(err)
 	if failure != nil {

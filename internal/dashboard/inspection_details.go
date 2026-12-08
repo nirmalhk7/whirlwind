@@ -265,6 +265,10 @@ func (d *Dashboard) writeDelivery(text *strings.Builder, plan model.ExecutionPla
 		commit = delivery.ReviewedCommit
 	}
 	fmt.Fprintf(text, "\nLocal delivery\nStage: %s | branch: %s | commit: %s\nAccepted source commit: %s\nAccepted tree: %s\nVerification: %s\nReview: %s\n", delivery.Stage, delivery.Branch, commit, delivery.ReviewedCommit, delivery.Tree, delivery.VerificationID, delivery.ReviewID)
+	fmt.Fprintf(text, "Worktree: %s\n", delivery.Worktree)
+	for _, command := range delivery.CheckoutCommands {
+		fmt.Fprintln(text, command)
+	}
 	if delivery.Adherence != nil {
 		fmt.Fprintf(text, "Computed adherence: %g%%\n", delivery.Adherence.Score)
 	} else {

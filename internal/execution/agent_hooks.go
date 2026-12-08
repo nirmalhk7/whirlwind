@@ -73,6 +73,40 @@ func RunAgentHooks[T any](
 	return result, errors.Join(ErrAgentHookBlocked, err)
 }
 
+// RunCodingHookPhase runs one host-owned phase using the configured native sandbox.
+func RunCodingHookPhase(ctx context.Context, profile Profile, policy model.Policy, global model.AgentHookChecks, before bool) error {
+	hooks, err := model.ResolveAgentHooks(global)
+	if err != nil {
+		return err
+	}
+	var coding model.AgentHookChecks
+	if policy.CodingHooks != nil {
+		coding, err = model.ResolveAgentHooks(*policy.CodingHooks)
+		if err != nil {
+			return err
+		}
+	}
+	configured := len(hooks.After) + len(coding.After)
+	if before {
+		configured = len(hooks.Before) + len(coding.Before)
+	}
+	if configured == 0 {
+		return nil
+	}
+	if !IsNonoLauncher(profile.Launcher) {
+		return fmt.Errorf("%w: Coding lifecycle hooks require native nono", ErrSandbox)
+	}
+	run := agentHookExecution{profile: profile, policy: policy}
+	if before {
+		if err := run.run(ctx, "before", hooks.Before); err != nil {
+			return err
+		}
+		return run.runCoding(ctx, "pre_coding", coding.Before)
+	}
+	codingErr := run.runCoding(ctx, "post_coding", coding.After)
+	return errors.Join(codingErr, run.run(ctx, "after", hooks.After))
+}
+
 type agentHookExecution struct {
 	profile  Profile
 	policy   model.Policy

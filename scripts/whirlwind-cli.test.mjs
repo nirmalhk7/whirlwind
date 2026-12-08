@@ -192,6 +192,12 @@ test("doctor checks disposable state and selected YAML without starting the supe
 });
 
 test("start recreates the default index and runtime after deleting app state", async (t) => {
+  // Resolve Go's caches before changing HOME so Go's read-only module
+  // directories never become part of the disposable home we delete.
+  const { stdout: goEnv } = await exec("go", ["env", "-json", "GOCACHE", "GOMODCACHE"], {
+    cwd: repo,
+  });
+  const goCaches = JSON.parse(goEnv);
   const home = await mkdtemp(join("/tmp", "ww-home-"));
   const git = join(home, "checkout");
   const settings = join(home, "operator.yaml");
@@ -201,6 +207,7 @@ test("start recreates the default index and runtime after deleting app state", a
       cwd: repo,
       env: {
         ...process.env,
+        ...goCaches,
         HOME: home,
         WHIRLWIND_DATA_DIR: "",
         WHIRLWIND_SETTINGS_FILE: settings,

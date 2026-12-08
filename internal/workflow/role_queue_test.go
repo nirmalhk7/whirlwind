@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
 
@@ -106,6 +107,10 @@ func queueHeadFixture(t *testing.T) *Engine {
 	database, err := store.Open(filepath.Join(t.TempDir(), "state.db"))
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { _ = database.Close() })
+	repo := t.TempDir()
+	submissionGit(t, repo, "init", "--quiet", "--template=")
+	project := model.Project{ID: "fixture", Name: "Queue fixture", Path: repo}
+	requireWorkflowSuccess(t, database.Put(t.Context(), "projects", project.ID, project, 0))
 	return New(database, nil, t.TempDir())
 }
 

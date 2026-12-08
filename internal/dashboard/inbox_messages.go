@@ -148,7 +148,20 @@ func (d *Dashboard) addInboxPlans() {
 			continue
 		}
 		d.inboxPlans[plan.ID] = plan
-		status := inboxPlanStatus(plan)
+		display := plan
+		if plan.Stage == "coding" || plan.Stage == "repair" {
+			for _, operation := range d.snapshot["operations"] {
+				if operation.ID != "coding-phase:"+plan.ID || operation.UpdatedAt < record.UpdatedAt {
+					continue
+				}
+				phase, err := store.Decode[model.Operation](operation)
+				if version, ok := phase.Input.(float64); err == nil && ok && int(version) == plan.PlanVersion {
+					display.Stage = phase.Stage
+				}
+				break
+			}
+		}
+		status := inboxPlanStatus(display)
 		if status == "" {
 			continue
 		}
@@ -167,6 +180,9 @@ func (d *Dashboard) addInboxPlans() {
 }
 
 func inboxPlanStatus(plan model.ExecutionPlan) string {
+	if plan.IdeaID != "" {
+		return inboxIdeaPlanStatus(plan)
+	}
 	if hasCompletedDelivery(plan) {
 		return "complete"
 	}
@@ -284,7 +300,7 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 			continue
 		}
 		task, hasTask := d.inboxPlans[notice.TaskID]
-		if notice.Kind == "delivery" && hasCompletedDelivery(task) {
+		if notice.Kind == "delivery" && (hasCompletedDelivery(task) || task.IdeaID != "" && inboxPlanStatus(task) != "") {
 			continue
 		}
 		role := agentRoleLabel(notice.Role)
@@ -354,4 +370,32 @@ func (d *Dashboard) openInboxSelection(index int) {
 			d.openTaskDetails(planIndex)
 		}
 	}
+}
+
+func inboxIdeaPlanStatus(plan model.ExecutionPlan) string {
+	switch plan.Stage {
+	case "plan_approval":
+		if plan.PlanDocument != nil && plan.PlanDocument.Hash != "" {
+			return "Awaiting approval"
+		}
+	case "verifying":
+		return "Verifying"
+	case "coding", "repair":
+		return "in_coding"
+	case "post_coding":
+		return "Post-coding"
+	case "review":
+		return "in_reviewing"
+	case "submitting", "publishing":
+		return "finalizing"
+	case "complete":
+		return "complete"
+	case "paused":
+		return "paused"
+	case "waiting_quota":
+		return "Waiting for capacity"
+	case "error":
+		return "error"
+	}
+	return ""
 }

@@ -54,12 +54,17 @@ func assertIdeationPrerequisite(t *testing.T, tc ideationPrerequisiteCase) {
 		requireAPISuccess(t, os.WriteFile(filepath.Join(tools, "gh"), []byte(body), 0700))
 	}
 	t.Setenv("PATH", tools)
-	err = server.Engine.CheckIdeationPrerequisites(t.Context(), project)
+	startErr := server.Engine.CheckIdeationPrerequisites(t.Context(), project)
 	if tc.wantError != "" {
-		if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-			t.Fatalf("expected prerequisite %q: %v", tc.wantError, err)
+		if startErr == nil || !strings.Contains(startErr.Error(), tc.wantError) {
+			t.Fatalf("expected prerequisite %q: %v", tc.wantError, startErr)
 		}
-		return
+	} else {
+		requireAPISuccess(t, startErr)
 	}
+	operations, err := server.Store.List(t.Context(), "operations")
 	requireAPISuccess(t, err)
+	if len(operations) != 0 {
+		t.Fatalf("prerequisite check created %d operations", len(operations))
+	}
 }

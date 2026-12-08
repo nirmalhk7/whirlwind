@@ -2,27 +2,24 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
 
-func TestManualIdeationCommandIsUnavailable(t *testing.T) {
+func TestParityManualIdeationIsRejectedWithoutQueueing(t *testing.T) {
 	s := setup(t)
 	ctx := t.Context()
-	if err := s.Store.Put(ctx, "projects", "p", model.Project{ID: "p", Name: "Project", Path: t.TempDir(), Status: "approved"}, 0); err != nil {
-		t.Fatal(err)
-	}
-	command := LocalCommand{Operation: "ideation.start", ProjectID: "p", ExpectedVersion: 1, IdempotencyKey: "manual", Payload: json.RawMessage(`{"fresh":true}`)}
-	if _, err := s.ExecuteLocal(ctx, command); err == nil {
-		t.Error("manual ideation command was accepted")
+	command := LocalCommand{Operation: "ideation.start", ProjectID: "p", ExpectedVersion: 1, IdempotencyKey: "manual"}
+	if _, err := s.ExecuteLocal(ctx, command); err == nil || !strings.Contains(err.Error(), "settings.yaml") {
+		t.Fatalf("manual ideation response: %v", err)
 	}
 	records, err := s.Store.List(ctx, "operations")
 	if err != nil || len(records) != 0 {
-		t.Fatalf("manual ideation created operations: %d %v", len(records), err)
+		t.Fatalf("manual request left operations: %d %v", len(records), err)
 	}
 }
 

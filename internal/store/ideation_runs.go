@@ -8,7 +8,7 @@ import (
 	"whirlwind/internal/model"
 )
 
-// QueuedIdeationOperations lists requests created before ideation became scheduled only.
+// QueuedIdeationOperations lists ideation runs awaiting dispatch.
 func (s *Store) QueuedIdeationOperations(ctx context.Context) ([]model.Record, error) {
 	return s.listRecords(ctx, `SELECT r.rowid,r.id,r.version,r.data,r.updated_at
 		FROM ideation_runs i JOIN resources r ON r.kind='operations' AND r.id=i.run_id

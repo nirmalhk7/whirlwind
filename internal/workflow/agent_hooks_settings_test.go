@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"whirlwind/internal/execution"
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
@@ -36,7 +37,13 @@ func TestAgentReceivesOnlyItsHooksFromGlobalSettings(t *testing.T) {
 	e.Store.Source = &agentHookSettingsSource{path: settingsPath, apply: func(ctx context.Context) error {
 		return e.Store.Put(store.WithoutSettingsSource(ctx), "workflow_config", "global", config, 0)
 	}}
-	var agentInput []byte
+	var agentInput, hostHooks []byte
+	e.codingHookRunner = func(_ context.Context, _ execution.Profile, _ model.Policy, hooks model.AgentHookChecks, before bool) error {
+		if !before {
+			hostHooks, _ = json.Marshal(hooks)
+		}
+		return nil
+	}
 	e.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(_ context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {
 			agentInput, _ = json.Marshal(input)
@@ -55,8 +62,9 @@ func TestAgentReceivesOnlyItsHooksFromGlobalSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(agentInput), `"name":"coding-hook"`) || strings.Contains(string(agentInput), `"name":"review-hook"`) {
-		t.Fatal("sandbox did not receive only the coding role's settings hooks")
+	if !strings.Contains(string(hostHooks), `"name":"coding-hook"`) || strings.Contains(string(hostHooks), `"name":"review-hook"`) ||
+		strings.Contains(string(agentInput), `"name":"coding-hook"`) {
+		t.Fatal("host did not retain exclusive ownership of the Coder's configured hooks")
 	}
 	record, err := e.Store.Get(ctx, "sessions", out.AttemptID)
 	if err != nil {

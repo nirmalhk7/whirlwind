@@ -53,15 +53,15 @@ Projects shows `Git OK` for a valid repository path and `Git ERR` for an invalid
 
 If sandbox recovery blocks new dispatch, the dashboard shows `BLOCK` and the reason instead of `OK`. Press `!` for the full diagnostic. The block clears only after a successful recovery check.
 
-Ideation starts on the configured cron schedule after successful project setup. A project with pending or failed setup skips ideation until setup succeeds. Use an empty cron expression to disable ideation.
+Scheduled ideation defaults to every ten minutes. Each occurrence queues one pass for each project with successful setup and an available Git checkout. Runs shows the queued work when the draft limit or worker capacity delays it. Set `cron` to an empty string to stop creating new scheduled runs. Runs already queued can still finish.
 
 ```yaml
 workers:
   ideation:
-    cron: ""
+    cron: "*/10 * * * *"
 ```
 
-Project setup still runs. Coding requires plan approval.
+Project setup still runs on registration. Coding requires plan approval.
 
 The Go/tview TUI displays saved plans, questions, permission requests, attempts, review and verification evidence, and local completion data. Inbox occupies the right pane; focus it and press `a` to choose a direction for approval or `h` for direction history. Direction approval and plan approval are separate. Decisions carry expected record versions and idempotency keys over a user-private Unix socket; the supervisor rechecks them before saving. Whirlwind has no browser frontend or UI server.
 

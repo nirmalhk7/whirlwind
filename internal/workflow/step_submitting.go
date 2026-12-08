@@ -73,9 +73,6 @@ func (step *taskStep) acceptedDeliveryReport() (model.Adherence, bool, error) {
 		review.Provenance == nil || review.Provenance.ReviewID != step.task.ReviewID {
 		return report, false, nil
 	}
-	if step.task.Risk == "critical" && !approvalMatches(step.task, step.project.PolicyHash) {
-		return report, false, nil
-	}
 	return report, true, nil
 }
 

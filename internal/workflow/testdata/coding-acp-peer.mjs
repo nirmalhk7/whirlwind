@@ -205,6 +205,30 @@ async function respond(prompt) {
         });
         return "Addressed the blocking review finding.";
       }
+      if (["qlty-fixed", "qlty-persistent", "qlty-error"].includes(variant)) {
+        const notes = join(cwd, "src/result-notes.md");
+        const repairing = prompt.includes("Repair only the following host check failures");
+        if (repairing) {
+          assert.match(prompt, /new or worsened Qlty finding/);
+          assert.match(prompt, /src\/result-notes\.md/);
+          assert.equal(readFileSync(notes, "utf8"), "synthetic qlty marker\n");
+          assert.equal(readFileSync(join(cwd, "src/result.sh"), "utf8"), "printf verified\n");
+          if (variant === "qlty-fixed") {
+            await call("fs/write_text_file", {
+              path: "src/result-notes.md",
+              content: "The result script always prints verified.\n",
+            });
+          }
+          return "Finished the requested Coding correction.";
+        }
+        assert.ok(!existsSync(notes), "Qlty repair restarted the implementation");
+        const result = await code();
+        await call("fs/write_text_file", {
+          path: "src/result-notes.md",
+          content: "synthetic qlty marker\n",
+        });
+        return result;
+      }
       return code();
   }
 }

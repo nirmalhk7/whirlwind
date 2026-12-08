@@ -39,7 +39,6 @@ func TestLocalGitIdeationUsesRepositoryEvidenceWithoutGitHub(t *testing.T) {
 	head := configureLocalIdeationProject(t, &fixture)
 	spy := &ideationGitHubSpy{err: errors.New(`gh: expected the "[HOST/]OWNER/REPO" format`)}
 	fixture.engine.GitHub = spy
-
 	runID := dispatchLocalIdeationFixture(t, fixture)
 	assertLocalIdeationEvidence(t, fixture, runID, head)
 	assertLocalReconciliationRetainsOutage(t, fixture)
@@ -109,18 +108,21 @@ func configureLocalIdeationProject(t *testing.T, fixture *noveltyTestFixture) st
 func dispatchLocalIdeationFixture(t *testing.T, fixture noveltyTestFixture) string {
 	t.Helper()
 	e, ctx := fixture.engine, t.Context()
+	setOnboardingProjectStatus(t, e, fixture.project, "approved")
 	at := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
-	e.runIdeationSchedule(ctx, IdeationSchedule{Cron: "CRON_TZ=UTC 0 9 * * *"}, at)
-	records, err := e.Store.List(ctx, "operations")
+	requireWorkflowSuccess(t, e.enqueueScheduledIdeation(ctx, DefaultSettings().Ideation, at))
+	e.dispatchQueuedIdeation(ctx)
+	e.background.Wait()
+	rows, err := e.Store.List(ctx, "operations")
 	requireWorkflowSuccess(t, err)
-	for _, record := range records {
-		op, err := store.Decode[model.Operation](record)
+	for _, row := range rows {
+		op, err := store.Decode[model.Operation](row)
 		requireWorkflowSuccess(t, err)
-		if op.Kind == "ideation" && op.Subject == fixture.project.ID {
-			return record.ID
+		if isScheduledIdeation(op) && op.Subject == fixture.project.ID {
+			return row.ID
 		}
 	}
-	t.Fatal("cron did not start ideation")
+	t.Fatal("local Git fixture did not queue a scheduled operation")
 	return ""
 }
 

@@ -212,12 +212,17 @@ func nativeCodingPlan(t *testing.T, live *model.Provider, choice *model.AgentCho
 
 func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool, plannedPaths ...string) (*Engine, model.ExecutionPlan, model.Project) {
 	t.Helper()
+	return nativeCodingPlanWithScanner(t, e, idea, live, choice, fallback, cleanQltyFixtureCheck(t), plannedPaths...)
+}
+
+func nativeCodingPlanWithScanner(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool, scanner model.Check, plannedPaths ...string) (*Engine, model.ExecutionPlan, model.Project) {
+	t.Helper()
 	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
 	ctx := context.Background()
 	project, err := e.Project(ctx, draft.ProjectID)
 	requireWorkflowSuccess(t, err)
-	configureNativeCodingRepository(t, e, &project)
+	configureNativeCodingRepositoryWithScanner(t, e, &project, scanner)
 	configureNativeCodingPeers(t, e, project, live, choice, fallback)
 
 	view, err := e.ReadLocalPlan(ctx, draft.ID)
@@ -251,6 +256,11 @@ func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *mod
 
 func configureNativeCodingRepository(t *testing.T, e *Engine, project *model.Project) {
 	t.Helper()
+	configureNativeCodingRepositoryWithScanner(t, e, project, cleanQltyFixtureCheck(t))
+}
+
+func configureNativeCodingRepositoryWithScanner(t *testing.T, e *Engine, project *model.Project, scanner model.Check) {
+	t.Helper()
 	root := project.Path
 	requireWorkflowSuccess(t, os.Mkdir(filepath.Join(root, "src"), 0700))
 	for path, content := range map[string]string{
@@ -270,7 +280,6 @@ fi
 	} {
 		requireWorkflowSuccess(t, os.WriteFile(filepath.Join(root, path), []byte(content), 0600))
 	}
-	scanner := cleanQltyFixtureCheck(t)
 	checks := []model.Check{
 		{Name: nativeCodingCheck, Command: []string{"/bin/sh", "fixture-check.sh"}, ReportFormat: "go-test-json", TimeoutSeconds: 10},
 		scanner,

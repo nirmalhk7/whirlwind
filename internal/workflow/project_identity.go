@@ -20,6 +20,12 @@ func localOnlyProject(project model.Project) bool {
 // CheckIdeationPrerequisites checks only the sources selected by this workflow.
 // Agentic mode uses scoped integration connections rather than the legacy CLI.
 func (e *Engine) CheckIdeationPrerequisites(ctx context.Context, project model.Project) error {
+	if err := e.checkProjectCheckout(ctx, project); err != nil {
+		return err
+	}
+	if project.Status == "error" {
+		return ErrProjectSetup
+	}
 	if e.Agentic(ctx) || localOnlyProject(project) {
 		return nil
 	}

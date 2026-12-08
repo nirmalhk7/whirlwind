@@ -135,6 +135,32 @@ func TestInboxMarqueeThroughPTY(t *testing.T) {
 	}
 }
 
+func TestCompletedInboxCheckoutThroughPTY(t *testing.T) {
+	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
+		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for seeded PTY acceptance")
+	}
+	data := t.TempDir()
+	s := openSeededTerminalStore(t, data)
+	w := workflow.New(s, nil, data)
+	w.PlansRoot = filepath.Join(data, "plans")
+	seedTerminalWorkflow(t, s, w, data)
+	mustSeedTerminal(t, s.Put(t.Context(), "execution_plans", "completed-inbox-fixture", model.ExecutionPlan{
+		ID: "completed-inbox-fixture", IdeaID: fixtureDraftIdea, IdeationRunID: "seeded-ideation", ProjectID: fixtureProject, Stage: "complete", PlanVersion: 3,
+		Issue:        model.Issue{Title: "Completed checkout fixture"},
+		PlanDocument: &model.PlanDocument{ApprovedHash: "approved-fixture-hash"},
+		Delivery: &model.LocalDelivery{Stage: "complete", Branch: "delivery/fixture", DeliveryCommit: "delivered-fixture",
+			Worktree: "/tmp/delivered-fixture", CheckoutCommands: []string{"git -C '/tmp/delivered-fixture' switch --detach 'delivered-fixture'"}},
+	}, 0))
+	startSeededTerminalControl(t, s, w, data)
+	python, err := exec.LookPath("python3")
+	mustSeedTerminal(t, err)
+	output, err := exec.Command(python, "../../scripts/dashboard-seeded-pty.py", data, "checkout").CombinedOutput()
+	if err != nil {
+		t.Fatalf("completed Inbox terminal failed: %v\n%s", err, output)
+	}
+	t.Logf("%s", output)
+}
+
 func startSeededTerminalControl(t *testing.T, s *store.Store, w *workflow.Engine, data string) {
 	t.Helper()
 	logFile, err := os.OpenFile(filepath.Join(data, terminalFixtureRequestsFile), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)

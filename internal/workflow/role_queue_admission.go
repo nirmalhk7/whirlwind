@@ -68,7 +68,7 @@ func (e *Engine) requestRoleHead(ctx context.Context, queue string) (RoleQueueAd
 		}
 		work := RoleWork{ProjectID: plan.ProjectID, Queue: queue, PlanID: record.ID, Version: record.Version}
 		admission, err := e.requestRolePlan(ctx, work)
-		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrProjectCheckout) || errors.Is(err, ErrProjectSetup) {
 			continue
 		}
 		return admission, err

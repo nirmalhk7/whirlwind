@@ -21,7 +21,7 @@ func TestParityPersistedHumanDecisionStopsAdapterAndReleasesAttempt(t *testing.T
 }
 
 func TestParityAnsweredQuestionResumesWithFreshAttemptDeadline(t *testing.T) {
-	h := newRetryHarness(t, model.AgentChoice{Provider: "fake", Model: "fixture-model"})
+	h := newRetryHarness(t)
 	ctx := context.Background()
 	h.engine.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(ctx context.Context, _ provider.Input, hooks provider.Hooks) (provider.Output, error) {
@@ -29,7 +29,7 @@ func TestParityAnsweredQuestionResumesWithFreshAttemptDeadline(t *testing.T) {
 			return provider.Output{}, err
 		})
 	}
-	_, err := h.run(ctx)
+	_, err := h.engine.agent(ctx, h.project, h.task, provider.Input{Role: "plan", CWD: h.cwd, Prompt: "finish"})
 	if !errors.Is(err, ErrHumanDecisionPending) {
 		t.Fatal(err)
 	}
@@ -51,10 +51,10 @@ func TestParityAnsweredQuestionResumesWithFreshAttemptDeadline(t *testing.T) {
 			if !strings.Contains(input.Prompt, "SQLite") {
 				t.Error("new attempt lost persisted human answer")
 			}
-			return provider.Output{Text: "Completed with clarified storage choice"}, nil
+			return (fakeAgent{}).Run(context.Background(), input, provider.Hooks{})
 		})
 	}
-	out, err := h.run(ctx)
+	out, err := h.engine.agent(ctx, h.project, h.task, provider.Input{Role: "plan", CWD: h.cwd, Prompt: "finish"})
 	requireWorkflowSuccess(t, err)
 	if out.AttemptID == first.AttemptID {
 		t.Fatal("human resume reused old ACP attempt")
@@ -80,7 +80,7 @@ func TestParityAnsweredQuestionResumesWithFreshAttemptDeadline(t *testing.T) {
 
 func assertPersistedHumanWaitStopsAttempt(t *testing.T, kind string) {
 	t.Helper()
-	h := newRetryHarness(t, model.AgentChoice{Provider: "fake", Model: "fixture-model"})
+	h := newRetryHarness(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	calls := 0
@@ -102,7 +102,7 @@ func assertPersistedHumanWaitStopsAttempt(t *testing.T, kind string) {
 			}
 		})
 	}
-	_, err := h.run(ctx)
+	_, err := h.engine.agent(ctx, h.project, h.task, provider.Input{Role: "plan", CWD: h.cwd, Prompt: "finish"})
 	if !errors.Is(err, ErrHumanDecisionPending) || calls != 1 {
 		t.Fatalf("persisted human wait did not stop attempt: calls=%d err=%v", calls, err)
 	}

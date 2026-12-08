@@ -21,6 +21,7 @@ func (step *taskStep) saveDeliveryAndClean(commit, attempt string) (bool, error)
 	delivery := step.task.Delivery
 	delivery.DeliveryCommit = commit
 	delivery.Message = delivery.CheckoutCommand(step.project.Path)
+	delivery.CheckoutCommands = []string{delivery.Message}
 	delivery.Stage = deliveryCleanupPending
 	step.task.LastAttemptID = attempt
 	if err := step.Store.Put(step.ctx, "execution_plans", step.task.ID, step.task, step.record.Version); err != nil {

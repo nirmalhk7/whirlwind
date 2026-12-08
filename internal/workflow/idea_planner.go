@@ -32,8 +32,8 @@ func (e *Engine) intakeApprovedIdeas(ctx context.Context) {
 		if err != nil || idea.DecisionStatus != "approved" || idea.ArchivedAt != "" || idea.PlanID != "" {
 			continue
 		}
-		project, err := e.Project(ctx, idea.ProjectID)
-		if err != nil || project.Paused {
+		project, err := e.dispatchProject(ctx, idea.ProjectID)
+		if err != nil {
 			continue
 		}
 		if err := e.intakeApprovedIdea(ctx, record, idea, project); err != nil {

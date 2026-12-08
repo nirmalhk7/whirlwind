@@ -83,6 +83,25 @@ func TestProjectPauseReceiptFailureRollsBack(t *testing.T) {
 	assertProjectPaused(t, s, "p", false)
 }
 
+func TestPausedProjectRejectsManualIdeationWithoutQueuingOperation(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	if err := s.Store.Put(ctx, "projects", "p", model.Project{ID: "p", Paused: true}, 0); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "http://localhost/api/v1/projects/p/ideation", strings.NewReader(`{}`))
+	r.Header.Set(idempotencyKeyHeader, "paused-ideation")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != 404 || !strings.Contains(w.Body.String(), `"route_not_found"`) {
+		t.Fatalf("ideation: %d %s", w.Code, w.Body)
+	}
+	operations, err := s.Store.List(ctx, "operations")
+	if err != nil || len(operations) != 0 {
+		t.Fatalf("paused request queued operation: %+v %v", operations, err)
+	}
+}
+
 func TestProjectPauseAndGlobalStopRemainIndependent(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()

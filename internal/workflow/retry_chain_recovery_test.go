@@ -58,6 +58,7 @@ func TestRestartBudgetSurvivesEngineRecreation(t *testing.T) {
 		t.Fatalf("persisted restart state = %d, %v; want exhausted count 4", restarts, err)
 	}
 	restarted := New(h.engine.Store, h.engine.GitHub, h.engine.Root)
+	restarted.codingCheckRunner = h.engine.codingCheckRunner
 	var calls []string
 	restarted.retryWait = func(context.Context, time.Duration) error { return nil }
 	restarted.Adapter = func(model.Provider) provider.Adapter {

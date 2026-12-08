@@ -88,6 +88,7 @@ type Submission struct {
 // LocalDelivery records a local-only promotion of the exact accepted candidate
 // commit. Its provenance stays tied to the reviewed commit and verification.
 type LocalDelivery struct {
+	CheckoutCommands  []string   `json:"checkout_commands,omitempty"`
 	DeliveryCommit    string     `json:"delivery_commit,omitempty"`
 	UnmetRequirements []string   `json:"unmet_requirements,omitempty"`
 	Adherence         *Adherence `json:"adherence,omitempty"`

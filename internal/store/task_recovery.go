@@ -86,7 +86,7 @@ func recoveryBudget(policy *model.BudgetPolicy, source string, usage model.Usage
 
 func recoveryDecision(task model.ExecutionPlan, project model.Project, stopped bool) (blocker, action, nextCheck string) {
 	switch task.Stage {
-	case "paused":
+	case "paused", "error":
 		return pausedRecoveryDecision(task, project, stopped)
 	case "waiting_quota":
 		if task.Wait == nil || task.Wait.PlanVersion != task.PlanVersion ||

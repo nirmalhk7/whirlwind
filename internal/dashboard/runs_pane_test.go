@@ -36,6 +36,24 @@ func TestRunsShowLocalTimestampBeforeRunID(t *testing.T) {
 	}
 }
 
+func TestRunsShowQueuedScheduledIdeation(t *testing.T) {
+	d := New()
+	d.Present(control.Snapshot{
+		"operations": {
+			record("scheduled", model.Operation{Kind: "ideation", Subject: "p", Stage: "queued", Input: map[string]string{"trigger": "cron"}}),
+			record("legacy", model.Operation{Kind: "ideation", Subject: "p", Stage: "queued", Input: map[string]string{"trigger": "project_registration"}}),
+		},
+	})
+	list := runList(d)
+	if list.GetItemCount() != 1 {
+		t.Fatalf("Runs has %d items, want one scheduled ideation run", list.GetItemCount())
+	}
+	label, details := list.GetItemText(0)
+	if !strings.Contains(label, "ID · queued") || !strings.HasSuffix(details, " · scheduled") {
+		t.Fatalf("queued scheduled run row = %q / %q", label, details)
+	}
+}
+
 func runList(d *Dashboard) *tview.List {
 	d.focus = 2
 	return d.focusedPanel().(*tview.List)

@@ -11,7 +11,7 @@ import (
 	"whirlwind/internal/store"
 )
 
-// Daily runs ideation for the latest due crontab minute per project, skipping completed schedules and delaying failed schedules until retry time.
+// Daily queues the latest cron occurrence and dispatches eligible ideation work.
 func (e *Engine) Daily(ctx context.Context) {
 	settings := e.settings(ctx)
 	if settings.Stopped {
@@ -20,7 +20,10 @@ func (e *Engine) Daily(ctx context.Context) {
 	if err := e.retireQueuedIdeation(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("retire obsolete ideation requests: %v", err)
 	}
-	e.runIdeationSchedule(ctx, settings.Ideation, time.Now())
+	if err := e.enqueueScheduledIdeation(ctx, settings.Ideation, time.Now()); err != nil && ctx.Err() == nil {
+		log.Printf("queue scheduled ideation: %v", err)
+	}
+	e.dispatchQueuedIdeation(ctx)
 }
 
 func (e *Engine) runIdeationSchedule(ctx context.Context, schedule IdeationSchedule, now time.Time) {

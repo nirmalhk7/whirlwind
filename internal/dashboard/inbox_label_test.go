@@ -172,3 +172,35 @@ func TestInboxRefreshKeepsTheOpenDirectionChooserOnItsOwnSelection(t *testing.T)
 		t.Fatalf("refresh moved the active chooser to %q", d.directionID)
 	}
 }
+
+func TestIdeaPlanKeepsOneInboxRowThroughCodingAndDelivery(t *testing.T) {
+	d := New()
+	project := model.Project{ID: "repo", Name: "Fixture"}
+	plan := model.ExecutionPlan{ID: "stable", IdeaID: "accepted", ProjectID: project.ID, PlanVersion: 3}
+	for _, tc := range []struct{ stage, phase, status string }{
+		{"coding", "verifying", "Verifying"},
+		{"coding", "coding", "in_coding"},
+		{"coding", "post_coding", "Post-coding"},
+		{"review", "", "in_reviewing"},
+		{"repair", "", "in_coding"},
+		{"submitting", "", "finalizing"},
+		{"complete", "", "complete"},
+		{"error", "", "error"},
+	} {
+		plan.Stage = tc.stage
+		snapshot := control.Snapshot{
+			"projects":        {record(project.ID, project)},
+			"execution_plans": {record(plan.ID, plan)},
+			"inbox":           {record("delivery-note", model.Notification{TaskID: plan.ID, Kind: "delivery", Message: "Delivery evidence saved"})},
+		}
+		if tc.phase != "" {
+			snapshot["operations"] = []model.Record{record("coding-phase:"+plan.ID, model.Operation{
+				Kind: "coding_phase", Subject: plan.ID, Stage: tc.phase, Input: plan.PlanVersion,
+			})}
+		}
+		d.Present(snapshot)
+		if len(d.inboxRows) != 1 || d.inboxRows[0].id != "plan:"+plan.ID || d.inboxRows[0].status != tc.status {
+			t.Fatalf("%s/%s: rows = %+v", tc.stage, tc.phase, d.inboxRows)
+		}
+	}
+}

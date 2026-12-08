@@ -52,6 +52,9 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 		return err
 	}
 	defer release()
+	if _, err := e.dispatchProject(ctx, p.ID); err != nil {
+		return err
+	}
 	key := "generation:" + p.ID
 	lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
 	if err != nil {

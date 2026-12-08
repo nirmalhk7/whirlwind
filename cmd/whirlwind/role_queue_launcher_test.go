@@ -21,13 +21,16 @@ func TestRoleQueueHTTPThroughLauncher(t *testing.T) {
 	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
 		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for the shipped-launcher socket test")
 	}
+	repo := t.TempDir()
+	repoPolicy, hash := seedTerminalRepository(t, repo)
+	project := model.Project{ID: "fixture-project", Name: "Queue Fixture", Path: repo, Policy: repoPolicy, PolicyHash: hash}
 	state, _ := startStoppedTestLauncher(t, "version: 1\nworkers: {stopped: true}\nproviders: []\nagents: {}\n")
 	commandPath := control.SocketPath(state)
 	assertPrivateLauncherSocket(t, commandPath)
 	queuePath := strings.TrimSuffix(commandPath, ".sock") + "-queues.sock"
 	assertPrivateLauncherSocket(t, queuePath)
 	assertLauncherQueueHTTP(t, queuePath)
-	assertLauncherCommands(t, state, commandPath)
+	assertLauncherCommands(t, state, commandPath, project)
 }
 
 func startStoppedTestLauncher(t *testing.T, configuration string) (state, home string) {
@@ -113,7 +116,7 @@ func assertLauncherQueueHTTP(t *testing.T, path string) {
 	}
 }
 
-func assertLauncherCommands(t *testing.T, state, path string) {
+func assertLauncherCommands(t *testing.T, state, path string, project model.Project) {
 	t.Helper()
 	ctx := t.Context()
 	response := callLauncherCommand(t, path, control.Request{RequestID: "events-1", Operation: "inspect.events", Limit: 20})
@@ -126,11 +129,14 @@ func assertLauncherCommands(t *testing.T, state, path string) {
 		}
 	}
 
-	// Seed a selected Planner revision. Workers stay stopped and the fixture has
-	// no configured project checkout or provider.
+	// Seed a selected Planner revision for a real checkout. Workers stay
+	// stopped and the fixture has no provider.
 	s := openSeededTerminalStore(t, state)
+	if err := s.Put(ctx, "projects", project.ID, project, 0); err != nil {
+		t.Fatal(err)
+	}
 	plan := model.ExecutionPlan{
-		ID: "fixture-plan", ProjectID: "fixture-project", Stage: "planning",
+		ID: "fixture-plan", ProjectID: project.ID, Stage: "planning",
 		Selection: &model.SelectionAuthorization{CandidateID: "fixture-idea", SelectedAt: "2026-01-01T00:00:00Z"},
 	}
 	if err := s.Put(ctx, "execution_plans", plan.ID, plan, 0); err != nil {

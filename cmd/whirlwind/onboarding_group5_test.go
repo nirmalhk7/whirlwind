@@ -8,40 +8,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"whirlwind/internal/github"
 	"whirlwind/internal/model"
-	"whirlwind/internal/store"
 )
 
-func TestCronDoesNotConsumeOccurrenceWhileGenerationIsLeased(t *testing.T) {
+func TestManualIdeationRouteIsUnavailable(t *testing.T) {
 	f := newOnboardingFixture(t, "codex")
 	var record model.Record
 	if err := json.Unmarshal(f.request(t, "POST", onboardingProjectsPath, map[string]string{"name": "Fixture", "path": f.repo}, 201), &record); err != nil {
 		t.Fatal(err)
 	}
-	project, err := store.Decode[model.Project](record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := "generation:" + project.ID
-	lease, err := f.server.Store.Claim(f.ctx, key, "scheduled", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.enableIdeationCron(t)
-	f.server.Engine.Daily(f.ctx)
-	for _, kind := range []string{"operations", "schedules"} {
-		records, err := f.server.Store.List(f.ctx, kind)
-		if err != nil || len(records) != 0 {
-			t.Fatalf("active generation lease caused cron to write %s: %d, %v", kind, len(records), err)
-		}
-	}
-	if err := f.server.Store.Release(f.ctx, key, "scheduled", lease.Fence); err != nil {
-		t.Fatal(err)
-	}
-	f.verifyIdeation(t, project, "codex")
+	f.request(t, "POST", "/projects/"+record.ID+"/ideation", map[string]any{}, 404)
 }
 
 func removeOnboardingPolicy(t *testing.T, f onboardingFixture) {

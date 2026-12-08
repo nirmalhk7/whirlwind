@@ -30,6 +30,8 @@ type agentRun struct {
 	queuePosition        int
 	queueLength          int
 	autofixReadRoots     []string
+	codingQlty           *codingQlty
+	codingRepairChoice   model.AgentChoice
 }
 
 func (e *Engine) agent(ctx context.Context, p model.Project, t model.ExecutionPlan, input provider.Input) (provider.Output, error) {
@@ -68,7 +70,16 @@ func (a *agentRun) run() (provider.Output, error) {
 	if err != nil {
 		return provider.Output{}, err
 	}
-	return a.route()
+	out, err := a.route()
+	if !errors.Is(err, errCodingQltyRepair) || a.ctx.Err() != nil {
+		return out, err
+	}
+	a.input.Prompt = qltyRepairPrompt(err)
+	out, err = a.routeChoices([]model.AgentChoice{a.codingRepairChoice})
+	if errors.Is(err, errCodingQltyRepair) {
+		err = fmt.Errorf("Coding remediation exhausted; resolve the check failures in %s and retry: %w", a.input.CWD, err)
+	}
+	return out, err
 }
 func (a *agentRun) loadAgentHooks() error {
 	if err := a.Store.RefreshSettings(a.ctx); err != nil {

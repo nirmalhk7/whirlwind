@@ -157,7 +157,7 @@ func TestIdeationRepairsOnlyMissingCategoriesAndPreservesAcceptedCandidates(t *t
 	}
 }
 
-func TestIdeationPromptsWithAllCurrentDraftTitlesOnly(t *testing.T) {
+func TestIdeationPromptsWithDraftTitlesAndCompleteScopedHistory(t *testing.T) {
 	f := prepareNoveltyTest(t, nil)
 	ctx := t.Context()
 	seedDraftIdeas(t, f.engine.Store, f.project.ID, 5)
@@ -180,6 +180,10 @@ func TestIdeationPromptsWithAllCurrentDraftTitlesOnly(t *testing.T) {
 		requireWorkflowSuccess(t, f.engine.Store.Put(ctx, "ideas", id, idea, record.Version))
 	}
 
+	const rejected = "proposal-not-in-inbox"
+	requireWorkflowSuccess(t, f.engine.Store.RecordProposalRejection(ctx, model.Proposal{
+		ID: rejected, ProjectID: f.project.ID, Title: "Previously rejected idea", Fingerprint: "rejected-history-fixture",
+	}, "Already covered"))
 	var prompts []string
 	f.engine.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(ctx context.Context, in provider.Input, hooks provider.Hooks) (provider.Output, error) {
@@ -193,6 +197,21 @@ func TestIdeationPromptsWithAllCurrentDraftTitlesOnly(t *testing.T) {
 					input = string(data)
 					break
 				}
+			}
+			historyFiles, err := filepath.Glob(filepath.Join(in.CWD, "whirlwind-history-*.json"))
+			requireWorkflowSuccess(t, err)
+			if len(historyFiles) != 1 || !strings.Contains(input, filepath.Base(historyFiles[0])) || !in.ReadOnly {
+				t.Fatalf("history was not referenced by the read-only generator: files=%v", historyFiles)
+			}
+			history, err := os.ReadFile(historyFiles[0])
+			requireWorkflowSuccess(t, err)
+			for _, id := range []string{archivedID, approvedID, rejected} {
+				if !strings.Contains(string(history), id) {
+					t.Errorf("referenced history omitted %q", id)
+				}
+			}
+			if strings.Contains(string(history), other.ID) || !strings.Contains(input, "Do not repeat semantically similar ideas") {
+				t.Error("history crossed project scope or lacks the semantic novelty instruction")
 			}
 			prompts = append(prompts, input)
 			return f.fixture.Run(ctx, in, hooks)

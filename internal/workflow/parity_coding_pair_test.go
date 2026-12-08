@@ -176,9 +176,8 @@ func TestParityReviewEvaluationIncludesPreparedChecklist(t *testing.T) {
 	}
 	submissionGit(t, plan.Worktree, "add", "result.txt")
 	submissionGit(t, plan.Worktree, "commit", "-m", "implement result before review")
-	if err := e.verify(ctx, project, &plan); err != nil {
-		t.Fatal(err)
-	}
+	requireWorkflowSuccess(t, e.verify(ctx, project, &plan))
+	requireWorkflowSuccess(t, e.requireIntegratedQlty(ctx, project, &plan))
 	key := fmt.Sprintf("%s:%d", plan.ID, plan.PlanVersion)
 	prepared := reviewerPreparation{PlanID: plan.ID, PlanVersion: plan.PlanVersion, Base: plan.Base, DocumentHash: plan.PlanDocument.ApprovedHash, AttemptID: "preparation-attempt", Checklist: []preparationItem{{RequirementID: "REQ-RESULT", Inspection: "Look for exact result file and independent runner evidence."}}}
 	if err := e.Store.Put(ctx, "review_preparations", key, prepared, 0); err != nil {
@@ -238,7 +237,11 @@ func TestParityReviewEvaluationRejectsIncompleteOrMismatchedReport(t *testing.T)
 			plan.VerificationID = "report-identity-test"
 			putPairReportFixture(t, e, plan, project, test.stage, test.alter)
 			step := &taskStep{Engine: e, ctx: ctx, project: project, task: plan}
-			if _, err := step.reviewSnapshot(); err == nil || !strings.Contains(err.Error(), "report") {
+			if _, err := step.reviewSnapshot(); !errors.Is(err, errCodingQlty) {
+				t.Fatalf("unverified Qlty tree reached Reviewer: %v", err)
+			}
+			head := submissionGit(t, plan.Worktree, "rev-parse", "HEAD")
+			if err := step.validateReviewRunnerReport(head); err == nil || !strings.Contains(err.Error(), "report") {
 				t.Fatalf("invalid complete-report handoff accepted: %v", err)
 			}
 		})

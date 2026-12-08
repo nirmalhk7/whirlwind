@@ -134,3 +134,26 @@ func (s *Store) pendingReconsiderationRows(ctx context.Context, project string, 
 func validPendingReconsiderationView(request model.ProposalReconsideration, project string) bool {
 	return request.ProjectID == project && request.Status == "pending" && request.ID != "" && request.PredecessorID != "" && strings.TrimSpace(request.Reason) != ""
 }
+
+// CompleteProposalHistory returns all durable proposal outcomes, including rejected
+// generator candidates that never became Inbox ideas.
+func (s *Store) CompleteProposalHistory(ctx context.Context, project string) ([]model.Proposal, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT data FROM proposals WHERE project_id=? ORDER BY id", project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var history []model.Proposal
+	for rows.Next() {
+		var data []byte
+		var proposal model.Proposal
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(data, &proposal); err != nil {
+			return nil, err
+		}
+		history = append(history, proposal)
+	}
+	return history, rows.Err()
+}

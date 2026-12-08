@@ -335,7 +335,7 @@ func TestParityCodingCheckSnapshotPreservesDirectoryToFileReplacement(t *testing
 	a := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, task: plan, input: provider.Input{CWD: repo}}}
 	root := t.TempDir()
 	target := filepath.Join(root, "frozen")
-	if err := a.freezeCodingCheck(ctx, root, target, fingerprint, files); err != nil {
+	if err := freezeCodingCheck(ctx, a.input.CWD, root, target, fingerprint, files); err != nil {
 		t.Fatalf("valid directory-to-file change could not be frozen: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(target, "replacement"))
@@ -372,7 +372,7 @@ func TestParityCodingCheckSnapshotPreservesFileToDirectoryReplacement(t *testing
 	a := &agentAttempt{agentRun: &agentRun{Engine: e, ctx: ctx, task: plan, input: provider.Input{CWD: repo}}}
 	root := t.TempDir()
 	target := filepath.Join(root, "frozen")
-	if err := a.freezeCodingCheck(ctx, root, target, fingerprint, files); err != nil {
+	if err := freezeCodingCheck(ctx, a.input.CWD, root, target, fingerprint, files); err != nil {
 		t.Fatalf("valid file-to-directory change could not be frozen: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(target, "replacement", "new.txt"))

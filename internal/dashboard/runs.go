@@ -63,8 +63,10 @@ func (d *Dashboard) appendOperationRuns(rows []runRow) []runRow {
 		if operation.Kind != "ideation" {
 			continue
 		}
+		input, _ := operation.Input.(map[string]any)
+		queuedSchedule := operation.Stage == "queued" && input["trigger"] == "cron"
 		hasPartialError := operation.Stage == "partial" && operation.Error != ""
-		if (!visibleRunStatus(operation.Stage) && !hasPartialError) || ideationHadNoQualifyingDirection(operation) {
+		if (!visibleRunStatus(operation.Stage) && !queuedSchedule && !hasPartialError) || ideationHadNoQualifyingDirection(operation) {
 			continue
 		}
 		rows = append(rows, runRow{id: record.ID, projectID: operation.Subject, operation: &operation, started: runStart(operation.StartedAt, record.UpdatedAt), order: record.CreatedOrder})

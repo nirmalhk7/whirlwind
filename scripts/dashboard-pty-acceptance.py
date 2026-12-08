@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from dashboard_pty_support import RENDER_MARKER, dashboard_pty
+from dashboard_pty_support import dashboard_pty
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -49,7 +49,7 @@ def main(project=None):
     runtime = scratch / "runtime"
     runtime.mkdir(mode=0o700)
     settings = scratch / "settings.yaml"
-    project_marker = b"No projects"
+    project_marker = "No projects"
     if project is not None:
         settings.write_text(
             json.dumps(
@@ -58,12 +58,12 @@ def main(project=None):
                     "projects": [str(project)],
                     "providers": [],
                     "agents": {},
-                    "workers": {"stopped": True, "ideation": {"on_registration": False}},
+                    "workers": {"stopped": True},
                 }
             ),
             encoding="utf-8",
         )
-        project_marker = project.name.encode("utf-8")
+        project_marker = project.name
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
@@ -89,7 +89,7 @@ def main(project=None):
         run_cli(env, "start")
         started = True
         before = json.loads(state_path.read_text(encoding="utf-8"))
-        first_output = dashboard_pty(env, project_marker=project_marker)
+        dashboard_pty(env, project_marker=project_marker)
         if run_cli(env, "status").find("supervisor: running") < 0:
             raise AssertionError("supervisor did not survive the first dashboard exit")
         after_first = json.loads(state_path.read_text(encoding="utf-8"))
@@ -97,11 +97,11 @@ def main(project=None):
             raise AssertionError(
                 "first dashboard exit changed supervisor identity or durable state"
             )
-        second_output = dashboard_pty(
+        dashboard_pty(
             env,
             rows=24,
             columns=80,
-            additional_markers=(b"? all keys | Tab/Shift-Tab panels",),
+            check_help=True,
             project_marker=project_marker,
         )
         if run_cli(env, "status").find("supervisor: running") < 0:
@@ -109,8 +109,6 @@ def main(project=None):
         after_second = json.loads(state_path.read_text(encoding="utf-8"))
         if before != after_second:
             raise AssertionError("reopening the dashboard reset or replaced supervisor state")
-        if RENDER_MARKER not in first_output or RENDER_MARKER not in second_output:
-            raise AssertionError("one of the PTY sessions did not render the dashboard")
         if project is not None:
             run_cli(env, "restart")
             restarted = json.loads(state_path.read_text(encoding="utf-8"))
@@ -126,7 +124,7 @@ def main(project=None):
         ):
             raise AssertionError("owned scratch supervisor did not stop cleanly")
         print(
-            "PASS: exact dashboard command rendered, exited, reopened at 80×24 with compact help, and preserved the same scratch supervisor until owned stop."
+            "PASS: exact dashboard command rendered, reopened at 80×24, opened Keyboard instructions with ?, closed help with Esc, and preserved the scratch supervisor until owned stop."
         )
     finally:
         if started or start_attempted:

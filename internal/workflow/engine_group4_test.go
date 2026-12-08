@@ -90,6 +90,7 @@ func resumeUnitCheckpoint(t *testing.T, ctx context.Context, e *Engine, project 
 	latest, err := e.Store.Get(ctx, "execution_plans", task.ID)
 	requireWorkflowSuccess(t, err)
 	restarted := New(e.Store, e.GitHub, e.Root)
+	restarted.codingCheckRunner = e.codingCheckRunner
 	restarted.PlansRoot = e.PlansRoot
 	resumedDirtyWork := false
 	restarted.Adapter = func(model.Provider) provider.Adapter {

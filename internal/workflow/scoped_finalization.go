@@ -15,7 +15,7 @@ func (step *taskStep) finishScopedLocalDelivery() (bool, error) {
 	if err := prepareScopedDeliveryWorktree(step.ctx, delivery); err != nil {
 		return true, err
 	}
-	prompt := "Inspect the exact accepted code version in this read-only worktree. Invoke finalize_delivery with an empty object to publish its local delivery reference. Only that trusted operation may finalize; do not edit files or run Git writes. No remote operations. After successful finalization, write the checkout report." +
+	prompt := "Inspect the exact accepted code version in this read-only worktree. Invoke finalize_delivery with an empty object to publish its local delivery reference. Only that trusted operation may finalize; do not edit files or run Git writes. No remote operations." +
 		finalizerReportInstructions(step.project.Path, delivery) +
 		"\nUnmet requirements: " + jsonText(delivery.UnmetRequirements) +
 		"\nPlan:\n" + step.approvedPlanPrompt() +

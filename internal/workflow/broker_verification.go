@@ -76,7 +76,7 @@ func (a *agentAttempt) runIndependentCodingCheck(ctx context.Context, check mode
 	a.gitMu.Lock()
 	err := a.recordCodingSnapshot(ctx, identity)
 	if err == nil {
-		err = a.freezeCodingCheck(ctx, root, source, fingerprint, files)
+		err = freezeCodingCheck(ctx, a.input.CWD, root, source, fingerprint, files)
 	}
 	a.gitMu.Unlock()
 	if err != nil {
@@ -106,7 +106,7 @@ func (a *agentAttempt) recordCodingSnapshot(ctx context.Context, identity string
 
 // Copy into a private repository before committing the dirty snapshot. The
 // operator's files, original Git index, refs and object database stay untouched.
-func (a *agentAttempt) freezeCodingCheck(ctx context.Context, root, target, fingerprint string, files map[string]string) error {
+func freezeCodingCheck(ctx context.Context, cwd, root, target, fingerprint string, files map[string]string) error {
 	if _, err := os.Stat(target); err == nil {
 		actual, _, _, err := codingSnapshot(ctx, target)
 		if err != nil || actual != fingerprint {
@@ -122,21 +122,24 @@ func (a *agentAttempt) freezeCodingCheck(ctx context.Context, root, target, fing
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 	stage := filepath.Join(scratch, "source")
-	if _, err := submissionGitRun(ctx, scratch, "-c", brokerNoHooksArgument, "clone", "--no-hardlinks", "--", a.input.CWD, stage); err != nil {
+	if _, err := submissionGitRun(ctx, scratch, "-c", brokerNoHooksArgument, "clone", "--no-hardlinks", "--", cwd, stage); err != nil {
 		return err
 	}
-	head, err := submissionCommit(ctx, a.input.CWD, "HEAD")
+	head, err := submissionCommit(ctx, cwd, "HEAD")
 	if err != nil {
 		return err
 	}
 	if _, err := submissionGitRun(ctx, stage, "-c", brokerNoHooksArgument, "checkout", "--detach", head); err != nil {
 		return err
 	}
-	if err := a.copyCodingSnapshot(stage, files); err != nil {
+	if err := copyCodingSnapshot(cwd, stage, files); err != nil {
 		return err
 	}
 	actual, _, _, err := codingSnapshot(ctx, stage)
-	if err != nil || actual != fingerprint {
+	if err != nil {
+		return fmt.Errorf("validate frozen Coding check snapshot: %w", err)
+	}
+	if actual != fingerprint {
 		return errors.New("source changed while freezing Coding check snapshot")
 	}
 	if _, err := submissionGitRun(ctx, stage, "add", "-A", "--", "."); err != nil {
@@ -148,8 +151,8 @@ func (a *agentAttempt) freezeCodingCheck(ctx context.Context, root, target, fing
 	return os.Rename(stage, target)
 }
 
-func (a *agentAttempt) copyCodingSnapshot(stage string, files map[string]string) error {
-	source, err := os.OpenRoot(a.input.CWD)
+func copyCodingSnapshot(cwd, stage string, files map[string]string) error {
+	source, err := os.OpenRoot(cwd)
 	if err != nil {
 		return err
 	}

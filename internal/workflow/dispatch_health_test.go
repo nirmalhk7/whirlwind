@@ -43,7 +43,7 @@ func TestRunCycleReportsRecoveryBlockWithoutDispatchAndOnlyClearsAfterCheck(t *t
 	}
 	setStopped(false)
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "operations", dispatchFixtureQueuedOperation, model.Operation{
-		Kind: "ideation", Subject: f.project.ID, Stage: "queued", Input: map[string]any{"day": "2026-11-24", "fresh": true},
+		Kind: "ideation", Subject: f.project.ID, Stage: "queued", Input: map[string]any{"day": "2026-11-24", "trigger": scheduledIdeationTrigger},
 	}, 0))
 	registry := filepath.Join(e.Root, "supervisor", "standalone")
 	requireWorkflowSuccess(t, os.MkdirAll(registry, 0700))

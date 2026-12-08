@@ -65,7 +65,7 @@ func pausePlanState(plan *model.ExecutionPlan) error {
 }
 
 func resumePlanState(plan *model.ExecutionPlan) error {
-	if plan.Stage != "paused" || !plan.HasSelection() || plan.PR != "" {
+	if (plan.Stage != "paused" && plan.Stage != "error") || !plan.HasSelection() || plan.PR != "" {
 		return store.ErrConflict
 	}
 	if plan.IdeaID != "" && plan.ResumeStage == "planning" {
@@ -83,7 +83,7 @@ func resumePlanState(plan *model.ExecutionPlan) error {
 	}
 	plan.Error, plan.ResumeStage = "", ""
 	plan.EligibilityOverride = !plan.Issue.Eligible()
-	plan.UnchangedFailures, plan.Recoveries = 0, 0
+	plan.UnchangedFailures, plan.Recoveries, plan.HostCheckFailures = 0, 0, 0
 	plan.Wait = nil
 	plan.RecoveryGeneration++
 	return nil
