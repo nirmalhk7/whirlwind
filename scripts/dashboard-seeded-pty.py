@@ -23,45 +23,7 @@ def checked_wait(session, predicate, description):
     deadline = time.monotonic() + TIMEOUT
     while not predicate():
         if time.monotonic() >= deadline or not session.read_available(0.05):
-            raise AssertionError(f"waiting for {description}:\n{terminal_text(session.output)}")
-
-
-TERMINAL_TOKEN = re.compile(
-    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|"
-    r"\x1b[()][A-Za-z0-9]|\x1b[@-_]|[\r\n\b]|[^\x00-\x1f\x7f]+"
-)
-
-
-def terminal_text(output):
-    """Reconstruct visible text from tcell's positioned redraws."""
-    rows, columns = 32, TERMINAL_COLUMNS
-    screen = [[" "] * columns for _ in range(rows)]
-    row, col = 0, 0
-    for token in TERMINAL_TOKEN.findall(output.decode("utf-8", errors="replace")):
-        if token.startswith("\x1b["):
-            params, action = token[2:-1], token[-1]
-            if action in "Hf":
-                coords = params.split(";")
-                row = int(coords[0] or "1") - 1
-                col = (int(coords[1] or "1") if len(coords) > 1 else 1) - 1
-            elif token in ("\x1b[2J", "\x1b[?1049h", "\x1b[?1049l"):
-                screen = [[" "] * columns for _ in range(rows)]
-            elif action == "K" and 0 <= row < rows:
-                screen[row][col:] = [" "] * (columns - col)
-        elif token.startswith("\x1b"):
-            continue
-        elif token == "\r":
-            col = 0
-        elif token == "\n":
-            row += 1
-        elif token == "\b":
-            col = max(0, col - 1)
-        else:
-            for char in token:
-                if 0 <= row < rows and 0 <= col < columns:
-                    screen[row][col] = char
-                col += 1
-    return "\n".join("".join(row) for row in screen)
+            raise AssertionError(f"waiting for {description}:\n{session.screen_text()}")
 
 
 def see(session, marker, start=0, *, raw=False):
@@ -70,7 +32,7 @@ def see(session, marker, start=0, *, raw=False):
             return False
         if raw:
             return marker in session.output[start:]
-        return marker.decode("ascii") in terminal_text(session.output)
+        return marker.decode("ascii") in session.screen_text()
 
     checked_wait(session, rendered, marker)
     return len(session.output)
@@ -115,7 +77,7 @@ def close_modal(session):
     send(session, ESCAPE)
 
     def restored_main():
-        header = terminal_text(session.output).splitlines()[0]
+        header = session.screen_text().splitlines()[0]
         return "Projects" in header[:26] and "Inbox" in header[26:]
 
     checked_wait(session, restored_main, "restored dashboard panel headers")
@@ -131,7 +93,7 @@ def idea(session):
 
 
 def find_inbox_row(session, title, status=None):
-    lines = terminal_text(session.output).splitlines()
+    lines = session.screen_text().splitlines()
     if "Inbox" not in lines[0] or "Projects" not in lines[0]:
         return None
     for index, line in enumerate(lines[1:]):
@@ -190,7 +152,7 @@ def initial_session(session, data):
     finally:
         (data / "block-snapshot-release").touch()
     see(session, b"fixture-fail")
-    runs = terminal_text(session.output)
+    runs = session.screen_text()
     if "Auto ideation" in runs or not re.search(r"(?m)^.ID [o·] failed\b", runs):
         raise AssertionError(f"registration-triggered run must use the ID label:\n{runs}")
     if not re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} [o·] fixture-fail", runs):
@@ -249,7 +211,7 @@ def initial_session(session, data):
     see(session, b"decision saved by supervisor")
     checked_wait(
         session,
-        lambda: "Decline fixture proposal" not in terminal_text(session.output),
+        lambda: "Decline fixture proposal" not in session.screen_text(),
         "archived idea removed from Inbox",
     )
 
@@ -323,8 +285,8 @@ def reopened_session(session, data):
     decision(session, data, "plan.review", 2, b"\t" * 3 + ENTER)
     checked_wait(
         session,
-        lambda: "Inbox" in terminal_text(session.output).splitlines()[0]
-        and "Reject fixture plan" not in terminal_text(session.output),
+        lambda: "Inbox" in session.screen_text().splitlines()[0]
+        and "Reject fixture plan" not in session.screen_text(),
         "rejected plan removed from Inbox",
     )
     quit_session(session)
@@ -353,7 +315,13 @@ def fixture_environment(data):
         # and its PTY; skip only its unavailable syntax highlighting command.
         shim = data / "vim"
         shim.write_text(
-            '#!/bin/sh\nexec "$WHIRLWIND_FIXTURE_VI" -n -c "setlocal filetype=markdown" -- "$7"\n'
+            "#!/bin/sh\n"
+            "for arg do\n"
+            "    shift\n"
+            '    if [ "$arg" = "syntax enable" ]; then arg=; fi\n'
+            '    set -- "$@" "$arg"\n'
+            "done\n"
+            'exec "$WHIRLWIND_FIXTURE_VI" "$@"\n'
         )
         shim.chmod(0o700)
         env["WHIRLWIND_FIXTURE_VI"] = vi
@@ -363,7 +331,7 @@ def fixture_environment(data):
 
 def marquee_session(session):
     see(session, b"Marquee fixture")
-    if "MARQUEE-END" in terminal_text(session.output):
+    if "MARQUEE-END" in session.screen_text():
         raise AssertionError("fixture title fits before marquee scrolls")
     see(session, b"MARQUEE-END")
     quit_session(session)
