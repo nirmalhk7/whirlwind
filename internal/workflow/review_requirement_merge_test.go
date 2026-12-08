@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"whirlwind/internal/github"
@@ -49,7 +48,7 @@ func TestSpecialistFailedRequirementOverridesPrimaryPass(t *testing.T) {
 	}
 }
 
-func TestCriticalAcceptedLocalReviewWaitsForBoundHumanApproval(t *testing.T) {
+func TestCriticalAcceptedLocalReviewRoutesToFinalizer(t *testing.T) {
 	e, task, _ := testEngine(t)
 	task.Risk = "critical"
 	task.PlanVersion = 4
@@ -67,25 +66,12 @@ func TestCriticalAcceptedLocalReviewWaitsForBoundHumanApproval(t *testing.T) {
 	if err := step.applyReview(review); err != nil {
 		t.Fatal(err)
 	}
-	if step.task.Stage != "approval" || step.task.Approved || step.task.Submission != nil {
-		t.Fatalf("critical local work bypassed approval: %+v", step.task)
+	if step.task.Stage != "submitting" || step.task.Approved || step.task.Submission != nil {
+		t.Fatalf("accepted review did not advance to local finalization: %+v", step.task)
 	}
-	var approval model.Notification
 	for _, change := range step.pending {
-		notice, ok := change.Value.(model.Notification)
-		if !ok {
-			continue
-		}
-		if notice.Kind == "critical_approval" {
-			approval = notice
-		}
-		if notice.Role == "review" && notice.Kind == "Accepted" {
-			t.Fatalf("acceptance duplicated the human approval entry: %+v", notice)
-		}
-	}
-	for _, expected := range []string{task.ReviewedCommit, task.ReviewID, task.VerificationID, project.PolicyHash, "plan version 4"} {
-		if !strings.Contains(approval.Message, expected) {
-			t.Fatalf("approval notification lacks binding %q: %q", expected, approval.Message)
+		if notice, ok := change.Value.(model.Notification); ok && notice.Kind == "critical_approval" {
+			t.Fatalf("review requested a second approval: %+v", notice)
 		}
 	}
 }

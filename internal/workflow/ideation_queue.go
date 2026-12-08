@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"sort"
 	"time"
 
 	"whirlwind/internal/model"
@@ -16,13 +17,27 @@ func (e *Engine) dispatchQueuedIdeation(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	sort.SliceStable(records, func(i, j int) bool { return roleQueueRowBefore(records[i], records[j]) })
+	projects := make(map[string]bool)
 	for _, record := range records {
 		op, err := store.Decode[model.Operation](record)
-		if err != nil || op.Kind != "ideation" || op.Stage != "queued" {
+		if err != nil || op.Kind != "ideation" || op.Stage != "queued" || !isScheduledIdeation(op) {
 			continue
 		}
-		project, err := e.Project(ctx, op.Subject)
-		if err != nil || project.Paused {
+		if projects[op.Subject] {
+			continue
+		}
+		projects[op.Subject] = true
+		if input, ok := op.Input.(map[string]any); ok {
+			if retry, _ := input["eligible_at"].(string); retry != "" {
+				next, _ := time.Parse(time.RFC3339Nano, retry)
+				if time.Now().Before(next) {
+					continue
+				}
+			}
+		}
+		project, err := e.dispatchProject(ctx, op.Subject)
+		if err != nil || project.Status == "draft" {
 			continue
 		}
 		if err := e.Store.CheckIdeationDraftLimit(ctx, project.ID); err != nil {
@@ -82,6 +97,7 @@ func (e *Engine) runQueuedIdeation(ctx context.Context, project model.Project, r
 	e.renewLease(ctx, cancel, key, fence, nil)
 	input, _ := json.Marshal(op.Input)
 	var request struct {
+		Slot  string `json:"slot"`
 		Day   string `json:"day"`
 		Fresh bool   `json:"fresh"`
 	}
@@ -90,6 +106,9 @@ func (e *Engine) runQueuedIdeation(ctx context.Context, project model.Project, r
 	}
 	if request.Day == "" {
 		request.Day = time.Now().UTC().Format("2006-01-02")
+	}
+	if slot, err := time.Parse(time.RFC3339, request.Slot); err == nil {
+		ctx = context.WithValue(ctx, ideationScheduleSlotKey{}, slot)
 	}
 	failure := e.Ideate(WithFreshDiscovery(WithOperation(ctx, record.ID), request.Fresh), project, request.Day)
 	return e.finishQueuedIdeation(ctx, record.ID, failure)
@@ -140,6 +159,17 @@ func (e *Engine) finishQueuedIdeation(ctx context.Context, id string, failure er
 		}
 		if errors.Is(failure, store.ErrLeased) || (errors.Is(failure, store.ErrIdeationDraftLimit) && accepted == 0) {
 			op.Stage, op.Error = "queued", ""
+		}
+		var wait *AdmissionWait
+		if errors.As(failure, &wait) && accepted == 0 {
+			op.Stage = "queued"
+			if input, ok := op.Input.(map[string]any); ok {
+				next := wait.NextCheck
+				if next.Before(time.Now().Add(time.Second)) {
+					next = time.Now().Add(time.Minute)
+				}
+				input["eligible_at"] = next.UTC().Format(time.RFC3339Nano)
+			}
 		}
 		if errors.Is(failure, ErrHumanDecisionPending) {
 			op.Stage = "paused"

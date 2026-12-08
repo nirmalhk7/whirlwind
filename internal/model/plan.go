@@ -57,6 +57,8 @@ type ExecutionPlan struct {
 	ReviewPasses           int                     `json:"review_passes"`
 	UnchangedFailures      int                     `json:"unchanged_failures"`
 	Recoveries             int                     `json:"recoveries"`
+	VerifiedQltyTree       string                  `json:"verified_qlty_tree,omitempty"`
+	HostCheckFailures      int                     `json:"host_check_failures,omitempty"`
 	RecoveryGeneration     int                     `json:"recovery_generation,omitempty"`
 	Fingerprint            string                  `json:"fingerprint,omitempty"`
 	Risk                   string                  `json:"risk,omitempty"`

@@ -25,6 +25,17 @@ func (a *agentRun) newAttempt(chosen model.Provider) (_ *agentAttempt, resultErr
 			}
 		}
 	}()
+	if a.input.Role == "code" {
+		if resultErr = a.codingPhase("verifying"); resultErr != nil {
+			return nil, resultErr
+		}
+		if resultErr = a.runCodingHookPhase(true); resultErr != nil {
+			return nil, fmt.Errorf("%w: pre-coding commands failed in %s: %w", errCodingQlty, a.input.CWD, resultErr)
+		}
+		if resultErr = a.beforeCodingQlty(); resultErr != nil {
+			return nil, resultErr
+		}
+	}
 	if resultErr = execution.launch(); resultErr != nil {
 		return nil, resultErr
 	}

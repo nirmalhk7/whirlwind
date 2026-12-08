@@ -35,6 +35,7 @@ func codingSnapshotManifest(ctx context.Context, cwd string) (string, string, st
 	manifest := map[string]string{}
 	names := strings.Split(files, "\x00")
 	slices.Sort(names)
+	names = slices.Compact(names)
 	for _, file := range names {
 		if file == "" || strings.HasPrefix(file, ".git/") {
 			continue

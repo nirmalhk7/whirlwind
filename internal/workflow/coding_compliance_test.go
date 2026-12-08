@@ -186,6 +186,7 @@ func TestCodingConflictResumesAndSupervisorCommitsScopedResolution(t *testing.T)
 	submissionGit(t, project.Path, "config", "core.hooksPath", filepath.Dir(hook))
 	requireWorkflowSuccess(t, os.WriteFile(hook, []byte("#!/bin/sh\ntouch hook-ran\n"), 0700))
 	restarted := New(e.Store, e.GitHub, e.Root)
+	restarted.codingCheckRunner = e.codingCheckRunner
 	restarted.Adapter = e.Adapter
 	_, err := restarted.mergeUnit(ctx, project, &task, &unit)
 	requireWorkflowSuccess(t, err)

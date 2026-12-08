@@ -17,14 +17,15 @@ var errAttemptDeadline = errors.New("provider attempt reached its wall-clock dea
 
 type agentAttempt struct {
 	*agentRun
-	chosen      model.Provider
-	id          string
-	state       model.Attempt
-	mu          sync.Mutex
-	checkMu     sync.Mutex
-	eventErr    error
-	cancel      context.CancelFunc
-	budgetClock *runtimeBudget
+	chosen         model.Provider
+	id             string
+	state          model.Attempt
+	mu             sync.Mutex
+	checkMu        sync.Mutex
+	eventErr       error
+	cancel         context.CancelFunc
+	budgetClock    *runtimeBudget
+	adapterInvoked bool
 }
 
 func (a *agentAttempt) execute() (provider.Output, error) {
@@ -46,10 +47,12 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	a.cancel = cancel
 	a.mu.Unlock()
 	defer cancel()
+	if err := a.recheckProjectBeforeAdapter(ctx); err != nil {
+		return a.finishExecution(provider.Output{}, err, persistedAttemptStart(a.state))
+	}
 	if err := a.updateProcessState(ctx, "adapter_running"); err != nil {
 		return provider.Output{}, a.persistenceError(err)
 	}
-	stopHeartbeat := a.startWorkerHeartbeat(ctx)
 	hooks := a.executionHooks()
 	input := a.input
 	input.SelectedIntegrationScopes = nil
@@ -57,7 +60,16 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 		input.Prompt += "\nScope overrides for this provider only (unlisted connected sources remain discoverable):\n" + jsonText(input.IntegrationScopes)
 	}
 	input.Policy = a.project.Policy
+	if input.Role == "code" {
+		if err := a.codingPhase("coding"); err != nil {
+			return a.finishExecution(provider.Output{}, err, persistedAttemptStart(a.state))
+		}
+		input.Policy.CodingHooks = nil
+		input.AgentHooks = model.AgentHookChecks{}
+	}
+	stopHeartbeat := a.startWorkerHeartbeat(ctx)
 	started := time.Now()
+	a.adapterInvoked = true
 	output, err := a.Adapter(provider.ExecutionProvider(a.chosen, input.Thinking)).Run(ctx, input, hooks)
 	stopHeartbeat()
 	processCtx, processCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -91,6 +103,11 @@ func (a *agentAttempt) executionHooks() provider.Hooks {
 	if a.budgetClock != nil {
 		hooks.Questions = a.pausedQuestions
 		hooks.Permission = a.pausedPermission
+	}
+	if a.input.Role != "plan" {
+		hooks.Questions = func(context.Context, []model.Question) (map[string]string, error) {
+			return nil, errors.New("only Planner may ask the operator questions")
+		}
 	}
 	if a.input.Purpose == "provider_test" {
 		hooks.Permission = nil

@@ -128,15 +128,7 @@ func (d *Dashboard) handleProjectPanelAction(event *tcell.EventKey) bool {
 	if event.Key() == tcell.KeyEnter {
 		return d.openSelectedProjectSetup()
 	}
-	switch event.Rune() {
-	case 'i':
-		d.startProjectIdeation()
-	case 'r':
-		return d.recheckSelectedProjectSetup()
-	default:
-		return false
-	}
-	return true
+	return event.Rune() == 'r' && d.recheckSelectedProjectSetup()
 }
 
 func (d *Dashboard) handleDirectionPanelAction(event *tcell.EventKey) bool {

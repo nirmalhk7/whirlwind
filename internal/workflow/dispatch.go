@@ -159,6 +159,12 @@ func (e *Engine) dispatchProject(ctx context.Context, id string) (model.Project,
 	if err == nil && project.Paused {
 		return model.Project{}, ErrProjectPaused
 	}
+	if err == nil {
+		err = e.checkProjectCheckout(ctx, project)
+	}
+	if err == nil && project.Status == "error" {
+		err = ErrProjectSetup
+	}
 	return project, err
 }
 
@@ -186,5 +192,5 @@ func stepFailed(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
-	return !errors.Is(err, store.ErrLeased) && !errors.Is(err, store.ErrConflict) && !errors.Is(err, ErrProjectPaused)
+	return !errors.Is(err, store.ErrLeased) && !errors.Is(err, store.ErrConflict) && !errors.Is(err, ErrProjectPaused) && !errors.Is(err, ErrProjectCheckout) && !errors.Is(err, ErrProjectSetup)
 }

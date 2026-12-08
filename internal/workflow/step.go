@@ -100,6 +100,9 @@ func (e *Engine) validateStepInputAtVersion(ctx context.Context, id string, expe
 	if !runnableStage(task.Stage) {
 		return task, false, nil
 	}
+	if _, err := e.dispatchProject(ctx, task.ProjectID); err != nil {
+		return task, false, err
+	}
 	selected, err := e.requireSelection(ctx, task, record)
 	if !selected || err != nil {
 		return task, selected, err

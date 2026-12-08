@@ -51,6 +51,9 @@ func (step *taskStep) repair() (bool, error) {
 	if err != nil {
 		return true, err
 	}
+	if step.task.HostCheckFailures > 0 && blocker != "" {
+		prompt = qltyRepairPrompt(errors.New(blocker))
+	}
 	out, runErr := step.agent(step.ctx, project, step.task, provider.Input{Role: "code", Purpose: purpose, CWD: step.task.Worktree, Prompt: prompt})
 	if runErr != nil {
 		return true, runErr
@@ -96,16 +99,24 @@ func (step *taskStep) verifyRepair() error {
 		if errors.Is(err, store.ErrPersistence) || errors.Is(err, verification.ErrJobSetup) {
 			return err
 		}
-		step.task.ChecksPassed = false
-		step.task.Stage = "repair"
-		step.task.Error = err.Error()
-		if x := step.progress(step.ctx, &step.task); x != nil {
-			return x
-		}
-	} else {
-		step.task.ChecksPassed = true
-		step.task.Stage = "review"
-		step.task.Error = ""
+		return step.persistHostCheckRepair(err)
 	}
+	if err := step.requireIntegratedQlty(step.ctx, step.project, &step.task); err != nil {
+		if !errors.Is(err, verification.ErrQltyRegression) {
+			return err
+		}
+		return step.persistHostCheckRepair(err)
+	}
+	step.task.HostCheckFailures = 0
+	step.task.ChecksPassed = true
+	step.task.Stage = "review"
+	step.task.Error = ""
 	return nil
+}
+
+func (step *taskStep) persistHostCheckRepair(failure error) error {
+	if err := scheduleHostCheckRepair(&step.task, failure); err != nil {
+		return err
+	}
+	return step.progress(step.ctx, &step.task)
 }

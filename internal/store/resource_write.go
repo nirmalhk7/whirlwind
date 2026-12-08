@@ -43,7 +43,7 @@ func putResource(ctx context.Context, tx *sql.Tx, kind, id string, v any, expect
 
 func immutableResource(kind string) bool {
 	switch kind {
-	case "plan_versions", "finalization_intents", "finalizations", "candidate_pilot_checks":
+	case "plan_versions", "finalization_intents", "finalizations", "candidate_pilot_checks", "coding_qlty_scans":
 		return true
 	}
 	return false

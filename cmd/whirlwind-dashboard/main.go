@@ -87,7 +87,13 @@ func openDashboardLog(data string) (*os.File, error) {
 	return root.OpenFile("dashboard.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 }
 
-func loadSnapshot(ctx context.Context, data string) (control.Snapshot, error) {
+func loadSnapshot(ctx context.Context, data string) (snapshot control.Snapshot, err error) {
+	defer func() {
+		if err == nil {
+			err = control.CheckProjectCheckouts(ctx, snapshot)
+		}
+	}()
+
 	controlPath := control.SocketPath(data)
 	if _, err := os.Stat(controlPath); err == nil {
 		snapshot, connected, err := loadSupervisorSnapshot(ctx, data, control.NewClient(controlPath))

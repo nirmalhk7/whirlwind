@@ -38,6 +38,9 @@ func (e *Engine) projectRunnerContext(parent context.Context, project string) (c
 	if err == nil && p.Paused {
 		err = ErrProjectPaused
 	}
+	if err == nil {
+		err = e.checkProjectCheckout(ctx, p)
+	}
 	if err != nil {
 		cleanup()
 	}

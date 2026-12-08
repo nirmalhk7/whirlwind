@@ -205,6 +205,23 @@ async function respond(prompt) {
         });
         return "Addressed the blocking review finding.";
       }
+      if (["qlty-fixed", "qlty-persistent", "qlty-error"].includes(variant)) {
+        if (prompt.includes("Whirlwind found a Qlty regression.")) {
+          if (variant === "qlty-fixed") {
+            await call("fs/write_text_file", {
+              path: "src/result-notes.md",
+              content: "The result script always prints verified.\n",
+            });
+          }
+          return "Finished the requested Coding correction.";
+        }
+        const result = await code();
+        await call("fs/write_text_file", {
+          path: "src/result-notes.md",
+          content: "synthetic qlty marker\n",
+        });
+        return result;
+      }
       return code();
   }
 }

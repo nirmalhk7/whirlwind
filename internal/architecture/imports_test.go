@@ -34,7 +34,7 @@ func TestPackageBoundaries(t *testing.T) {
 		"internal/policy":          {"internal/model"},
 		"internal/runlog":          {"internal/model"},
 		"internal/store":           {"internal/model", "internal/redaction", "internal/runlog"},
-		"internal/control":         {"internal/model", "internal/store"},
+		"internal/control":         {"internal/github", "internal/model", "internal/store"},
 		"internal/dashboard":       {"internal/control", "internal/model", "internal/store"},
 		"cmd/whirlwind-dashboard":  {"internal/control", "internal/dashboard", "internal/model", "internal/store"},
 		"internal/execution":       {"internal/model", "internal/process", "internal/redaction"},

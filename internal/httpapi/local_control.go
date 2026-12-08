@@ -31,7 +31,7 @@ func (s *Server) ExecuteLocal(ctx context.Context, command LocalCommand) (json.R
 	case control.RoleQueuePushOperation, control.RoleQueuePopOperation, "runners.toggle":
 		return s.executeRunnerControl(ctx, command)
 	case "ideation.start":
-		return s.executeIdeationStart(ctx, command)
+		return nil, errors.New("Ideation starts on the schedule configured in settings.yaml")
 	case "plan.pause", "plan.resume":
 		return s.executePlanActivity(ctx, command)
 	case "idea.reconsider":

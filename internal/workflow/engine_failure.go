@@ -42,6 +42,9 @@ func (e *Engine) pauseFailure(ctx context.Context, id string, failure error) err
 		}
 	} else {
 		task.ResumeStage, task.Stage, task.Error = task.Stage, "paused", failure.Error()
+		if errors.Is(failure, errCodingQlty) {
+			task.Stage, task.Error = "error", store.RedactText(failure.Error())
+		}
 	}
 	// Store.Put commits the structured transition notification in the same transaction.
 	return e.Store.Put(ctx, "execution_plans", id, task, r.Version)

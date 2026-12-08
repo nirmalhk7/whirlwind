@@ -324,6 +324,16 @@ func TestParityPlannerReconcilesPublishedFileAfterInterruptedCommit(t *testing.T
 	}
 	content, err := step.prepareIdeaPlanPublication()
 	requireWorkflowSuccess(t, err)
+	questions := model.QuestionSet{ID: "open-planner-questions", TaskID: step.task.ID, PlanVersion: step.task.PlanVersion, Status: "pending"}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "questions", questions.ID, questions, 0))
+	if err := e.Store.CommitPlannerPublication(ctx, step.task, step.record.Version, func() error {
+		t.Error("publisher ran with open Planner questions")
+		return nil
+	}); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("open questions were not gated: %v", err)
+	}
+	questions.Status = "answered"
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "questions", questions.ID, questions, 1))
 	interrupted := errors.New("publication interrupted after writing Markdown")
 	err = e.Store.CommitPlannerPublication(ctx, step.task, step.record.Version, func() error {
 		if _, err := step.writeLocalPlanFile(step.task, content); err != nil {

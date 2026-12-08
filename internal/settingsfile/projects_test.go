@@ -118,7 +118,7 @@ func TestDuplicateProjectPathsOnboardOnce(t *testing.T) {
 	}
 }
 
-func TestYAMLOnboardingQueuesSetupAndInitialIdeationOnlyOnce(t *testing.T) {
+func TestYAMLOnboardingQueuesOnlySetupOnce(t *testing.T) {
 	source := editorSource(t)
 	repository := t.TempDir()
 	if out, err := exec.Command("git", "init", repository).CombinedOutput(); err != nil {
@@ -145,7 +145,7 @@ func TestYAMLOnboardingQueuesSetupAndInitialIdeationOnlyOnce(t *testing.T) {
 		}
 		counts[op.Kind]++
 	}
-	if counts["ideation"] != 1 || counts["project_setup"] != 1 || len(operations) != 2 {
+	if counts["ideation"] != 0 || counts["project_setup"] != 1 || len(operations) != 1 {
 		t.Fatalf("YAML onboarding lost or duplicated initial work: %v", counts)
 	}
 }

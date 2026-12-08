@@ -84,6 +84,19 @@ func (s *Store) CommitPlannerPublication(ctx context.Context, plan model.Executi
 		return ErrConflict
 	}
 	err := s.Transaction(ctx, func(tx *sql.Tx) error {
+		var pending bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM resources WHERE kind='questions'
+			AND json_extract(data, '$.plan_id')=?
+			AND json_extract(data, '$.plan_version')=?
+			AND json_extract(data, '$.status')='pending'
+		)`, plan.ID, plan.PlanVersion).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return fmt.Errorf("%w: answer the open Planner questions before publishing the plan", ErrConflict)
+		}
 		if err := put(ctx, tx, "execution_plans", plan.ID, plan, expected); err != nil {
 			return err
 		}

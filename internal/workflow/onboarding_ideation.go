@@ -8,11 +8,10 @@ import (
 	"whirlwind/internal/store"
 )
 
-func (e *Engine) InitialIdeationEnabled(ctx context.Context) bool {
-	return e.settings(ctx).Ideation.OnRegistrationEnabled()
-}
-
 func (e *Engine) registrationIdeation(ctx context.Context, id string, operation model.Operation) (bool, error) {
+	if isScheduledIdeation(operation) {
+		return false, nil
+	}
 	if operation.RegistrationIdeation() {
 		return true, nil
 	}

@@ -17,6 +17,14 @@ func (a *agentAttempt) permission(ctx context.Context, perm provider.Permission)
 	if remotePublicationMutation(perm) {
 		return false, a.persistenceError(a.Store.Audit(ctx, model.Audit{Task: a.task.ID, AttemptID: a.id, Source: "policy", Action: "permission_deny", Target: perm.Tool, Version: a.task.PlanVersion, Reason: "remote publication commands are disabled"}))
 	}
+	if a.input.Role != "plan" {
+		allowed := !a.input.ReadOnly && a.autoPermission(perm)
+		action := "permission_deny"
+		if allowed {
+			action = "permission_allow"
+		}
+		return allowed, a.persistenceError(a.Store.Audit(ctx, model.Audit{Task: a.task.ID, AttemptID: a.id, Source: "policy", Action: action, Target: perm.Tool, Version: a.task.PlanVersion, Reason: "configured role and command/path policy"}))
+	}
 	if allowed, found, err := a.consumeSavedPermission(ctx, perm); found || err != nil {
 		return allowed, err
 	}

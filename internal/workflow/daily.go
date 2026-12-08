@@ -16,8 +16,10 @@ func (e *Engine) Daily(ctx context.Context) {
 	if settings.Stopped {
 		return
 	}
+	if err := e.enqueueScheduledIdeation(ctx, settings.Ideation, time.Now()); err != nil {
+		return
+	}
 	e.dispatchQueuedIdeation(ctx)
-	e.runIdeationSchedule(ctx, settings.Ideation, time.Now())
 }
 
 func (e *Engine) runIdeationSchedule(ctx context.Context, schedule IdeationSchedule, now time.Time) {

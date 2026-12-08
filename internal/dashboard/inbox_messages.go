@@ -137,12 +137,33 @@ func (d *Dashboard) addPendingPlanReviews() {
 			continue
 		}
 		d.inboxPlans[plan.ID] = plan
-		if plan.Stage != "plan_approval" || plan.PlanDocument == nil || plan.PlanDocument.Hash == "" {
+		display := plan
+		if plan.Stage == "coding" || plan.Stage == "repair" {
+			for _, operation := range d.snapshot["operations"] {
+				if operation.ID != "coding-phase:"+plan.ID || operation.UpdatedAt < record.UpdatedAt {
+					continue
+				}
+				phase, err := store.Decode[model.Operation](operation)
+				if version, ok := phase.Input.(float64); err == nil && ok && int(version) == plan.PlanVersion {
+					display.Stage = phase.Stage
+				}
+				break
+			}
+		}
+		status := inboxPlanStatus(display)
+		if status == "" {
 			continue
 		}
+		if plan.IdeaID == "" && plan.Stage != "plan_approval" {
+			continue
+		}
+		var created string
+		if plan.PlanDocument != nil {
+			created = plan.PlanDocument.CreatedAt
+		}
 		d.inboxRows = append(d.inboxRows, inboxRow{
-			id: "plan:" + plan.ID, projectID: plan.ProjectID, taskID: plan.ID, kind: agentRoleLabel("plan"), status: "Awaiting approval",
-			title: planTitle(plan), at: firstInboxTime(plan.PlanDocument.CreatedAt, record.UpdatedAt),
+			id: "plan:" + plan.ID, projectID: plan.ProjectID, taskID: plan.ID, kind: agentRoleLabel("plan"), status: status,
+			title: planTitle(plan), at: firstInboxTime(record.UpdatedAt, created),
 		})
 	}
 }
@@ -233,6 +254,9 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 			continue
 		}
 		task, hasTask := d.inboxPlans[notice.TaskID]
+		if hasTask && task.IdeaID != "" && inboxPlanStatus(task) != "" && (notice.Kind == "delivery" || notice.Role == "review" || notice.Role == "plan" || notice.Role == "code" || notice.Role == "finalizer") {
+			continue
+		}
 		role := agentRoleLabel(notice.Role)
 		status := notice.Kind
 		if notice.Kind == "critical_approval" {
@@ -304,4 +328,32 @@ func (d *Dashboard) openInboxSelection(index int) {
 			d.openTaskDetails(planIndex)
 		}
 	}
+}
+
+func inboxPlanStatus(plan model.ExecutionPlan) string {
+	switch plan.Stage {
+	case "plan_approval":
+		if plan.PlanDocument != nil && plan.PlanDocument.Hash != "" {
+			return "Awaiting approval"
+		}
+	case "verifying":
+		return "Verifying"
+	case "coding", "repair":
+		return "Coding"
+	case "post_coding":
+		return "Post-coding"
+	case "review":
+		return "Reviewing"
+	case "submitting", "publishing":
+		return "Finalizing"
+	case "complete":
+		return "Complete"
+	case "paused":
+		return "Paused"
+	case "waiting_quota":
+		return "Waiting for capacity"
+	case "error":
+		return "Error"
+	}
+	return ""
 }

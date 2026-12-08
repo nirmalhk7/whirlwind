@@ -18,6 +18,9 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 		return err
 	}
 	defer release()
+	if _, err := e.dispatchProject(ctx, p.ID); err != nil {
+		return err
+	}
 	key := "generation:" + p.ID
 	lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
 	if err != nil {
@@ -57,6 +60,7 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 	return e.resolveProjectNotices(ctx, p, "ideation")
 }
 
+// IdeateWhenAvailable waits for a busy project lease on already authorized work.
 func (e *Engine) IdeateWhenAvailable(ctx context.Context, p model.Project, day string) error {
 	ctx, release, err := e.projectRunnerContext(ctx, p.ID)
 	if err != nil {

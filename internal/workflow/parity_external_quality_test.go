@@ -65,6 +65,10 @@ func configureExternalQualityFixture(t *testing.T, e *Engine, plan model.Executi
 func TestParityApprovalFreezesExternalQualityConfiguration(t *testing.T) {
 	e, plan := pendingCodingPairFixture(t)
 	ctx := context.Background()
+	project, err := e.Project(ctx, plan.ProjectID)
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, os.Remove(filepath.Join(project.Path, ".qlty", externalQltyConfigFilename)))
+	requireWorkflowSuccess(t, os.Remove(filepath.Join(project.Path, ".qlty")))
 	root := t.TempDir()
 	config := filepath.Join(root, "config", ".qlty", externalQltyConfigFilename)
 	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
@@ -97,10 +101,6 @@ func TestParityApprovalFreezesExternalQualityConfiguration(t *testing.T) {
 	after, _ := localStoredTask(t, e, plan.ID)
 	if after.Stage != "plan_approval" {
 		t.Fatalf("configuration drift not returned for approval: %s", after.Stage)
-	}
-	project, err := e.Project(ctx, plan.ProjectID)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(project.Path, ".qlty")); !os.IsNotExist(err) {
 		t.Fatal("approval wrote Qlty configuration into source repository")

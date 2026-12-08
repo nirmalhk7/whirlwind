@@ -15,8 +15,8 @@ import (
 	"whirlwind/internal/store"
 )
 
-// Critical-risk acceptance must wait for an exact human authorization before local finalization.
-func TestCriticalChangeWaitsForHumanBeforeLocalFinalization(t *testing.T) {
+// Critical-risk acceptance keeps the exact approved local delivery boundary.
+func TestCriticalChangeCompletesLocalFinalizationWithoutSecondApproval(t *testing.T) {
 	ctx := context.Background()
 	e, task, _, _ := criticalApprovalFixture(t)
 	project, err := e.Project(ctx, task.ProjectID)
@@ -31,11 +31,11 @@ func TestCriticalChangeWaitsForHumanBeforeLocalFinalization(t *testing.T) {
 	}
 	r, _ := e.Store.Get(ctx, "execution_plans", task.ID)
 	done, _ := store.Decode[model.ExecutionPlan](r)
-	if done.Stage != "approval" || done.PR != "" || done.Approved || done.Delivery != nil || done.Approval != nil {
-		t.Fatalf("approval bypass: %+v", done)
+	if done.Stage != "complete" || done.PR != "" || done.Delivery == nil || done.Approval != nil {
+		t.Fatalf("critical review did not deliver without an extra approval: %+v", done)
 	}
 	if after := submissionGit(t, project.Path, "rev-parse", "HEAD"); after != before {
-		t.Fatal("waiting for critical approval changed the accepted commit")
+		t.Fatal("local delivery changed the existing worktree")
 	}
 	publications, err := e.Store.List(ctx, "publications")
 	if err != nil || len(publications) != 0 {

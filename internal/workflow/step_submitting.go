@@ -72,9 +72,6 @@ func (step *taskStep) acceptedDeliveryReport() (model.Adherence, bool, error) {
 		review.Provenance == nil || review.Provenance.ReviewID != step.task.ReviewID {
 		return report, false, nil
 	}
-	if step.task.Risk == "critical" && !approvalMatches(step.task, step.project.PolicyHash) {
-		return report, false, nil
-	}
 	return report, true, nil
 }
 
@@ -150,7 +147,6 @@ func (step *taskStep) finishLocalDelivery() (bool, error) {
 		return true, err
 	}
 	prompt := "You are the local delivery finalizer. Read the accepted plan, review evidence and exact candidate diff below. The candidate is already accepted and committed. Do not edit files, create commits, amend commits, push, create or modify remote artifacts, or change the worktree." +
-		finalizerReportInstructions(step.project.Path, delivery) +
 		"\nUnmet requirements: " + jsonText(delivery.UnmetRequirements) +
 		"\nPlan: " + jsonText(step.task.Plan) +
 		"\nReview: " + jsonText(step.task.Delivery.Adherence) +
@@ -168,6 +164,8 @@ func (step *taskStep) finishLocalDelivery() (bool, error) {
 		return true, fmt.Errorf("finalizer changed the accepted candidate snapshot: %w", err)
 	}
 	delivery.Message = strings.TrimSpace(out.Text)
+	delivery.DeliveryCommit = delivery.ReviewedCommit
+	delivery.CheckoutCommands = deliveryCheckoutCommands(delivery)
 	delivery.Stage = "complete"
 	delivery.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	step.task.LastAttemptID = out.AttemptID

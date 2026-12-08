@@ -18,6 +18,9 @@ func (a *agentRun) canAdvanceAfterAttemptDeadline(err error) bool {
 }
 
 func (a *agentAttempt) failureKind(err error) (provider.FailureKind, error) {
+	if errors.Is(err, errCodingQlty) || errors.Is(err, ErrProjectCheckout) || errors.Is(err, ErrProjectPaused) || errors.Is(err, ErrProjectSetup) {
+		return provider.FailureUnknown, err
+	}
 	if errors.Is(err, ErrMalformedRoleOutput) {
 		return provider.FailureTransient, nil
 	}

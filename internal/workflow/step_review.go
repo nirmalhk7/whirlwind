@@ -56,12 +56,30 @@ func (step *taskStep) verifyReviewReadiness() error {
 	if err := step.requireTDDEvidence(step.ctx, step.task); err != nil {
 		return err
 	}
-	return step.verify(step.ctx, step.project, &step.task)
+	if err := step.verify(step.ctx, step.project, &step.task); err != nil {
+		return err
+	}
+	if step.task.IdeaID == "" {
+		return nil
+	}
+	tree, err := submissionGitRun(step.ctx, step.task.Worktree, "rev-parse", "--verify", "HEAD^{tree}")
+	if err != nil {
+		return err
+	}
+	if step.task.VerifiedQltyTree != tree {
+		return step.requireIntegratedQlty(step.ctx, step.project, &step.task)
+	}
+	return nil
 }
 
 func (step *taskStep) failedReviewVerification(err error) (bool, error) {
-	if errors.Is(err, store.ErrPersistence) || errors.Is(err, verification.ErrJobSetup) {
+	if errors.Is(err, store.ErrPersistence) || errors.Is(err, verification.ErrJobSetup) || errors.Is(err, errCodingQlty) && !errors.Is(err, verification.ErrQltyRegression) {
 		return true, err
+	}
+	if !errors.Is(err, errMissingTDDEvidence) {
+		if err := scheduleHostCheckRepair(&step.task, err); err != nil {
+			return true, err
+		}
 	}
 	step.task.ChecksPassed = false
 	step.task.Stage = "repair"
@@ -102,6 +120,10 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 		return reviewSnapshot{}, err
 	}
 	if step.task.IdeaID != "" {
+		tree, err := submissionGitRun(step.ctx, step.task.Worktree, "rev-parse", "--verify", commit+"^{tree}")
+		if err != nil || tree != step.task.VerifiedQltyTree {
+			return reviewSnapshot{}, errors.Join(errCodingQlty, errors.New("Reviewer source differs from host-verified Qlty tree"), err)
+		}
 		if err := step.validateReviewRunnerReport(commit); err != nil {
 			return reviewSnapshot{}, err
 		}
@@ -338,12 +360,6 @@ func (step *taskStep) applyReview(review model.Review) error {
 	step.observeCandidatePilot(review, accepted)
 	if accepted {
 		step.task.Handoff.CompletedCriteria = completedRequirementOutcomes(step.task.Plan.Requirements, review.Adherence.Results)
-		if step.task.Risk == "critical" && !step.task.Approved {
-			step.task.Stage = "approval"
-			step.task.Handoff.NextAction = "review and approve the exact critical candidate for local finalization"
-			step.notify("critical_approval", criticalApprovalMessage(step.task, step.project.PolicyHash))
-			return nil
-		}
 		if step.task.Submission == nil {
 			step.task.Stage = "submitting"
 			step.task.Handoff.NextAction = "stage accepted work for local finalization"

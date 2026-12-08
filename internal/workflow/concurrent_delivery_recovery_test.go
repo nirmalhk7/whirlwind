@@ -296,6 +296,7 @@ func reopenPortableDeliveryEngine(t *testing.T, ctx context.Context, prior *Engi
 	requireWorkflowSuccess(t, err)
 	t.Cleanup(func() { _ = reopened.Close() })
 	next := New(reopened, prior.GitHub, prior.Root)
+	next.codingCheckRunner = prior.codingCheckRunner
 	next.PlansRoot, next.Adapter = prior.PlansRoot, prior.Adapter
 	requireWorkflowSuccess(t, reopened.RecoverInterrupted(ctx, next.Owner()))
 	return next
