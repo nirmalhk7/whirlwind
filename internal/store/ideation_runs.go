@@ -8,6 +8,16 @@ import (
 	"whirlwind/internal/model"
 )
 
+// QueueIdeation checks draft capacity in the same transaction as the run insert.
+func (s *Store) QueueIdeation(ctx context.Context, id string, op model.Operation) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		if err := checkIdeationDraftLimit(ctx, tx, op.Subject); err != nil {
+			return err
+		}
+		return put(ctx, tx, "operations", id, op, 0)
+	})
+}
+
 // QueuedIdeationOperations lists ideation runs awaiting dispatch.
 func (s *Store) QueuedIdeationOperations(ctx context.Context) ([]model.Record, error) {
 	return s.listRecords(ctx, `SELECT r.rowid,r.id,r.version,r.data,r.updated_at

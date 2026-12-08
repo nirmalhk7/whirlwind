@@ -12,7 +12,7 @@ import (
 	"whirlwind/internal/store"
 )
 
-// Retire unstarted requests from earlier supervisors while keeping their run history.
+// Retire obsolete requests and requests blocked by the draft cap.
 func (e *Engine) retireQueuedIdeation(ctx context.Context) error {
 	records, err := e.Store.QueuedIdeationOperations(ctx)
 	if err != nil {
@@ -23,10 +23,18 @@ func (e *Engine) retireQueuedIdeation(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		reason := "Ideation now starts on its configured schedule"
 		if isScheduledIdeation(op) {
-			continue
+			err := e.Store.CheckIdeationDraftLimit(ctx, op.Subject)
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, store.ErrIdeationDraftLimit) {
+				return err
+			}
+			reason = err.Error()
 		}
-		op.Stage, op.Error = "interrupted", "Ideation now starts on its configured schedule"
+		op.Stage, op.Error = "interrupted", reason
 		op.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		if err := e.Store.Put(ctx, "operations", record.ID, op, record.Version); err != nil && !errors.Is(err, store.ErrConflict) {
 			return err

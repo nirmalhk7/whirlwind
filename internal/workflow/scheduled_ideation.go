@@ -35,8 +35,8 @@ func (e *Engine) enqueueScheduledIdeation(ctx context.Context, schedule Ideation
 			Kind: "ideation", Subject: row.ID, Stage: "queued", StartedAt: slot.UTC().Format(time.RFC3339),
 			Input: map[string]string{"trigger": scheduledIdeationTrigger, "slot": slot.UTC().Format(time.RFC3339), "day": slot.Format("2006-01-02")},
 		}
-		err := e.Store.Put(ctx, "operations", "cron-"+key, op, 0)
-		if err != nil && !errors.Is(err, store.ErrConflict) {
+		err := e.Store.QueueIdeation(ctx, "cron-"+key, op)
+		if err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrIdeationDraftLimit) {
 			failures = append(failures, err)
 		}
 	}
