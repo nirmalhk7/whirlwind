@@ -135,7 +135,7 @@ def check_install(archive, scratch):
     registration = data / "control" / "supervisor.json"
 
     def open_dashboard():
-        dashboard_pty(env, entry=entry, cwd=scratch, project_marker=project.name.encode())
+        dashboard_pty(env, entry=entry, cwd=scratch, project_marker=project.name)
 
     assert "supervisor: stopped" in run(entry, "status", expected=1)[0]
     try:
