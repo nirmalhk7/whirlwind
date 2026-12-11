@@ -42,7 +42,7 @@ func createFinalizationCommit(ctx context.Context, source string, intent model.L
 		if err != nil {
 			return "", err
 		}
-		message += "\n\nWhirlwind-Checkpoint: " + snapshot
+		message += "\n\nCheckpoint: " + snapshot
 		if i == len(snapshots)-1 {
 			if tree != intent.Tree {
 				return "", errors.New("delivery commit differs from accepted tree")

@@ -37,6 +37,13 @@ func TestFinalizerWritesGroupedCommitsWithoutChangingSourceRefs(t *testing.T) {
 	if got := submissionGit(t, repo, "log", "--reverse", "--format=%s", base+".."+commit); got != "Add schema\nUse schema" {
 		t.Fatalf("delivery did not preserve logical groups: %q", got)
 	}
+	for _, suffix := range []string{"", "^"} {
+		snapshot := submissionGit(t, repo, "rev-parse", head+suffix)
+		message := submissionGit(t, repo, "show", "-s", "--format=%B", commit+suffix)
+		if line := "Checkpoint: " + snapshot; !strings.Contains("\n"+message+"\n", "\n"+line+"\n") {
+			t.Errorf("delivery commit is missing %q: %s", line, message)
+		}
+	}
 	if message := submissionGit(t, repo, "show", "-s", "--format=%B", commit); !strings.Contains(message, "Approved-Document: approved-hash") {
 		t.Fatalf("missing approval binding: %q", message)
 	}
