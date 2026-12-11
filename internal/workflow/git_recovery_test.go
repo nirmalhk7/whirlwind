@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,31 @@ import (
 
 	"whirlwind/internal/github"
 )
+
+func TestCodingWorkspaceUsesConfiguredOriginBranch(t *testing.T) {
+	e, task, repo := testEngine(t)
+	ctx := t.Context()
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project.DefaultBranch = "feature"
+	requireWorkflowSuccess(t, json.Unmarshal([]byte(`{"base_branch":"main"}`), &project))
+
+	previousMain := submissionGit(t, repo, "rev-parse", "HEAD")
+	submissionGit(t, repo, "branch", "feature", previousMain)
+	submissionGit(t, repo, "remote", "add", "origin", repo)
+	submissionGit(t, repo, "update-ref", "refs/remotes/origin/main", previousMain)
+	submissionGit(t, repo, "commit", "--allow-empty", "-m", "Advance remote main")
+	remoteMain := submissionGit(t, repo, "rev-parse", "HEAD")
+	submissionGit(t, repo, "switch", "feature")
+
+	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &task))
+	if task.Base != remoteMain || submissionGit(t, task.Worktree, "rev-parse", "HEAD") != remoteMain {
+		t.Fatalf("Coding started at %s, want fetched origin/main %s", task.Base, remoteMain)
+	}
+	if got := submissionGit(t, repo, "rev-parse", "HEAD"); got != previousMain {
+		t.Fatalf("Coding moved the user's checkout to %s", got)
+	}
+}
 
 // A transient fetch must not prevent discovery from resolving the remote base.
 func TestDiscoveryBaseRecoversInterruptedFetch(t *testing.T) {

@@ -1,12 +1,14 @@
 package settingsfile
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -14,6 +16,39 @@ import (
 )
 
 const fixtureOrigin = "https://github.com/example/fixture-repository"
+
+func TestConfiguredBaseBranchRefreshesExistingProject(t *testing.T) {
+	source := editorSource(t)
+	repo := healthRepository(t)
+	refreshHealthProjects(t, source, repo)
+	id := savedHealthBindings(t, source)[0].ProjectID
+	raw := editorYAML + fmt.Sprintf("projects:\n  - path: %q\n    id: %q\n    base_branch: main\n", repo, id)
+	if err := os.WriteFile(source.path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	record, err := source.store.Get(t.Context(), "projects", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var project map[string]any
+	if err := json.Unmarshal(record.Data, &project); err != nil {
+		t.Fatal(err)
+	}
+	if project["base_branch"] != "main" {
+		t.Fatalf("project base branch = %v, want main", project["base_branch"])
+	}
+	refreshHealthProjects(t, source, repo)
+	record, err = source.store.Get(t.Context(), "projects", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(record.Data); strings.Contains(got, `"base_branch"`) {
+		t.Fatal("removing the settings override left the project pinned to an old branch")
+	}
+}
 
 func projectOriginGit(t *testing.T, path string, args ...string) {
 	t.Helper()

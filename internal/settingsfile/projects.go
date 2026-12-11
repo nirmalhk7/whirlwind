@@ -18,6 +18,7 @@ type projectSetting struct {
 	VerificationAllowedDomains []string              `json:"verification_allowed_domains,omitempty"`
 	Path                       string                `json:"path"`
 	ID                         string                `json:"id"`
+	BaseBranch                 string                `json:"base_branch,omitempty"`
 	Policy                     *projectPolicySetting `json:"policy,omitempty"`
 	Checks                     []string              `json:"checks,omitempty"`
 	PreCoding                  []string              `json:"pre_coding,omitempty"`
@@ -41,7 +42,7 @@ func (p *projectSetting) UnmarshalJSON(data []byte) error {
 }
 
 func (p projectSetting) MarshalJSON() ([]byte, error) {
-	if p.Policy == nil && !p.hasFlatPolicy() {
+	if p.Policy == nil && !p.hasFlatPolicy() && p.BaseBranch == "" {
 		return json.Marshal(p.Path)
 	}
 	type fields projectSetting
@@ -148,10 +149,14 @@ func (c *configurationChanges) onboardProject(entry projectSetting, previous mod
 		return status, c.ctx.Err()
 	}
 	if len(registrations) == 0 {
+		loaded.BaseBranch = entry.BaseBranch
+		if entry.ID != "" {
+			loaded.ID = entry.ID
+		}
 		c.registerProject(loaded)
 		status.ProjectID = loaded.ID
 	} else {
-		c.preserveCheckoutIdentity(registrations, loaded.Repo, loaded.RemoteURL)
+		c.preserveCheckoutIdentity(registrations, loaded.Repo, loaded.RemoteURL, entry.BaseBranch)
 	}
 	c.checkoutIDs[canonical] = status.ProjectID
 	status.Status = "OK"

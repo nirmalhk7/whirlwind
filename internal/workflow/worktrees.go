@@ -187,9 +187,16 @@ func validateCodingPaths(scope model.Policy, paths []string) error {
 	return nil
 }
 
-// base fetches and resolves the configured remote default branch, or uses local HEAD when no default branch is recorded.
+// base resolves the operator's base branch or the repository's recorded default.
 func (e *Engine) base(ctx context.Context, p model.Project) (string, error) {
-	if p.DefaultBranch == "" {
+	branch := p.DefaultBranch
+	if p.BaseBranch != "" {
+		branch = p.BaseBranch
+		if _, err := github.Run(ctx, p.Path, "git", "check-ref-format", "refs/heads/"+branch); err != nil {
+			return "", fmt.Errorf("invalid base branch %q: %w", branch, err)
+		}
+	}
+	if branch == "" {
 		return github.Run(ctx, p.Path, "git", gitRevParseCommand, "HEAD")
 	}
 	remotes, err := github.Run(ctx, p.Path, "git", "remote")
@@ -204,19 +211,20 @@ func (e *Engine) base(ctx context.Context, p model.Project) (string, error) {
 		}
 	}
 	if !hasOrigin {
-		ref := "refs/heads/" + p.DefaultBranch + "^{commit}"
+		ref := "refs/heads/" + branch + "^{commit}"
 		commit, err := github.Run(ctx, p.Path, "git", gitRevParseCommand, "--verify", ref)
 		if err != nil {
-			return "", fmt.Errorf("local default branch %q is unavailable and no origin remote is configured: %w", p.DefaultBranch, err)
+			return "", fmt.Errorf("local base branch %q is unavailable and no origin remote is configured: %w", branch, err)
 		}
 		return commit, nil
 	}
 	e.gitMu.Lock()
 	defer e.gitMu.Unlock()
-	if _, err := github.Read(ctx, p.Path, "git", "fetch", "--no-tags", "origin", p.DefaultBranch); err != nil {
+	trackingRef := "refs/remotes/origin/" + branch
+	if _, err := github.Read(ctx, p.Path, "git", "fetch", "--no-tags", "origin", "+refs/heads/"+branch+":"+trackingRef); err != nil {
 		return "", err
 	}
-	return github.Run(ctx, p.Path, "git", gitRevParseCommand, "refs/remotes/origin/"+p.DefaultBranch)
+	return github.Run(ctx, p.Path, "git", gitRevParseCommand, trackingRef)
 }
 
 func safeRune(c rune) bool {

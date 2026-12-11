@@ -8,6 +8,7 @@ type Project struct {
 	RemoteURL            string                      `json:"remote_url,omitempty"`
 	Paused               bool                        `json:"paused"`
 	DefaultBranch        string                      `json:"default_branch"`
+	BaseBranch           string                      `json:"base_branch,omitempty"`
 	ID                   string                      `json:"id"`
 	CheckoutAliases      []string                    `json:"checkout_aliases,omitempty"`
 	Name                 string                      `json:"name"`

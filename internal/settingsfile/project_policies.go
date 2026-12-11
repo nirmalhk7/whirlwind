@@ -71,7 +71,7 @@ func (doc *Document) storeApprovedPolicy(id string, data []byte, bindings map[st
 	entry := projectPolicySetting{ApprovedSHA256: document.ApprovedSHA256, Content: document.Content}
 	for i, project := range doc.Projects {
 		if project.ID == id || (project.hasFlatPolicy() && bindings[project.Path].ProjectID == id) {
-			doc.Projects[i] = projectSetting{Path: project.Path, ID: id, Policy: &entry}
+			doc.Projects[i] = projectSetting{Path: project.Path, ID: id, Policy: &entry, BaseBranch: project.BaseBranch}
 			return nil
 		}
 	}

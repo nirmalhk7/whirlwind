@@ -22,11 +22,11 @@ func (p projectSetting) validateMapping() error {
 		return errors.New("projects mapping requires an absolute path and id")
 	}
 	if !p.hasFlatPolicy() {
-		if p.Policy == nil {
+		if p.Policy == nil && p.BaseBranch == "" {
 			return errors.New("projects mapping requires project policy")
 		}
 		if !model.ValidProjectID(p.ID) {
-			return errors.New("inline project policy requires a valid id")
+			return errors.New("project mapping requires a valid id")
 		}
 		return nil
 	}

@@ -56,7 +56,7 @@ func (c *configurationChanges) loadCheckoutRegistrations() error {
 	return nil
 }
 
-func (c *configurationChanges) preserveCheckoutIdentity(registrations []checkoutRegistration, repo, remote string) {
+func (c *configurationChanges) preserveCheckoutIdentity(registrations []checkoutRegistration, repo, remote, baseBranch string) {
 	canonical := registrations[0]
 	project := canonical.project
 	if short, ok := strings.CutPrefix(remote, "https://github.com/"); ok &&
@@ -73,8 +73,8 @@ func (c *configurationChanges) preserveCheckoutIdentity(registrations []checkout
 		}
 		c.values = append(c.values, store.ArchiveDuplicateProject(duplicate.record))
 	}
-	if project.Repo != repo || project.RemoteURL != remote || len(registrations) > 1 {
-		project.Repo, project.RemoteURL = repo, remote
+	if project.Repo != repo || project.RemoteURL != remote || project.BaseBranch != baseBranch || len(registrations) > 1 {
+		project.Repo, project.RemoteURL, project.BaseBranch = repo, remote, baseBranch
 		c.values = append(c.values, store.Change{Kind: "projects", ID: project.ID, Value: project, Expected: canonical.record.Version})
 	}
 }
