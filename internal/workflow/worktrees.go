@@ -15,20 +15,12 @@ import (
 
 const gitRevParseCommand = "rev-parse"
 
-func projectWorktreeRoot(ctx context.Context, project string) (string, error) {
-	project, err := canonicalPath(project)
-	if err != nil {
-		return "", err
+func (e *Engine) projectWorktreeRoot(project model.Project) string {
+	id := project.ID
+	if !model.ValidProjectID(id) {
+		id = model.ProjectID(project.Path)
 	}
-	metadata, err := github.Run(ctx, project, "git", gitRevParseCommand, "--absolute-git-dir")
-	if err != nil {
-		return "", err
-	}
-	relative, err := filepath.Rel(project, metadata)
-	if err == nil && relative != "." && filepath.IsLocal(relative) {
-		return filepath.Join(metadata, "whirlwind-workspaces"), nil
-	}
-	return filepath.Join(project, ".whirlwind-workspaces"), nil
+	return filepath.Join(e.Root, "worktrees", id)
 }
 
 // safe strips unsafe characters from generated path/branch identifiers and substitutes a random ID if nothing remains.

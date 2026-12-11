@@ -82,7 +82,7 @@ func (step *taskStep) applyPlannerOutput(text string) (model.PlanSpecification, 
 }
 
 func (step *taskStep) planningWorktree() (string, error) {
-	path := filepath.Join(step.Root, "planning", step.task.ID, fmt.Sprintf("v%d", step.task.PlanVersion))
+	path := filepath.Join(step.projectWorktreeRoot(step.project), "planning", step.task.ID, fmt.Sprintf("v%d", step.task.PlanVersion))
 	branch := fmt.Sprintf("codex/whirlwind-plan-%s-v%d", step.task.ID, step.task.PlanVersion)
 	snapshot, err := step.planningSnapshot(path, branch)
 	if err != nil {
@@ -100,13 +100,17 @@ type planningWorktreeSnapshot struct {
 
 func (step *taskStep) planningSnapshot(path, branch string) (planningWorktreeSnapshot, error) {
 	key := fmt.Sprintf("planning:%s:v%d", step.task.ID, step.task.PlanVersion)
+	legacyPath := filepath.Join(step.Root, "planning", step.task.ID, fmt.Sprintf("v%d", step.task.PlanVersion))
+	matches := func(snapshot planningWorktreeSnapshot) bool {
+		return snapshot.Base != "" && snapshot.Branch == branch && (snapshot.Path == path || snapshot.Path == legacyPath)
+	}
 	record, err := step.Store.Get(step.ctx, "workspaces", key)
 	if err == nil {
 		snapshot, decodeErr := store.Decode[planningWorktreeSnapshot](record)
 		if decodeErr != nil {
 			return planningWorktreeSnapshot{}, decodeErr
 		}
-		if snapshot.Path != path || snapshot.Branch != branch || snapshot.Base == "" {
+		if !matches(snapshot) {
 			return planningWorktreeSnapshot{}, errors.New("persisted planning worktree identity does not match this plan version")
 		}
 		return snapshot, nil
@@ -133,7 +137,7 @@ func (step *taskStep) planningSnapshot(path, branch string) (planningWorktreeSna
 	if err != nil {
 		return planningWorktreeSnapshot{}, err
 	}
-	if snapshot.Path != path || snapshot.Branch != branch || snapshot.Base == "" {
+	if !matches(snapshot) {
 		return planningWorktreeSnapshot{}, errors.New("persisted planning worktree identity does not match this plan version")
 	}
 	return snapshot, nil

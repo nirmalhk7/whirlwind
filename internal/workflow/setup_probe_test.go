@@ -171,7 +171,7 @@ func assertSetupProbeRuntimeClean(t *testing.T, e *Engine, p model.Project, fixt
 	}
 	operations := fixture.Calls(t)
 	workdir := setupProbeWorkdir(t, operations)
-	wantSegment := filepath.ToSlash(filepath.Join("ideation", safe(p.ID), "setup-probe"))
+	wantSegment := filepath.ToSlash(filepath.Join("worktrees", p.ID, "ideation", "setup-probe"))
 	if workdir == p.Path || !strings.Contains(filepath.ToSlash(workdir), "/"+wantSegment+"-") {
 		t.Fatalf("setup probe did not use a project-owned disposable worktree: workdir=%q want_segment=%q project=%q", workdir, wantSegment, p.Path)
 	}

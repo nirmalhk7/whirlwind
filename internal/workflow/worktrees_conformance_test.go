@@ -10,6 +10,43 @@ import (
 	"whirlwind/internal/model"
 )
 
+func TestProjectWorktreesUseTheSupervisorStateDirectory(t *testing.T) {
+	e, task, repo := testEngine(t)
+	ctx := t.Context()
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	root := filepath.Join(e.Root, "worktrees", project.ID)
+	base := submissionGit(t, repo, "rev-parse", "HEAD")
+
+	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &task))
+	t.Run("coding", func(t *testing.T) {
+		want := filepath.Join(root, task.ID, "v1", "shared")
+		if task.Worktree != want {
+			t.Errorf("Coding worktree = %s, want %s", task.Worktree, want)
+		}
+	})
+
+	step := &taskStep{Engine: e, ctx: ctx, project: project, task: task}
+	planning, err := step.planningWorktree()
+	requireWorkflowSuccess(t, err)
+	t.Run("planning", func(t *testing.T) {
+		want := filepath.Join(root, "planning", task.ID, "v1")
+		if planning != want {
+			t.Errorf("Planning worktree = %s, want %s", planning, want)
+		}
+	})
+
+	ideation, cleanup, err := e.ideationWorktree(ctx, project, base, "run", "ideate", 1)
+	requireWorkflowSuccess(t, err)
+	defer cleanup()
+	t.Run("ideation", func(t *testing.T) {
+		want := filepath.Join(root, "ideation", "run", "ideate-01")
+		if ideation != want {
+			t.Errorf("Ideation worktree = %s, want %s", ideation, want)
+		}
+	})
+}
+
 func TestCodingAndDeliveryUseConfiguredGitIdentity(t *testing.T) {
 	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
 		t.Setenv(key, "")

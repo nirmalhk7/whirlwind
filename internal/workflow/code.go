@@ -68,12 +68,8 @@ func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model
 		}
 		t.Base = base
 		t.Branch = fmt.Sprintf("codex/whirlwind-%s-v%d", t.ID, t.PlanVersion)
-		root, err := projectWorktreeRoot(ctx, p.Path)
-		if err != nil {
-			return err
-		}
 		t.SharedWorktree = true
-		t.Worktree = filepath.Join(root, safe(t.ID), fmt.Sprintf("v%d", t.PlanVersion), "shared")
+		t.Worktree = filepath.Join(e.projectWorktreeRoot(p), safe(t.ID), fmt.Sprintf("v%d", t.PlanVersion), "shared")
 		if err = e.worktree(ctx, p.Path, t.Worktree, t.Branch, base); err != nil {
 			return err
 		}

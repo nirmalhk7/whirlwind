@@ -21,7 +21,7 @@ func (e *Engine) ideationWorktree(ctx context.Context, project model.Project, re
 	if strings.TrimSpace(runID) == "" || strings.TrimSpace(role) == "" {
 		return "", nil, errors.New("ideation worktree requires run and role identities")
 	}
-	path := filepath.Join(e.Root, "ideation", safe(project.ID), safe(runID), fmt.Sprintf("%s-%02d", role, attempt))
+	path := filepath.Join(e.projectWorktreeRoot(project), "ideation", safe(runID), fmt.Sprintf("%s-%02d", role, attempt))
 	e.gitMu.Lock()
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		e.gitMu.Unlock()
