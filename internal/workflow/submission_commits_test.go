@@ -89,7 +89,7 @@ func TestOrganizeSubmissionPreservesReviewedTreeAndSource(t *testing.T) {
 	if got := submissionGit(t, r.target, "log", "--format=%s", "--reverse", r.base+"..HEAD"); got != r.groups[0].Message+"\n"+r.groups[1].Message {
 		t.Fatalf("unexpected commit groups: %s", got)
 	}
-	if got := submissionGit(t, r.target, "log", "-1", "--format=%an <%ae>"); got != "Whirlwind <whirlwind@localhost>" {
+	if got := submissionGit(t, r.target, "log", "-1", "--format=%an <%ae>"); got != "Test <test@localhost>" {
 		t.Fatalf("unexpected identity: %s", got)
 	}
 	if again, err := organizeSubmission(context.Background(), r.source, r.target, submissionBranch, r.base, r.reviewed, r.groups); err != nil || again != head {

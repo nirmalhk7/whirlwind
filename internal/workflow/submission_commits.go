@@ -115,7 +115,7 @@ func (a *submissionAssembly) applyGroup(ctx context.Context, group CommitGroup) 
 	if _, err := submissionGitRun(ctx, a.target, append(args, group.Files...)...); err != nil {
 		return err
 	}
-	_, err := submissionGitRun(ctx, a.target, "-c", "user.name=Whirlwind", "-c", "user.email=whirlwind@localhost", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "--cleanup=verbatim", "-m", group.Message)
+	_, err := codingGit(ctx, a.target, "commit", "--cleanup=verbatim", "-m", group.Message)
 	return err
 }
 

@@ -135,7 +135,7 @@ func registeredWorktree(ctx context.Context, repo, target, branch string) (bool,
 	return false, nil
 }
 
-// commit rejects changed paths outside approved scope, stages changes, and commits nonempty diffs with Whirlwind identity.
+// commit validates changed paths and records nonempty diffs using the worktree's Git identity.
 func (e *Engine) commit(ctx context.Context, p model.Project, path, message string) error {
 	files, err := codingChangedPaths(ctx, path)
 	if err != nil {
@@ -161,7 +161,6 @@ func (e *Engine) commit(ctx context.Context, p model.Project, path, message stri
 func codingGit(ctx context.Context, cwd string, args ...string) (string, error) {
 	return submissionGitRun(ctx, cwd, append([]string{
 		"-c", brokerNoHooksArgument, "-c", "commit.gpgsign=false", "-c", "core.editor=true",
-		"-c", "user.name=Whirlwind", "-c", "user.email=whirlwind@localhost",
 	}, args...)...)
 }
 
