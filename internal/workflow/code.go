@@ -73,6 +73,10 @@ func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model
 		if err = e.worktree(ctx, p.Path, t.Worktree, t.Branch, base); err != nil {
 			return err
 		}
+		t.Worktree, err = canonicalPath(t.Worktree)
+		if err != nil {
+			return fmt.Errorf("resolve shared worktree path: %w", err)
+		}
 	}
 	key := fmt.Sprintf("%s:%d", t.ID, t.PlanVersion)
 	record, lookupErr := e.Store.Get(ctx, "workspaces", key)

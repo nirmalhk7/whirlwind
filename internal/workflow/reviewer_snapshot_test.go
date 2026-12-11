@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,18 +12,21 @@ import (
 )
 
 func TestNewCodingUnitsAndReviewShareProjectWorktree(t *testing.T) {
-	e, task, repo := testEngine(t)
+	e, task, _ := testEngine(t)
+	state, err := canonicalPath(e.Root)
+	requireWorkflowSuccess(t, err)
+	alias := filepath.Join(t.TempDir(), "state")
+	requireWorkflowSuccess(t, os.Symlink(state, alias))
+	e.Root = alias
 	ctx := context.Background()
 	project, err := e.Project(ctx, task.ProjectID)
 	requireWorkflowSuccess(t, err)
 	task.Worktree, task.Base, task.Branch = "", "", ""
 	task.PlanVersion = 1
 	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &task))
-	repo, err = canonicalPath(repo)
-	requireWorkflowSuccess(t, err)
-	relative, err := filepath.Rel(repo, task.Worktree)
-	if err != nil || relative == "." || !filepath.IsLocal(relative) {
-		t.Errorf("expected isolated checkout inside project %q, got %q", repo, task.Worktree)
+	want := filepath.Join(state, "worktrees", project.ID, task.ID, "v1", "shared")
+	if task.Worktree != want {
+		t.Errorf("expected canonical supervisor worktree %q, got %q", want, task.Worktree)
 	}
 	unit := model.Unit{ID: "main"}
 	run := &unitRun{Engine: e, ctx: ctx, project: project, task: task, unit: &unit}

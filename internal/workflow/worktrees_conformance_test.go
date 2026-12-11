@@ -20,7 +20,8 @@ func TestProjectWorktreesUseTheSupervisorStateDirectory(t *testing.T) {
 
 	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, &task))
 	t.Run("coding", func(t *testing.T) {
-		want := filepath.Join(root, task.ID, "v1", "shared")
+		want, err := canonicalPath(filepath.Join(root, task.ID, "v1", "shared"))
+		requireWorkflowSuccess(t, err)
 		if task.Worktree != want {
 			t.Errorf("Coding worktree = %s, want %s", task.Worktree, want)
 		}
