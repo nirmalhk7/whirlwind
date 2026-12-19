@@ -34,6 +34,7 @@ type Dashboard struct {
 	plans                        *tview.List
 	runs                         *tview.List
 	runRows                      []runRow
+	runHistory                   *runHistoryView
 	runID                        string
 	taskView                     bool
 	taskRecovery                 *taskRecoveryRead
@@ -104,7 +105,7 @@ func New(dataDirectories ...string) *Dashboard {
 	d.status = &dashboardStatus{TextView: tview.NewTextView().SetText("Whirlwind | waiting for local supervisor state")}
 	d.runnerStatus = tview.NewTextView().SetTextAlign(tview.AlignCenter)
 	d.updateRunnerStatus(nil)
-	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs}, 0, 1, false)
+	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs, open: d.showRunLogs}, 0, 1, false)
 	d.detail.SetBorder(true).SetTitle(inboxTitle)
 	panels := tview.NewFlex().AddItem(navigation, 0, 3, true).AddItem(d.inbox, 0, 10, false)
 	d.mouseMenuButton = tview.NewTextView().SetText("[Menu]").SetTextColor(tcell.ColorAqua)

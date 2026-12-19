@@ -44,7 +44,11 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 			d.closeModal()
 			return nil, action
 		}
-		if list, ok := d.modal.(*tview.List); ok && list.InInnerRect(x, y) && scrollSelection(list, action) {
+		list, _ := d.modal.(*tview.List)
+		if d.runHistory != nil && d.modal == d.runHistory {
+			list = d.runs
+		}
+		if list != nil && list.InInnerRect(x, y) && scrollSelection(list, action) {
 			return nil, action
 		}
 		return event, action
@@ -173,6 +177,7 @@ func (d *Dashboard) showMouseMenu() {
 		title = "Agents"
 		add("Open agent queues", d.showAgentInspection)
 	}
+	key("All runs (Shift+R)", 'R')
 	key("Stop or resume runners", 'x')
 	key("Dispatch block details", '!')
 	key("Keyboard and mouse help", '?')

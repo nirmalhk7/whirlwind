@@ -16,10 +16,11 @@ func (d *Dashboard) showRunLogs(index int) {
 	d.selectRun(index, "", "", 0)
 	row := d.runRows[index]
 	if row.operation != nil {
-		view := tview.NewTextView().SetText(ideationRunDetails(row.id, *row.operation))
-		view.SetBorder(true).SetTitle(" ID run · Esc to close ")
-		d.modal = view
-		d.SetRoot(view, true).SetFocus(view)
+		title := "ID run"
+		if row.operation.Kind == "project_setup" {
+			title = "Setup run"
+		}
+		d.showRunDetail(title, runOperationDetails(row))
 		return
 	}
 	var err error
@@ -27,10 +28,45 @@ func (d *Dashboard) showRunLogs(index int) {
 		err = fmt.Errorf("terminal cannot be suspended")
 	}
 	if err != nil {
+		if d.runHistory != nil {
+			d.showRunDetail("Run logs unavailable", err.Error())
+		}
 		d.status.SetText("Whirlwind | run logs failed: " + err.Error())
 	} else {
 		d.status.SetText("Whirlwind | returned from run logs")
 	}
+}
+
+type runHistoryView struct {
+	*runListView
+	returnFocus int
+	returnRunID string
+}
+
+func (d *Dashboard) showRunHistory() {
+	d.runHistory = &runHistoryView{
+		runListView: &runListView{List: d.runs, open: d.showRunLogs},
+		returnFocus: d.focus,
+		returnRunID: d.runID,
+	}
+	d.modal = d.runHistory
+	d.taskView = false
+	d.refreshRuns()
+	d.SetRoot(d.runHistory, true).SetFocus(d.runs)
+}
+
+func (d *Dashboard) showRunDetail(title, content string) {
+	view := tview.NewTextView().SetText(content)
+	view.SetBorder(true).SetTitle(" " + title + " · Esc back ")
+	d.modal = view
+	d.SetRoot(view, true).SetFocus(view)
+}
+
+func runOperationDetails(row runRow) string {
+	if row.operation.Kind == "project_setup" {
+		return projectSetupRunDetails(row.id, *row.operation)
+	}
+	return ideationRunDetails(row.id, *row.operation)
 }
 
 func followRunLogs(path, id string) error {
