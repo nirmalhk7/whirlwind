@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
+	"reflect"
 
 	"go.yaml.in/yaml/v3"
 
@@ -23,12 +23,15 @@ func encode(doc Document) ([]byte, error) {
 	if err = json.Unmarshal(b, &fields); err != nil {
 		return nil, err
 	}
+	if reflect.DeepEqual(doc.Workers, workflow.DefaultSettings()) {
+		fields["workers"] = map[string]bool{"stopped": doc.Workers.Stopped}
+	}
 	b, err = yaml.Marshal(fields)
 	return append([]byte("# Whirlwind configuration. UI saves update this file; valid edits apply without restart.\n"), b...), err
 }
 
 func decode(raw []byte) (Document, error) {
-	doc := Document{Workers: workflow.DefaultSettings()}
+	doc := Document{Version: 1, Workers: workflow.DefaultSettings()}
 	fields, err := decodeYAML(raw)
 	if err != nil {
 		return doc, err
@@ -57,24 +60,30 @@ func decodeYAML(raw []byte) (map[string]any, error) {
 }
 
 func validateShape(fields map[string]any) error {
-	for _, key := range []string{"version", "workers", "providers", "agents"} {
-		if _, ok := fields[key]; !ok {
-			return fmt.Errorf("settings.yaml requires %s", key)
+	if fields == nil {
+		return errors.New("settings.yaml must be a mapping")
+	}
+	if value, exists := fields["version"]; exists && value == nil {
+		return errors.New("settings.yaml version must be 1")
+	}
+	if value, exists := fields["workers"]; exists {
+		if _, ok := value.(map[string]any); !ok {
+			return errors.New("workers must be a mapping")
 		}
 	}
-	if _, ok := fields["workers"].(map[string]any); !ok {
-		return errors.New("workers must be a mapping")
+	if value, exists := fields["providers"]; exists {
+		if _, ok := value.([]any); !ok {
+			return errors.New("providers must be a list")
+		}
 	}
-	if _, ok := fields["providers"].([]any); !ok {
-		return errors.New("providers must be a list")
-	}
-	if _, ok := fields["agents"].(map[string]any); !ok {
-		return errors.New("agents must be a mapping")
+	if value, exists := fields["agents"]; exists {
+		if _, ok := value.(map[string]any); !ok {
+			return errors.New("agents must be a mapping")
+		}
 	}
 	return nil
 }
 
-// ReadDocument validates launcher settings without opening operator state.
 func ReadDocument(path string) (Document, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

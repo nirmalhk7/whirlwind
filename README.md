@@ -216,7 +216,21 @@ Release guards, packaging, and extracted-install checks live in `.github/scripts
 
 ## Settings and recovery
 
-Whirlwind reads project and worker settings from `~/.whirlwind/settings.yaml` by default. With a custom data directory, it reads `settings.yaml` there. Copy existing checkout settings into the data directory before upgrading. The YAML file is authoritative; `--settings` or `WHIRLWIND_SETTINGS_FILE` selects another path. The configuration contains workers, ACP providers, and independent ordered role queues. Explicitly configure each required role; an absent queue cannot borrow a different role's choices. Invalid settings block new dispatch while running attempts retain their recorded configuration.
+Whirlwind reads project and worker settings from `~/.whirlwind/settings.yaml` by default. With a custom data directory, it reads `settings.yaml` there. Copy existing checkout settings into the data directory before upgrading. The YAML file is authoritative; `--settings` or `WHIRLWIND_SETTINGS_FILE` selects another path. A projects-only file works for checkout registration and dashboard inspection. To run all five agents with one installed ACP adapter, add the provider and an explicit shared queue:
+
+```yaml
+mode: agentic
+projects:
+  - /absolute/path/to/repository
+providers:
+  - acp_profile: codex
+agents:
+  default:
+    - provider: codex
+      model: <model ID reported by your installed ACP adapter>
+```
+
+Use `codex`, `claude`, or `cursor` as the bundled profile and provider ID, or keep a full provider definition for a custom ACP command. Install and authenticate the selected adapter separately; do not paste credentials into YAML. Version 1 and the shipped worker settings apply when omitted. `agents.default` is opt-in for the five engineering roles only. Add a role key such as `review` to replace its entire ordered queue; if neither that role nor `default` is set, that role stays unconfigured. Invalid settings block new dispatch while running attempts retain their recorded configuration.
 
 In the dashboard, click a row to open it, scroll to move through lists, or right-click a pane for its actions. Use **[Menu]** for the focused pane and **[Close]** to dismiss dialogs. To select rows by moving the pointer in a mouse-capable terminal, add this to the launcher-selected settings file. Changes apply while the dashboard is open.
 

@@ -23,12 +23,12 @@ type Provider struct {
 	Sandbox      *model.SandboxPolicy `json:"sandbox,omitempty"`
 	QuotaPool    string               `json:"quota_pool,omitempty"`
 	ACPProfile   string               `json:"acp_profile,omitempty"`
-	ID           string               `json:"id"`
-	Name         string               `json:"name"`
-	Kind         string               `json:"kind"`
-	Command      []string             `json:"command"`
+	ID           string               `json:"id,omitempty"`
+	Name         string               `json:"name,omitempty"`
+	Kind         string               `json:"kind,omitempty"`
+	Command      []string             `json:"command,omitempty"`
 	ModelCommand []string             `json:"model_command,omitempty"`
-	Capabilities []string             `json:"capabilities"`
+	Capabilities []string             `json:"capabilities,omitzero"`
 	Cost         *float64             `json:"cost,omitempty"`
 }
 type DashboardPreferences = settingsyaml.DashboardPreferences
@@ -37,11 +37,11 @@ type Document struct {
 	Dashboard       DashboardPreferences             `json:"dashboard,omitzero"`
 	AgentHooks      map[string]model.AgentHookChecks `json:"agent_hooks,omitempty"`
 	Mode            string                           `json:"mode,omitempty"`
-	Integrations    model.IntegrationSettings        `json:"integrations,omitempty"`
+	Integrations    model.IntegrationSettings        `json:"integrations,omitzero"`
 	Version         int                              `json:"version"`
 	Workers         workflow.Settings                `json:"workers"`
-	Providers       []Provider                       `json:"providers"`
-	Agents          map[string][]model.AgentChoice   `json:"agents"`
+	Providers       []Provider                       `json:"providers,omitempty"`
+	Agents          map[string][]model.AgentChoice   `json:"agents,omitempty"`
 	Projects        []projectSetting                 `json:"projects,omitempty"`
 	ProjectPolicies map[string]projectPolicySetting  `json:"project_policies,omitempty"`
 }
@@ -155,8 +155,11 @@ func validateDocumentPolicies(doc Document) error {
 	if err := validateIntegrations(doc.Integrations, providers); err != nil {
 		return err
 	}
-	for role, chain := range doc.Agents {
-		if err := validateChain(role, chain, providers); err != nil {
+	if chain, ok := doc.Agents[sharedAgentQueue]; ok && len(chain) == 0 {
+		return errors.New("agents.default needs a primary choice; omit it for no shared queue")
+	}
+	for _, agent := range doc.agentQueues() {
+		if err := validateChain(agent.Role, agent.Chain, providers); err != nil {
 			return err
 		}
 	}
