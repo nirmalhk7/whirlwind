@@ -78,6 +78,22 @@ jobs:
       - name: Verify Linux refuses native execution
         if: runner.os == 'Linux'
         run: node --test --test-name-pattern='^Linux inspection cannot launch execution' bridges/nono/launch.test.mjs
+      - name: Prepare the runner user session for rootless Docker
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Without the user's bus, runc can connect to the system bus
+          # and fail when creating the rootless container's cgroup scope.
+          uid="$(id -u)"
+          sudo loginctl enable-linger "$(id -un)"
+          sudo systemctl start "user@${uid}.service"
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user start dbus.socket
+          systemd-run --user --scope --quiet /bin/true
+          printf 'XDG_RUNTIME_DIR=%s\nDBUS_SESSION_BUS_ADDRESS=%s\n' \
+            "$XDG_RUNTIME_DIR" "$DBUS_SESSION_BUS_ADDRESS" >> "$GITHUB_ENV"
       - name: Set up pinned rootless Docker
         id: rootless-docker
         if: runner.os == 'Linux'

@@ -273,8 +273,17 @@ func TestOfflineDockerExportRejectsOmittedAndTranslatedContent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			files, err := offlineTreeBlobs("100644 blob " + blobID + "\thello.txt\x00")
 			requireVerificationSuccess(t, err)
-			if err := unpackOfflineBlobs(t.Context(), t.TempDir(), strings.NewReader(test.data), files); (err == nil) != test.accept {
+			stage := t.TempDir()
+			requireVerificationSuccess(t, os.Chmod(stage, 0700))
+			if err := unpackOfflineBlobs(t.Context(), stage, strings.NewReader(test.data), files); (err == nil) != test.accept {
 				t.Fatalf("export acceptance=%t: %v", test.accept, err)
+			}
+			if test.accept {
+				info, err := os.Stat(stage)
+				requireVerificationSuccess(t, err)
+				if mode := info.Mode().Perm(); mode != 0755 {
+					t.Fatalf("checkout directory mode = %o; a remapped Docker user needs read and search access", mode)
+				}
 			}
 		})
 	}
