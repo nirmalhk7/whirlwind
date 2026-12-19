@@ -97,10 +97,7 @@ func (e *Engine) capacityWaitError(ctx context.Context, provider model.Provider,
 		return err
 	}
 	active := activeReservations(records, providerPool(provider))
-	limit := reserve.MaxConcurrent
-	if limit <= 0 {
-		limit = 1
-	}
+	limit := e.settings(ctx).poolConcurrency(reserve)
 	if active < limit {
 		return nil
 	}

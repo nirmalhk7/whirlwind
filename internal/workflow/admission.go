@@ -34,10 +34,7 @@ func (a *agentRun) reserveAttempt(chosen model.Provider, id string) (model.Budge
 }
 
 func (a *agentRun) persistAttemptReservation(chosen model.Provider, id string, reserve model.QuotaReserve, b model.BudgetPolicy) (model.BudgetReservation, error) {
-	concurrency := reserve.MaxConcurrent
-	if concurrency <= 0 {
-		concurrency = 1
-	}
+	concurrency := a.settings(a.ctx).poolConcurrency(reserve)
 	runtimeSeconds := a.project.Policy.RunTimeoutSeconds
 	if a.input.Role == "code" {
 		runtimeSeconds = min(runtimeSeconds, int(a.attemptTimeoutLimit()/time.Second))
