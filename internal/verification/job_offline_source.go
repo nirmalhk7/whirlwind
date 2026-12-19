@@ -126,7 +126,10 @@ func unpackOfflineBlobs(ctx context.Context, stage string, raw io.Reader, blobs 
 	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
 		return errors.New("offline export includes unexpected Git data")
 	}
-	return nil
+	// Rootless Docker remaps the non-root verifier to a different host UID.
+	// Expose only the validated export inside the read-only mount; the job
+	// directory containing it stays private on the host.
+	return root.Chmod(".", 0755)
 }
 
 func unpackOfflineBlob(root *os.Root, reader *bufio.Reader, blob offlineBlob) error {

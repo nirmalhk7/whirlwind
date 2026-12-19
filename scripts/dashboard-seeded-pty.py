@@ -179,7 +179,7 @@ def initial_session(session, data):
     start = send(session, DOWN + ENTER)
     see(session, b"Run logs", start, raw=True)
     see(session, b"run=cancel-attempt", start, raw=True)
-    step(session, ESCAPE, b"returned from run logs")
+    close_modal(session)
     send(session, b"\t")
     checked_wait(
         session,

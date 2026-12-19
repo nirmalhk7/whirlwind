@@ -29,7 +29,7 @@ func TestPackageBoundaries(t *testing.T) {
 		miniLMPackage:              {},
 		"internal/workflow":        {"internal/context", "internal/execution", "internal/github", miniLMPackage, "internal/model", "internal/policy", "internal/process", "internal/provider", "internal/store", "internal/verification", "prompts/agents"},
 		"internal/projectregistry": {"internal/github", "internal/model", "internal/policy", "internal/workflow"},
-		"internal/settingsfile":    {"internal/model", "internal/policy", "internal/projectregistry", "internal/provider", "internal/store", "internal/workflow"},
+		"internal/settingsfile":    {"internal/model", "internal/policy", "internal/projectregistry", "internal/provider", "internal/settingsyaml", "internal/store", "internal/workflow"},
 		"internal/model":           {},
 		"internal/process":         {},
 		"internal/redaction":       {},
@@ -38,7 +38,8 @@ func TestPackageBoundaries(t *testing.T) {
 		"internal/store":           {miniLMPackage, "internal/model", "internal/redaction", "internal/runlog"},
 		"internal/control":         {"internal/github", "internal/model", "internal/store"},
 		"internal/dashboard":       {"internal/control", "internal/model", "internal/store"},
-		"cmd/whirlwind-dashboard":  {"internal/control", "internal/dashboard", "internal/model", "internal/store"},
+		"cmd/whirlwind-dashboard":  {"internal/control", "internal/dashboard", "internal/model", "internal/settingsyaml", "internal/store"},
+		"internal/settingsyaml":    {},
 		"internal/execution":       {"internal/model", "internal/process", "internal/redaction"},
 		"internal/verification":    {"internal/execution", "internal/model", "internal/policy", "internal/process"},
 	}
