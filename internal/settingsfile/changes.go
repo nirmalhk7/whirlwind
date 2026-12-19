@@ -8,6 +8,7 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
+	"whirlwind/internal/workflow"
 )
 
 type configurationChanges struct {
@@ -44,12 +45,38 @@ func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]stor
 func (c *configurationChanges) settingsValues(doc Document) error {
 	workers := doc.Workers
 	workers.ProjectCodingSkills = c.projectCodingSkills
-	if err := c.appendValue("settings", "global", workers); err != nil {
+	if err := c.workerSettings(workers); err != nil {
 		return err
 	}
 	state := model.WorkflowConfig{ActiveMode: model.EffectiveMode(c.source.activeMode), ConfiguredMode: model.EffectiveMode(doc.Mode), RestartRequired: model.EffectiveMode(c.source.activeMode) != model.EffectiveMode(doc.Mode), Integrations: doc.Integrations, AgentHooks: doc.AgentHooks}
 	if err := c.appendValue("workflow_config", "global", state); err != nil {
 		return err
+	}
+	return nil
+}
+
+func (c *configurationChanges) workerSettings(workers workflow.Settings) error {
+	const kind, id = "settings", "global"
+	record, err := c.source.store.Get(c.ctx, kind, id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if err == nil && equalValue(record.Data, workers) {
+		return nil
+	}
+	previous := workflow.DefaultSettings()
+	if err == nil {
+		if err := json.Unmarshal(record.Data, &previous); err != nil {
+			return err
+		}
+	}
+	c.values = append(c.values, store.Change{Kind: kind, ID: id, Value: workers, Expected: record.Version})
+	if previous.Stopped != workers.Stopped {
+		activity, _, err := workflow.RunnerActivityChanges(c.ctx, c.source.store, workers.Stopped)
+		if err != nil {
+			return err
+		}
+		c.values = append(c.values, activity...)
 	}
 	return nil
 }

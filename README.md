@@ -248,6 +248,8 @@ dashboard:
   hover_select: true
 ```
 
+Valid edits to the selected YAML take effect while Whirlwind runs. Setting `workers.stopped: true` pauses runner work like the dashboard control; setting it back to `false` restores globally paused work without resuming a plan paused individually. Invalid edits leave the last accepted settings intact and block new work. The dashboard shows `BLOCK`; press `!` for the selected file and error. Fix the file to clear the block without restarting. A change to workflow `mode` is the exception and takes effect on restart.
+
 A role choice selects its ACP provider, model, and supported thinking configuration. Effective settings and configuration version are recorded for each attempt. Missing installation, authentication, or compatible capabilities produce actionable errors. Metadata-only account/quota checks do not authorize native model inference.
 
 Worker stop/resume settings, pending questions, approvals, deadlines, and restart counters persist outside the terminal session. Closing the dashboard leaves the supervisor running. Normal restart preserves an active attempt's original deadline. Replacements must reconcile old processes, sandboxes, and interrupted tool actions before obtaining write ownership; stale results are rejected.
