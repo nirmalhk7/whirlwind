@@ -18,6 +18,7 @@ type Engine struct {
 	codingCheckRunner codingCheckRunner
 	codingHookRunner  codingHookRunner
 	dispatchHealth    atomic.Pointer[model.DispatchHealth]
+	settingsBlock     atomic.Pointer[string]
 	Store             *store.Store
 	GitHub            github.Client
 	Root              string

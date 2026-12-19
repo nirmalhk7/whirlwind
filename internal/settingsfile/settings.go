@@ -171,13 +171,13 @@ func (s *Source) Refresh(ctx context.Context) error {
 func (s *Source) refresh(ctx context.Context) error {
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
-		return fmt.Errorf("settings.yaml: %w", err)
+		return fmt.Errorf("settings.yaml (%s): %w", s.path, err)
 	}
 	doc := s.doc
 	if !bytes.Equal(raw, s.raw) {
 		doc, err = decode(raw)
 		if err != nil {
-			return fmt.Errorf("settings.yaml: %w", err)
+			return fmt.Errorf("settings.yaml (%s): %w", s.path, err)
 		}
 	}
 	ctx = store.Unstaged(store.WithoutSettingsSource(ctx))

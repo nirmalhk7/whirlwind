@@ -13,8 +13,8 @@ import (
 
 // Daily queues the latest cron occurrence and dispatches eligible ideation work.
 func (e *Engine) Daily(ctx context.Context) {
-	settings := e.settings(ctx)
-	if settings.Stopped {
+	settings, err := e.dispatchSettings(ctx)
+	if err != nil || settings.Stopped {
 		return
 	}
 	if err := e.retireQueuedIdeation(ctx); err != nil && ctx.Err() == nil {

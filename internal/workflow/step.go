@@ -29,6 +29,13 @@ func (e *Engine) runStep(ctx context.Context, id string, onFailure func(*taskSte
 }
 
 func (e *Engine) runStepAtVersion(ctx context.Context, id string, expected int, onFailure func(*taskStep, error)) error {
+	settings, err := e.dispatchSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if settings.Stopped {
+		return ErrRunnersStopped
+	}
 	if err := e.checkDispatchRecovery(ctx); err != nil {
 		return err
 	}

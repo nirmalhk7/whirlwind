@@ -42,7 +42,10 @@ func (e *Engine) acquire(ctx context.Context, p model.Project) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		settings := e.settings(ctx)
+		settings, err := e.dispatchSettings(ctx)
+		if err != nil {
+			return err
+		}
 		if settings.Stopped {
 			return ErrRunnersStopped
 		}

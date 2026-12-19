@@ -98,7 +98,10 @@ func (e *Engine) publishHealth(err error) {
 	}
 	slices.Sort(lines)
 	state := model.DispatchHealth{Checked: true, BlockReason: dispatchRecoveryReason(err), Warning: strings.TrimSpace(e.guard.diskWarning + "\n" + strings.Join(slices.Compact(lines), "\n"))}
-	prev := e.DispatchHealth()
+	var prev model.DispatchHealth
+	if previous := e.dispatchHealth.Load(); previous != nil {
+		prev = *previous
+	}
 	if prev == state {
 		return
 	}
