@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -531,10 +532,34 @@ def mouse_session(session, settings):
     raise AssertionError("mouse quit left the dashboard running")
 
 
+def live_database_session(session, data):
+    see(session, b"read-only database inspection")
+    click_text(session, "Inspect plan in review")
+    see(session, b"State: review")
+    with sqlite3.connect(data / "index.db") as db:
+        updated = db.execute(
+            "UPDATE resources SET data=json_set(data,'$.stage','repair',"
+            "'$.error','Saved repair blocker'), version=version+1 "
+            "WHERE kind='execution_plans' AND id='reviewing-plan' AND version=1"
+        )
+        if updated.rowcount != 1:
+            raise AssertionError("SQLite did not commit exactly one expected fixture row")
+    see(session, b"State: repair")
+    see(session, b"Saved repair blocker")
+    close_modal(session)
+    see(session, b"read-only database inspection")
+    quit_session(session)
+    print("PASS: an open read-only dashboard rendered the next committed plan revision")
+
+
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
-    modes = {"marquee": marquee_session, "checkout": checkout_session}
+    modes = {
+        "marquee": marquee_session,
+        "checkout": checkout_session,
+        "live-database": lambda session: live_database_session(session, data),
+    }
     if len(sys.argv) == 3 and sys.argv[2] in modes:
         session = PTYSession(env, columns=TERMINAL_COLUMNS)
         try:
