@@ -3,6 +3,9 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+
+	"whirlwind/internal/control"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -20,6 +23,9 @@ func (s *Server) executePlanActivity(ctx context.Context, command LocalCommand) 
 		}
 		if record.Version != command.ExpectedVersion || command.ProjectID != "" && command.ProjectID != plan.ProjectID {
 			return nil, store.ErrConflict
+		}
+		if command.Operation == control.PlanRetryOperation && !plan.CanRetryFailedStage() {
+			return nil, errors.New("no retryable failed stage on this approved plan")
 		}
 		if err := s.Engine.SetPlanPaused(ctx, command.PlanID, record.Version, command.Operation == "plan.pause"); err != nil {
 			return nil, err

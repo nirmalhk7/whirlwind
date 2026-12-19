@@ -27,6 +27,9 @@ func (d *Dashboard) input(event *tcell.EventKey) *tcell.EventKey {
 }
 
 func (d *Dashboard) modalInput(event *tcell.EventKey) *tcell.EventKey {
+	if event.Rune() == 'r' && d.modal == d.detail && d.taskView && d.retryFailedStage() {
+		return nil
+	}
 	if event.Rune() == 'v' && d.modal == d.detail && d.taskView && d.openTaskContent() {
 		return nil
 	}

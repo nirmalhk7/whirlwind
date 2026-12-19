@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 type Issue struct {
@@ -68,6 +69,27 @@ type ExecutionPlan struct {
 	PR                     string                  `json:"pr,omitempty"`
 	Error                  string                  `json:"error,omitempty"`
 	Handoff                Handoff                 `json:"handoff"`
+}
+
+// CanRetryFailedStage recognizes local execution failures that can re-enter
+// the same approved stage without implicitly resolving an operator decision.
+func (plan ExecutionPlan) CanRetryFailedStage() bool {
+	if (plan.Stage != "paused" && plan.Stage != "error") || !plan.HasSelection() ||
+		plan.Plan == nil || plan.ApprovedPlanHash() == "" || plan.PR != "" || plan.Submission != nil {
+		return false
+	}
+	switch strings.TrimSpace(plan.Error) {
+	case "", "Paused by user", GlobalRunnerStopReason, "Human decision pending":
+		return false
+	}
+	if plan.Wait != nil && plan.Wait.Kind == "human_decision" {
+		return false
+	}
+	switch plan.ResumeStage {
+	case "coding", "repair", "review", "submitting":
+		return true
+	}
+	return false
 }
 
 type PlanSpecification struct {

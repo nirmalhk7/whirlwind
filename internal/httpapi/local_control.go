@@ -32,7 +32,7 @@ func (s *Server) ExecuteLocal(ctx context.Context, command LocalCommand) (json.R
 		return s.executeRunnerControl(ctx, command)
 	case "ideation.start":
 		return nil, errors.New("Ideation starts on the schedule configured in settings.yaml")
-	case "plan.pause", "plan.resume":
+	case "plan.pause", "plan.resume", control.PlanRetryOperation:
 		return s.executePlanActivity(ctx, command)
 	case "idea.reconsider":
 		return s.executeIdeaReconsider(ctx, command)
