@@ -63,6 +63,15 @@ workers:
 
 Project setup still runs on registration. Coding requires plan approval.
 
+Different ideas can run in the same role at the same time, even in one repository.
+Each plan has its own ACP session and sandbox; only retries for that same work may
+resume its session. The default limits are four active agents total and two per
+project. Set `workers.global_slots` and `workers.project_slots` to tune them, or
+set `max_concurrent` on a quota pool to limit that provider further. Distinct
+scheduled Ideation runs can overlap, but draft publication still checks the latest
+project history and enforces the same draft cap.
+
+
 The Go/tview TUI displays saved plans, questions, permission requests, attempts, review and verification evidence, and local completion data. Inbox occupies the right pane; focus it and press `a` to choose a direction for approval or `h` for direction history. Direction approval and plan approval are separate. Decisions carry expected record versions and idempotency keys over a user-private Unix socket; the supervisor rechecks them before saving. Whirlwind has no browser frontend or UI server.
 
 See [local integration transports](API.md) and [product boundaries](PRODUCT.md). The shipped supervisor uses private Unix sockets for commands and role-queue admission. The former TCP REST API and GitHub webhook listener are retired.
