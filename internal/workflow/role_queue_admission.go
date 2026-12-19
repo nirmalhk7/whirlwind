@@ -51,8 +51,8 @@ func validRoleQueue(queue string) bool {
 
 func (e *Engine) requestRoleHead(ctx context.Context, queue string) (RoleQueueAdmission, error) {
 	var stages []string
-	for stage, route := range stageRoutes {
-		if route.queue == queue {
+	for stage, role := range roleQueuesByStage {
+		if role == queue {
 			stages = append(stages, stage)
 		}
 	}

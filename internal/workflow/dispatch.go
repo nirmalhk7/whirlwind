@@ -30,24 +30,18 @@ func (e *Engine) dispatch(ctx context.Context) {
 	e.dispatchProjectQueues(ctx, rotateDispatchProjects(projects, cursor.ProjectID), queues, counts, rotatedDispatchRoles(cursor.RoleQueue))
 }
 
-type dispatchQueueKey struct{ role, project string }
-
-func dispatchQueues(records []model.Record) ([]string, map[dispatchQueueKey][]model.ExecutionPlan) {
+func dispatchQueues(records []model.Record) ([]string, map[string][]model.ExecutionPlan) {
 	sort.SliceStable(records, func(i, j int) bool { return roleQueueRowBefore(records[i], records[j]) })
-	queues := map[dispatchQueueKey][]model.ExecutionPlan{}
-	seenProjects := map[string]bool{}
+	queues := map[string][]model.ExecutionPlan{}
 	var projects []string
 	for _, record := range records {
 		plan, err := store.Decode[model.ExecutionPlan](record)
-		if err != nil || !runnableStage(plan.Stage) {
-			continue
+		if err == nil && runnableStage(plan.Stage) {
+			if _, found := queues[plan.ProjectID]; !found {
+				projects = append(projects, plan.ProjectID)
+			}
+			queues[plan.ProjectID] = append(queues[plan.ProjectID], plan)
 		}
-		if !seenProjects[plan.ProjectID] {
-			seenProjects[plan.ProjectID] = true
-			projects = append(projects, plan.ProjectID)
-		}
-		key := dispatchQueueKey{roleQueue(plan.Stage), plan.ProjectID}
-		queues[key] = append(queues[key], plan)
 	}
 	sort.Strings(projects)
 	return projects, queues
@@ -78,20 +72,19 @@ func rotatedDispatchRoles(last string) []string {
 	return append(append(slices.Clone(roles[next:]), roles[:next]...), "")
 }
 
-func (e *Engine) dispatchProjectQueues(ctx context.Context, projects []string, queues map[dispatchQueueKey][]model.ExecutionPlan, counts map[string]int, roles []string) {
+func (e *Engine) dispatchProjectQueues(ctx context.Context, projects []string, queues map[string][]model.ExecutionPlan, counts map[string]int, roles []string) {
 	for {
 		remaining := false
 		for _, role := range roles {
 			for _, project := range projects {
-				key := dispatchQueueKey{role, project}
-				queue := queues[key]
-				if len(queue) == 0 {
+				queue := queues[project]
+				index := slices.IndexFunc(queue, func(plan model.ExecutionPlan) bool { return roleQueue(plan.Stage) == role })
+				if index < 0 {
 					continue
 				}
 				remaining = true
-				plan := queue[0]
-				queue[0] = model.ExecutionPlan{}
-				queues[key] = queue[1:]
+				plan := queue[index]
+				queues[project] = slices.Delete(queue, index, index+1)
 				_, _ = e.dispatchTask(ctx, plan, counts, 0)
 			}
 		}

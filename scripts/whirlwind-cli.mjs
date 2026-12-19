@@ -3,13 +3,12 @@ import {
   stopSupervisor,
   restartSupervisor,
   supervisorStatus,
-  localConfiguration,
-  request,
 } from "./local-supervisor.mjs";
 import { launcherPaths, releaseCommand } from "./launcher-paths.mjs";
 import { serializePortableEvidence, verifyPortableEvidence } from "./launcher-evidence.mjs";
 import { dashboard } from "./launcher-dashboard.mjs";
 import { logs } from "./launcher-logs.mjs";
+import { localConfiguration, request } from "./local-supervisor.mjs";
 import { execFile, spawn } from "node:child_process";
 import { open } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -53,61 +52,70 @@ The dashboard is available with ./bin/whirlwind dashboard.
 The supervisor uses a private local socket; it starts no browser or UI server.
 `;
 
-const noArgumentCommands = new Map([
-  ["dashboard", dashboard],
-  ["start", startSupervisor],
-  ["status", supervisorStatus],
-  ["stop", stopSupervisor],
-  ["restart", restartSupervisor],
-  ["doctor", doctor],
-  ["setup", () => runMainCommand(["setup"])],
-]);
-
-const argumentCommands = new Map([
-  ["onboard", onboard],
-  ["policy", projectPolicy],
-  ["memory", projectMemory],
-  ["inspect", inspectTask],
-  ["trace", traceDelivery],
-  ["state", localState],
-  ["evidence", portableEvidence],
-  ["deps", (args) => runMainCommand(["deps", ...args])],
-]);
-
-function selectCommand([command, ...args]) {
-  if (args.length === 0 && noArgumentCommands.has(command)) return noArgumentCommands.get(command);
-  if (argumentCommands.has(command)) return () => argumentCommands.get(command)(args);
-  if (command === "logs") {
-    const flags = new Set(args);
-    if (flags.size === args.length && args.every((flag) => flag === "--follow" || flag === "--raw"))
-      return () => logs({ follow: flags.has("--follow"), raw: flags.has("--raw") });
-  }
-  if (command === "eval" && args[0] === "coding-efficiency") {
-    return async () => {
-      const { codingEfficiency } = await import("./coding-efficiency.mjs");
-      return codingEfficiency(args.slice(1));
-    };
-  }
-}
-
 export async function runCLI(args) {
-  if (!args.length || (args.length === 1 && ["--help", "-h", "help"].includes(args[0]))) {
-    console.log(help);
-    return 0;
-  }
-  const run = selectCommand(args);
-  if (!run) {
-    console.error(help);
-    return 1;
-  }
+  const helpRequested =
+    !args.length || (args.length === 1 && ["--help", "-h", "help"].includes(args[0]));
+  if (helpRequested) console.log(help);
+  const policyRequested = args[0] === "policy";
+  const onboardRequested = args[0] === "onboard";
+  const setupRequested = args[0] === "setup" && args.length === 1;
+  const memoryRequested = args[0] === "memory";
+  const codingEfficiencyRequested = args[0] === "eval" && args[1] === "coding-efficiency";
+  const inspectRequested = args[0] === "inspect";
+  const traceRequested = args[0] === "trace";
+  const evidenceRequested = args[0] === "evidence";
+  const logFlags = args.slice(1);
+  const logsRequested =
+    args[0] === "logs" &&
+    new Set(logFlags).size === logFlags.length &&
+    logFlags.every((flag) => flag === "--follow" || flag === "--raw");
+  const valid =
+    args[0] === "deps" ||
+    policyRequested ||
+    onboardRequested ||
+    setupRequested ||
+    memoryRequested ||
+    traceRequested ||
+    codingEfficiencyRequested ||
+    inspectRequested ||
+    args[0] === "state" ||
+    evidenceRequested ||
+    logsRequested ||
+    (args.length === 1 &&
+      ["dashboard", "start", "status", "stop", "restart", "doctor"].includes(args[0]));
+  if (!helpRequested && !valid) console.error(help);
+  if (helpRequested || !valid) return helpRequested ? 0 : 1;
   if (!["darwin", "linux"].includes(process.platform))
     throw new Error("Whirlwind launcher supports macOS and Linux.");
-  return run();
-}
-
-async function runMainCommand(args) {
-  const { root } = await launcherPaths();
-  return runLocalCommand(root, "whirlwind", args);
+  if (onboardRequested) return onboard(args.slice(1));
+  if (args[0] === "deps") {
+    const { root } = await launcherPaths();
+    return runLocalCommand(root, "whirlwind", args);
+  }
+  if (setupRequested) {
+    const { root } = await launcherPaths();
+    return runLocalCommand(root, "whirlwind", ["setup"]);
+  }
+  if (policyRequested) return projectPolicy(args.slice(1));
+  if (memoryRequested) return projectMemory(args.slice(1));
+  if (codingEfficiencyRequested) {
+    const { codingEfficiency } = await import("./coding-efficiency.mjs");
+    return codingEfficiency(args.slice(2));
+  }
+  if (inspectRequested) return inspectTask(args.slice(1));
+  if (traceRequested) return traceDelivery(args.slice(1));
+  if (args[0] === "state") return localState(args.slice(1));
+  if (evidenceRequested) return portableEvidence(args.slice(1));
+  const commands = {
+    dashboard,
+    start: startSupervisor,
+    status: supervisorStatus,
+    stop: stopSupervisor,
+    restart: restartSupervisor,
+    doctor,
+    logs: () => logs({ follow: logFlags.includes("--follow"), raw: logFlags.includes("--raw") }),
+  };
+  return commands[args[0]]();
 }
 
 async function localState(args) {

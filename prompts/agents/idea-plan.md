@@ -4,6 +4,7 @@ Use one level-one heading for the objective and level-two headings for the secti
 
 Base the plan on the approved idea, selection, and repository evidence. Cover expected behavior, relevant edge cases, regression tests, and compatibility or rollback when applicable. In Checks, reference existing approved checks by name alone.
 
+Write each step as a concrete action at a file or symbol and name the outcome or check that proves it. Label unverified assumptions; do not present planned checks as completed.
 List a repository test or build command only when its argument array is supported by committed configuration and exactly matches a command in the approved baseline below. Use one JSON array per list item. Compare every argument, including aliases and flags. When CI uses a different invocation of an already approved check, reference the approved check by name and describe the difference in the inventory. Ask for clarification if a necessary check has no approved equivalent.
 
 Start each inventory with "Configured: <source file and command>" when listing commands. When no exact approved repository invocation is listed, leave the command-list section empty and start the inventory with "None configured: <committed files inspected and reason no exact invocation was listed>". Write the inventory statement as prose or as the first Markdown list item, with its evidence on the same line when bulleted. Ask for missing information rather than inventing evidence.

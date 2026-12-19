@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -20,12 +21,16 @@ type concurrentStageStart struct {
 func TestSameProjectAgentAttemptsOverlapWithIndependentSessions(t *testing.T) {
 	for _, role := range []string{"plan", "code", "review", "finalizer"} {
 		t.Run(role, func(t *testing.T) {
-			testSameProjectAgentAttemptsOverlap(t, role)
+			testSameProjectAgentAttemptsOverlap(t, role, false)
 		})
 	}
 }
 
-func testSameProjectAgentAttemptsOverlap(t *testing.T, role string) {
+func TestCancellingOneOverlappingAttemptDoesNotCancelItsPeer(t *testing.T) {
+	testSameProjectAgentAttemptsOverlap(t, "plan", true)
+}
+
+func testSameProjectAgentAttemptsOverlap(t *testing.T, role string, cancelOne bool) {
 	t.Helper()
 	e, template, _ := testEngine(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -72,9 +77,15 @@ func testSameProjectAgentAttemptsOverlap(t *testing.T, role string) {
 
 	done := make(chan error, len(tasks))
 	var workers sync.WaitGroup
+	firstCtx, cancelFirst := context.WithCancel(ctx)
+	defer cancelFirst()
 	for i, task := range tasks {
 		workers.Go(func() {
-			_, err := e.agent(ctx, project, task, inputs[i])
+			attemptCtx := ctx
+			if i == 0 {
+				attemptCtx = firstCtx
+			}
+			_, err := e.agent(attemptCtx, project, task, inputs[i])
 			done <- err
 		})
 	}
@@ -91,6 +102,20 @@ func testSameProjectAgentAttemptsOverlap(t *testing.T, role string) {
 		}
 	}
 	assertConcurrentStageStarts(t, starts, inputs)
+	if cancelOne {
+		cancelFirst()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled attempt returned %v", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("cancelled attempt did not exit")
+		}
+		close(release)
+		requireWorkflowSuccess(t, <-done)
+		return
+	}
 	close(release)
 	for range tasks {
 		requireWorkflowSuccess(t, <-done)

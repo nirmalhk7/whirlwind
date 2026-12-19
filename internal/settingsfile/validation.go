@@ -55,6 +55,7 @@ func validCodingSkill(name, directory string) bool {
 func validateProviders(values []Provider) (map[string]Provider, error) {
 	providers := map[string]Provider{}
 	for _, p := range values {
+		p = p.withProfileDefaults()
 		if p.ID == "" || p.Name == "" {
 			return nil, errors.New("providers need IDs and names")
 		}

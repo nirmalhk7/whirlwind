@@ -75,7 +75,7 @@ func addUsageEntry(report *model.UsageReport, entry model.UsageEntry) {
 
 func summarizeTaskReservations(entries []model.UsageEntry, reservations []model.BudgetReservation, task string, seen map[string]bool, report *model.UsageReport) {
 	for _, r := range reservations {
-		if r.TaskID != task {
+		if r.TaskID != task || r.Kind == model.PreparationCapacityReservation {
 			continue
 		}
 		addTaskReservation(entries, r, seen, report)

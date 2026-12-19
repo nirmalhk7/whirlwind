@@ -54,7 +54,14 @@ func (e *Engine) refreshQuotaWait(ctx context.Context, record model.Record) {
 	}
 	reserve, err := run.quotaAdmission(p)
 	if err == nil && wait.Kind == "capacity" {
-		err = e.capacityWaitError(ctx, p, reserve, wait)
+		if run.timeLimitedPreparation() {
+			reserve.MaxConcurrent = e.settings(ctx).preparationPoolLimit(providerPool(p))
+			if reserve.MaxConcurrent > 0 {
+				err = e.capacityWaitError(ctx, p, reserve, wait)
+			}
+		} else {
+			err = e.capacityWaitError(ctx, p, reserve, wait)
+		}
 	}
 	if updateQuotaWaitResult(&task, err, wait) {
 		_ = e.Store.Put(ctx, "execution_plans", task.ID, task, record.Version)
@@ -77,6 +84,9 @@ func (e *Engine) refreshWaitingProvider(ctx context.Context, run *agentRun, prov
 	record, err := e.Store.Get(ctx, "providers", providerID)
 	if err != nil {
 		return model.Provider{}, err
+	}
+	if run.timeLimitedPreparation() {
+		return store.Decode[model.Provider](record)
 	}
 	source, err := run.refreshBlockedQuota(record)
 	if err != nil {

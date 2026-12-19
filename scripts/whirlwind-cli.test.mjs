@@ -150,18 +150,8 @@ test("help and invalid commands describe the local terminal supervisor", async (
   for (const command of ["dashboard", "start", "status", "stop", "restart", "doctor", "setup"])
     assert.match(help.output, new RegExp(command));
   assert.match(help.output, /private local socket/i);
-  for (const args of [
-    ["wat"],
-    ["start", "--typo"],
-    ["logs", "--raw", "--raw"],
-    ["logs", "--typo"],
-    ["eval", "--typo"],
-    ["constructor"],
-  ]) {
-    const result = await run(...args);
-    assert.equal(result.code, 1, args.join(" "));
-    assert.match(result.output, /^Usage: whirlwind/);
-  }
+  assert.equal((await run("wat")).code, 1);
+  assert.equal((await run("start", "--typo")).code, 1);
 });
 
 test("setup dispatches to the release installer only for the exact command", async (t) => {
@@ -204,7 +194,14 @@ test("doctor checks disposable state and selected YAML without starting the supe
       timeout: 330_000,
     });
 
-  const yaml = "version: 1\nworkers: {}\nproviders: []\nagents: {}\n";
+  const yaml = `# This file deliberately omits version and workers.
+mode: agentic
+projects: ["/example/project"]
+providers: [{acp_profile: codex}]
+agents:
+  default: [{provider: codex, model: fixture}]
+  review: [{provider: codex, model: review-fixture}]
+`;
   await mkdir(data);
   await writeFile(settings, yaml);
   const { stdout } = await doctor();

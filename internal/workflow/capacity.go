@@ -43,6 +43,14 @@ func (s Settings) poolConcurrency(reserve model.QuotaReserve) int {
 	return max(1, s.GlobalSlots)
 }
 
+func (s Settings) preparationPoolLimit(pool string) int {
+	reserve, ok := s.Admission.Pools[pool]
+	if !ok {
+		reserve = s.Admission.Pools["*"]
+	}
+	return reserve.MaxConcurrent
+}
+
 func (s Settings) workerSlots(p model.Project) (global, project int) {
 	global, project = s.GlobalSlots, s.ProjectSlots
 	if p.Policy.GlobalSlots > 0 {
