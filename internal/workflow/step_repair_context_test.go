@@ -145,8 +145,8 @@ func TestDedicatedTDDEvidenceReplayWithoutEvidencePausesBeforeReview(t *testing.
 	if !finished {
 		t.Fatalf("blocked evidence repair remained in the automatic repair loop: %v", err)
 	}
-	if persistErr := step.finishStep(err, nil); persistErr != nil {
-		t.Fatalf("pause the blocked evidence replay: %v", persistErr)
+	if reported := step.finishStep(err, nil); !errors.Is(reported, errRepairTDDEvidence) {
+		t.Fatalf("direct step must report the blocked replay: %v", reported)
 	}
 	savedRecord, err := e.Store.Get(ctx, "execution_plans", task.ID)
 	requireWorkflowSuccess(t, err)
