@@ -39,6 +39,18 @@ func TestDashboardSurfacesDispatchBlockUntilRecoveryIsVerified(t *testing.T) {
 		t.Fatal("the blocked status did not open the full recovery reason")
 	}
 	d.input(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+	const settingsReason = "settings.yaml (/tmp/operator/chosen.yaml): json: unknown field"
+	snapshot["dispatch_health"][0] = record("local", map[string]any{"checked": true, "block_reason": settingsReason})
+	present()
+	if d.runnerStatus.GetText(false) != "[BLOCK ]" {
+		t.Fatal("invalid settings did not keep the dashboard blocked")
+	}
+	d.input(tcell.NewEventKey(tcell.KeyRune, '!', tcell.ModNone))
+	view, ok = d.modal.(*tview.TextView)
+	if !ok || !strings.Contains(view.GetText(false), settingsReason) {
+		t.Fatal("the dispatch diagnostic omitted the actual settings path")
+	}
+	d.input(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
 	snapshot["dispatch_health"][0] = record("local", map[string]any{"checked": false})
 	present()
 	if label := d.runnerStatus.GetText(false); label == "[  OK  ]" {

@@ -34,7 +34,7 @@ func TestProjectPathsOnboardGitRepositoriesAndReportInvalidPaths(t *testing.T) {
 	}
 	invalid := filepath.Join(t.TempDir(), "missing-repository")
 	paths, _ := json.Marshal([]string{repository, invalid})
-	content := editorYAML + projectFixtureYAMLKey + string(paths) + "\n"
+	content := projectFixtureYAMLKey + string(paths) + "\n"
 	if err := os.WriteFile(source.path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -7,13 +7,13 @@ import (
 	"os"
 	"time"
 
-	"whirlwind/internal/settingsfile"
+	"whirlwind/internal/settingsyaml"
 )
 
 func watchDashboardPreferences(ctx context.Context, path string, setHoverSelect func(bool), logger *log.Logger) <-chan struct{} {
 	lastError := ""
 	refresh := func() {
-		preferences, err := settingsfile.ReadDashboardPreferences(path)
+		preferences, err := settingsyaml.ReadDashboardPreferences(path)
 		if err == nil {
 			lastError = ""
 			setHoverSelect(preferences.HoverSelect)

@@ -17,8 +17,10 @@ const (
 	maxInspectionPageBytes    = 512 << 10
 	inspectionPageHeadroom    = 1024
 	initialInspectionPageSize = 128
-	inspectionRecordTooLarge  = "inspection record exceeds safe local page size"
 )
+
+// ErrInspectionRecordTooLarge means one inspection record cannot fit in an IPC page.
+var ErrInspectionRecordTooLarge = errors.New("inspection record exceeds safe local page size")
 
 var inspectableKinds = map[string]bool{
 	"projects": true, "execution_plans": true, "ideas": true, "operations": true, "directions": true, "sessions": true,
@@ -100,7 +102,7 @@ func readInspectionPage(rows *sql.Rows, page *RecordPage, limit, maxBytes int) e
 				return err
 			}
 			if len(page.Records) == 0 && rowBytes+inspectionPageHeadroom > maxBytes {
-				return errors.New(inspectionRecordTooLarge)
+				return ErrInspectionRecordTooLarge
 			}
 			if pageBytes+rowBytes > maxBytes-inspectionPageHeadroom {
 				page.HasMore = true
@@ -142,7 +144,7 @@ func trimEnrichedInspectionPage(page *RecordPage) error {
 		}
 		if pageBytes+rowBytes > maxInspectionPageBytes-inspectionPageHeadroom {
 			if index == 0 {
-				return errors.New(inspectionRecordTooLarge)
+				return ErrInspectionRecordTooLarge
 			}
 			page.Records = page.Records[:index]
 			page.NextCursor = page.Records[index-1].CreatedOrder

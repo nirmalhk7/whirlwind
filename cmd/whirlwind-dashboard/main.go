@@ -118,7 +118,7 @@ func loadSupervisorSnapshot(ctx context.Context, data string, client *control.Cl
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		if !supervisorTransportLost(callErr) {
+		if !supervisorTransportLost(callErr) && !errors.Is(callErr, control.ErrInspectionRecordTooLarge) {
 			return nil, false, callErr
 		}
 		// Discard partial socket data. Reload all visible records from SQLite.

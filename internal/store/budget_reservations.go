@@ -46,6 +46,31 @@ func (s *Store) ReserveBudget(ctx context.Context, r model.BudgetReservation, bu
 	})
 }
 
+// ReservePreparationCapacity consumes one pool slot without reserving spend or runtime.
+func (s *Store) ReservePreparationCapacity(ctx context.Context, r model.BudgetReservation) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		if r.Kind != model.PreparationCapacityReservation || r.AttemptID == "" ||
+			r.TaskID == "" || r.Owner == "" || r.Pool == "" || r.PoolConcurrency <= 0 ||
+			r.Tokens != 0 || r.Cost != 0 || r.RuntimeSeconds != 0 {
+			return errors.New("invalid preparation capacity reservation")
+		}
+		if existing, _, err := txResource[model.BudgetReservation](ctx, tx, "budget_reservations", r.AttemptID); err == nil {
+			if existing.Kind != r.Kind || existing.TaskID != r.TaskID || existing.Owner != r.Owner || existing.Pool != r.Pool || existing.Status != "active" {
+				return ErrConflict
+			}
+			return nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if err := validatePoolCapacity(ctx, tx, r); err != nil {
+			return err
+		}
+		r.Status = "active"
+		r.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return put(ctx, tx, "budget_reservations", r.AttemptID, r, 0)
+	})
+}
+
 func usesAccountingBudget(ctx context.Context, tx *sql.Tx, reservation model.BudgetReservation) (bool, error) {
 	plan, _, err := txResource[model.ExecutionPlan](ctx, tx, "execution_plans", reservation.TaskID)
 	if errors.Is(err, ErrNotFound) {

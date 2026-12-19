@@ -140,3 +140,49 @@ func assertSnapshotSource(t *testing.T, snapshot control.Snapshot, id, name stri
 		t.Fatalf("online=%t, status=%s", online, status)
 	}
 }
+
+func TestDashboardReadsOversizedSupervisorRecordReadOnlyThenRejoins(t *testing.T) {
+	data, db := openDashboardFixture(t)
+	ctx := t.Context()
+	const id = "large-verification"
+	output := strings.Repeat("saved output\n", 50_000)
+	server, err := control.Listen(control.SocketPath(data), control.SupervisorDispatcher{DB: db.DB})
+	if errors.Is(err, syscall.EPERM) {
+		t.Skipf("Unix sockets unavailable: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	for i, want := range []string{output, output + "updated", "fits on the socket"} {
+		if err := db.Put(ctx, "verification", id, map[string]string{"output": want}, i); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := loadSnapshot(ctx, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := string(snapshot["supervisor"][0].Data); status != fmt.Sprintf(`{"online":%t}`, i == 2) {
+			t.Fatalf("unexpected write authority at revision %d: %s", i+1, status)
+		}
+		records := snapshot["verification"]
+		var got map[string]string
+		if len(records) != 1 || records[0].Version != i+1 || json.Unmarshal(records[0].Data, &got) != nil || got["output"] != want {
+			t.Fatalf("verification revision %d missing or altered", i+1)
+		}
+	}
+}
+
+func TestSupervisorOversizedRecordHasDedicatedError(t *testing.T) {
+	_, db := openDashboardFixture(t)
+	ctx := t.Context()
+	if err := db.Put(ctx, "verification", "large", map[string]string{"output": strings.Repeat("x", 600_000)}, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (control.SupervisorDispatcher{DB: db.DB}).Handle(ctx, control.Request{
+		RequestID: "large-row", Operation: "inspect.records", ResourceID: "verification",
+	})
+	if !errors.Is(err, control.ErrInspectionRecordTooLarge) {
+		t.Fatalf("oversized inspection did not return the dedicated error: %v", err)
+	}
+}
