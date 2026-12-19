@@ -127,19 +127,15 @@ func validateStepPlan(ctx context.Context, engine *Engine, task model.ExecutionP
 }
 
 func (e *Engine) prepareStep(ctx context.Context, id string) (*taskStep, error) {
-	r, err := e.Store.Get(ctx, "execution_plans", id)
+	task, record, err := loadStepInput(ctx, e.Store, id)
 	if err != nil {
 		return nil, err
 	}
-	t, err := store.Decode[model.ExecutionPlan](r)
-	if err != nil {
-		return nil, err
-	}
-	if !runnableStage(t.Stage) {
+	if !runnableStage(task.Stage) {
 		return nil, store.ErrConflict
 	}
-	step := &taskStep{Engine: e, ctx: ctx, task: t, record: r}
-	step.project, err = e.trustedProject(ctx, t.ProjectID)
+	step := &taskStep{Engine: e, ctx: ctx, task: task, record: record}
+	step.project, err = e.trustedProject(ctx, task.ProjectID)
 	return step, err
 }
 func (e *Engine) trustedProject(ctx context.Context, id string) (model.Project, error) {
@@ -162,26 +158,16 @@ func (step *taskStep) pauseForHumanDecision() error {
 	step.task.Error = "Human decision pending"
 	step.task.Wait = &model.ExecutionPlanWait{AttemptID: attemptID, Kind: "human_decision", Reason: "Answer the pending agent question or permission request, then resume this plan.", ResumeStage: resumeStage, PlanVersion: step.task.PlanVersion, PolicyHash: step.project.PolicyHash}
 	step.task.Handoff.NextAction = "Answer the pending human decision, then resume this plan"
-	changes := append(step.pending, store.Change{Kind: "execution_plans", ID: step.task.ID, Value: step.task, Expected: step.record.Version})
-	return step.Store.Write(step.ctx, changes, nil)
+	return step.saveTransition()
 }
 
 // A finished stage already performed its own final save; otherwise save the transition once.
 func (step *taskStep) run() error {
-	handlers := map[string]func() (bool, error){
-		"planning":   step.planning,
-		"plan_ready": step.planReady,
-		"coding":     step.coding,
-		"review":     step.review,
-		"repair":     step.repair,
-		"publishing": step.publishing,
-		"submitting": step.submitting,
-	}
-	handler, ok := handlers[step.task.Stage]
-	if !ok {
+	handler := stageRoutes[step.task.Stage].run
+	if handler == nil {
 		return nil
 	}
-	finished, err := handler()
+	finished, err := handler(step)
 	if errors.Is(err, ErrHumanDecisionPending) {
 		return step.pauseForHumanDecision()
 	}
@@ -191,5 +177,10 @@ func (step *taskStep) run() error {
 	if err := step.ctx.Err(); err != nil {
 		return err
 	}
-	return step.Store.Write(step.ctx, append(step.pending, store.Change{Kind: "execution_plans", ID: step.task.ID, Value: step.task, Expected: step.record.Version}), nil)
+	return step.saveTransition()
+}
+
+func (step *taskStep) saveTransition() error {
+	change := store.Change{Kind: "execution_plans", ID: step.task.ID, Value: step.task, Expected: step.record.Version}
+	return step.Store.Write(step.ctx, append(step.pending, change), nil)
 }

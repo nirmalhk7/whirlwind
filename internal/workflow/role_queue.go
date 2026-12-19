@@ -16,18 +16,23 @@ const (
 	FinalizerQueue = "finalizer_tasks"
 )
 
-var roleQueuesByStage = map[string]string{
-	"planning":   PlannerQueue,
-	"plan_ready": PlannerQueue,
-	"coding":     CodingQueue,
-	"repair":     CodingQueue,
-	"review":     ReviewerQueue,
-	"publishing": FinalizerQueue,
-	"submitting": FinalizerQueue,
+type stageRoute struct {
+	queue string
+	run   func(*taskStep) (bool, error)
+}
+
+var stageRoutes = map[string]stageRoute{
+	"planning":   {PlannerQueue, (*taskStep).planning},
+	"plan_ready": {PlannerQueue, (*taskStep).planReady},
+	"coding":     {CodingQueue, (*taskStep).coding},
+	"repair":     {CodingQueue, (*taskStep).repair},
+	"review":     {ReviewerQueue, (*taskStep).review},
+	"publishing": {FinalizerQueue, (*taskStep).publishing},
+	"submitting": {FinalizerQueue, (*taskStep).submitting},
 }
 
 func roleQueue(stage string) string {
-	return roleQueuesByStage[stage]
+	return stageRoutes[stage].queue
 }
 
 type RoleWork struct {
