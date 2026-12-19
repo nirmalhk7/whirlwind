@@ -3,6 +3,7 @@ package settingsfile
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -99,5 +100,18 @@ func TestSettingsSeedOmitsBoilerplateAndKeepsEffectiveDefaults(t *testing.T) {
 	actual, err := decode(raw)
 	if err != nil || !reflect.DeepEqual(doc, actual) {
 		t.Fatalf("compact settings did not round trip: %s, %v", raw, err)
+	}
+}
+
+func TestExplicitSettingsDoesNotInheritAnUnconfiguredDefaultQueue(t *testing.T) {
+	raw := "version: 1\nworkers: {}\n" + strings.Replace(minimalACPSettings, "  default: [{provider: codex, model: shared-model}]\n", "", 1)
+	doc, err := decode([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	queues := doc.agentQueues()
+	want := []model.AgentChoice{{Provider: "codex", Model: "review-model"}}
+	if len(queues) != 1 || !reflect.DeepEqual(queues["review"].Chain, want) {
+		t.Fatalf("explicit queue settings changed: %+v", queues)
 	}
 }

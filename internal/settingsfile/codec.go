@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"reflect"
 
 	"go.yaml.in/yaml/v3"
 
+	"whirlwind/internal/settingsyaml"
 	"whirlwind/internal/workflow"
 )
 
@@ -49,20 +49,12 @@ func decode(raw []byte) (Document, error) {
 }
 
 func decodeYAML(raw []byte) (map[string]any, error) {
-	if len(raw) > 1024*1024 {
-		return nil, errors.New("settings.yaml exceeds 1 MiB")
-	}
-	var fields map[string]any
-	decoder := yaml.NewDecoder(bytes.NewReader(raw))
-	if err := decoder.Decode(&fields); err != nil {
+	fields, err := settingsyaml.Fields(raw)
+	if err != nil {
 		return nil, err
 	}
 	if err := validateShape(fields); err != nil {
 		return nil, err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, errors.New("settings.yaml must contain one document")
 	}
 	return fields, nil
 }
@@ -92,13 +84,6 @@ func validateShape(fields map[string]any) error {
 	return nil
 }
 
-// ReadDashboardPreferences reads the operator's preferences from the selected settings file.
-func ReadDashboardPreferences(path string) (DashboardPreferences, error) {
-	doc, err := ReadDocument(path)
-	return doc.Dashboard, err
-}
-
-// ReadDocument validates launcher settings without opening operator state.
 func ReadDocument(path string) (Document, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

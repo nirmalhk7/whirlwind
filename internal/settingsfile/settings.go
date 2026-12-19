@@ -14,6 +14,7 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
+	"whirlwind/internal/settingsyaml"
 	"whirlwind/internal/store"
 	"whirlwind/internal/workflow"
 )
@@ -30,9 +31,7 @@ type Provider struct {
 	Capabilities []string             `json:"capabilities,omitzero"`
 	Cost         *float64             `json:"cost,omitempty"`
 }
-type DashboardPreferences struct {
-	HoverSelect bool `json:"hover_select,omitempty"`
-}
+type DashboardPreferences = settingsyaml.DashboardPreferences
 
 type Document struct {
 	Dashboard       DashboardPreferences             `json:"dashboard,omitzero"`

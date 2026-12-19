@@ -1,4 +1,5 @@
-{{define "coding evidence"}}For executable behavior changes, add a regression test first and call run_check with its approved check ID. Confirm that it fails for the expected reason. Implement the change, run the same check for passing evidence, and refactor with checks passing. Report check IDs, results, and unresolved blockers. Ask a specific question if you need clarification.
+{{define "coding evidence"}}For executable behavior changes, add a regression test first and call run_check with its approved check ID. Confirm that it fails for the expected reason. Implement the change, run the same check for passing evidence, and refactor with checks passing. In the handoff, give exact changed paths or symbols and check IDs with observed results. Mark checks not run and report only actionable blockers. Ask a specific question if you need clarification.
+Use source comments only for non-obvious constraints, invariants, or tradeoffs. Explain why, not what the code already says.
 Whirlwind runs configured pre_coding and post_coding commands in the coding worktree. The supervisor runs the approved verification commands and analyzers through the independent runner. Keep existing findings distinct from regressions. Do not change policy, weaken checks, suppress findings, or publish changes.
 {{end}}
 
