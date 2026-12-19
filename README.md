@@ -218,7 +218,7 @@ Release guards, packaging, and extracted-install checks live in `.github/scripts
 
 Whirlwind reads project and worker settings from `~/.whirlwind/settings.yaml` by default. With a custom data directory, it reads `settings.yaml` there. Copy existing checkout settings into the data directory before upgrading. The YAML file is authoritative; `--settings` or `WHIRLWIND_SETTINGS_FILE` selects another path. The configuration contains workers, ACP providers, and independent ordered role queues. Explicitly configure each required role; an absent queue cannot borrow a different role's choices. Invalid settings block new dispatch while running attempts retain their recorded configuration.
 
-In the dashboard, click a row to open it, scroll to move through lists, or right-click a pane for its actions. Use **[Menu]** for the focused pane and **[Close]** to dismiss dialogs. To select rows by moving the pointer in a mouse-capable terminal, add this to the launcher-selected settings file. Changes apply while the dashboard is open.
+In the dashboard, click a row to open it, scroll to move through lists, or right-click a pane for its actions. Use **[Menu]** for the focused pane and **[Close]** to dismiss dialogs. To move focus and select rows in panes and action menus by hovering in a mouse-capable terminal, add this to the launcher-selected settings file. Hovering never activates an action, and changes apply while the dashboard is open.
 
 ```yaml
 dashboard:

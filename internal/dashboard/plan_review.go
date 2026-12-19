@@ -125,7 +125,7 @@ func (d *Dashboard) showPlanReviewControls(plan model.ExecutionPlan, content, ha
 		AddItem(view, 0, 1, false).
 		AddItem(result, 2, 0, false).
 		AddItem(form, 5, 0, true)
-	modal.SetBorder(true).SetTitle(" Plan review · v edit plan in Vim · F6 focus · Esc cancel ")
+	modal.SetBorder(true).SetTitleAlign(tview.AlignLeft).SetTitle(" Plan review · v edit · F6 focus · Esc cancel ")
 	d.modal = form
 	d.planReviewView = view
 	d.planReviewForm = form

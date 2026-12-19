@@ -402,6 +402,37 @@ def click_text(session, marker, button=0):
             return
 
 
+def hover_text(session, marker):
+    see(session, marker.encode("ascii"))
+    for row, line in enumerate(session.screen_text().splitlines(), 1):
+        if marker in line:
+            column = line.index(marker) + 1
+            send(session, f"\x1b[<35;{column};{row}M".encode("ascii"))
+            return
+
+
+def mouse_inspection_session(session):
+    see(session, b"Projects")
+    click_text(session, "[Menu]")
+    see(session, b"Projects actions")
+    hover_text(session, "Keyboard and mouse help")
+    step(session, ENTER, b"Keyboard instructions")
+    click_text(session, "[Close]")
+    see(session, b"Projects")
+    hover_text(session, "Agents")
+    click_text(session, "[Menu]")
+    see(session, b"Agents actions")
+    click_text(session, "Open agent queues")
+    see(session, b"Agent queues and connections")
+    click_text(session, "[Close]")
+    see(session, b"Projects")
+    quit_session(session)
+    print(
+        "PASS: SGR pointer hover selected a dormant action without clicking it, "
+        "and mouse navigation closed both dialogs."
+    )
+
+
 def hover_settings(enabled=None):
     document = {"version": 1, "workers": {}, "providers": [], "agents": {}}
     if enabled is not None:
@@ -534,9 +565,18 @@ def mouse_session(session, settings):
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
-    modes = {"marquee": marquee_session, "checkout": checkout_session}
+    modes = {
+        "marquee": marquee_session,
+        "checkout": checkout_session,
+        "mouse-inspection": mouse_inspection_session,
+    }
     if len(sys.argv) == 3 and sys.argv[2] in modes:
-        session = PTYSession(env, columns=TERMINAL_COLUMNS)
+        if sys.argv[2] == "mouse-inspection":
+            settings = data / "mouse-settings.yaml"
+            settings.write_text(hover_settings(True), encoding="utf-8")
+            env["WHIRLWIND_SETTINGS_FILE"] = str(settings)
+        rows, columns = (24, 80) if sys.argv[2] == "mouse-inspection" else (32, TERMINAL_COLUMNS)
+        session = PTYSession(env, rows=rows, columns=columns)
         try:
             modes[sys.argv[2]](session)
         finally:
