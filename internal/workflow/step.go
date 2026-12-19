@@ -34,6 +34,16 @@ func (e *Engine) runStepAtVersion(ctx context.Context, id string, expected int, 
 		return err
 	}
 	if settings.Stopped {
+		task, record, err := loadStepInput(ctx, e.Store, id)
+		if err != nil {
+			return err
+		}
+		if expected > 0 && record.Version != expected {
+			return store.ErrConflict
+		}
+		if !runnableStage(task.Stage) {
+			return nil
+		}
 		return ErrRunnersStopped
 	}
 	if err := e.checkDispatchRecovery(ctx); err != nil {

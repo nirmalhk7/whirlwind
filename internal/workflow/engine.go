@@ -32,7 +32,9 @@ func (e *Engine) Run(ctx context.Context) {
 	defer ticker.Stop()
 	lastSettingsError := ""
 	nextReconcile := time.Now().Add(5 * time.Minute)
-	if settings, err := e.dispatchSettings(ctx); err == nil && !settings.Stopped && e.checkDispatchRecovery(ctx) == nil {
+	settings, settingsErr := e.dispatchSettings(ctx)
+	// Existing standalone runtimes must be cleaned up even while dispatch is stopped.
+	if e.checkDispatchRecovery(store.WithoutSettingsSource(ctx)) == nil && settingsErr == nil && !settings.Stopped {
 		e.background.Go(func() { e.Reconcile(ctx) })
 	}
 	lastSettingsError, nextReconcile = e.runCycle(ctx, lastSettingsError, nextReconcile)

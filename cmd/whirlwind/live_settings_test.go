@@ -69,7 +69,14 @@ func TestRunningEngineAppliesSelectedSettingsAndReportsInvalidEdits(t *testing.T
 	assertLivePlanStage(t, db, ctx, "ready", "paused", model.GlobalRunnerStopReason)
 	assertLivePlanStage(t, db, ctx, "manual", "paused", "")
 	assertLiveIdeationStage(t, db, ctx, "paused", model.GlobalRunnerStopReason)
-	if err := engine.Step(t.Context(), "ready"); !errors.Is(err, workflow.ErrRunnersStopped) {
+	if err := engine.Step(t.Context(), "ready"); err != nil {
+		t.Fatalf("stepping a paused plan must be a no-op: %v", err)
+	}
+	// A ready item inserted after the global pause must still be refused.
+	mustSeedTerminal(t, db.Put(ctx, "execution_plans", "pending", model.ExecutionPlan{
+		ID: "pending", Stage: "planning",
+	}, 0))
+	if err := engine.Step(t.Context(), "pending"); !errors.Is(err, workflow.ErrRunnersStopped) {
 		t.Fatalf("direct work admission allowed stopped runners: %v", err)
 	}
 
