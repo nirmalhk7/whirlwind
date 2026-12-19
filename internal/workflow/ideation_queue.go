@@ -49,16 +49,11 @@ func (e *Engine) dispatchQueuedIdeation(ctx context.Context) {
 		return
 	}
 	sort.SliceStable(records, func(i, j int) bool { return roleQueueRowBefore(records[i], records[j]) })
-	projects := make(map[string]bool)
 	for _, record := range records {
 		op, err := store.Decode[model.Operation](record)
 		if err != nil || op.Kind != "ideation" || op.Stage != "queued" || !isScheduledIdeation(op) {
 			continue
 		}
-		if projects[op.Subject] {
-			continue
-		}
-		projects[op.Subject] = true
 		if input, ok := op.Input.(map[string]any); ok {
 			if retry, _ := input["eligible_at"].(string); retry != "" {
 				next, _ := time.Parse(time.RFC3339Nano, retry)
@@ -74,17 +69,50 @@ func (e *Engine) dispatchQueuedIdeation(ctx context.Context) {
 		if err := e.Store.CheckIdeationDraftLimit(ctx, project.ID); err != nil {
 			continue
 		}
+		release := e.reserveIdeationDispatch(ctx, project)
+		if release == nil {
+			continue
+		}
 		key := "operation:" + record.ID
 		lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
 		if err != nil {
+			release()
 			continue
 		}
 		e.background.Go(func() {
+			defer release()
 			defer func() { _ = e.Store.Release(context.Background(), key, e.owner, lease.Fence) }()
 			if err := e.runQueuedIdeation(ctx, project, record, key, lease.Fence); err != nil && !errors.Is(err, store.ErrConflict) {
 				log.Printf("ideation run %s: %v", record.ID, err)
 			}
 		})
+	}
+}
+
+// Bound queued preparation as well as inference; inference still competes
+// with the other roles for the engine-wide worker slots.
+func (e *Engine) reserveIdeationDispatch(ctx context.Context, project model.Project) func() {
+	settings := e.settings(ctx)
+	global, projectLimit := settings.workerSlots(project)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	total := 0
+	for _, n := range e.ideationDispatch {
+		total += n
+	}
+	if e.closing || settings.Stopped || total >= global || e.ideationDispatch[project.ID] >= projectLimit {
+		return nil
+	}
+	if e.ideationDispatch == nil {
+		e.ideationDispatch = map[string]int{}
+	}
+	e.ideationDispatch[project.ID]++
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.ideationDispatch[project.ID]--; e.ideationDispatch[project.ID] == 0 {
+			delete(e.ideationDispatch, project.ID)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/model"
@@ -23,6 +24,7 @@ type discoverySnapshot struct {
 	repositoryPath        string                          `json:"-"`
 	implementationContext ideationRepositoryContext       `json:"-"`
 	memoryQuery           string                          `json:"-"`
+	RunStartedAt          time.Time                       `json:"run_started_at,omitzero"`
 	Fingerprint           string                          `json:"fingerprint"`
 	Commit                string                          `json:"commit"`
 	Files                 map[string]string               `json:"files"`
@@ -346,9 +348,38 @@ func stableIntegrationContext(sources string) string {
 }
 
 func (e *Engine) saveDiscoverySnapshot(ctx context.Context, project string, snapshot discoverySnapshot) error {
-	record, err := e.Store.Get(ctx, "discovery_scans", project)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
+	if id := operationID(ctx); id != "" {
+		record, err := e.Store.Get(ctx, "operations", id)
+		if err != nil {
+			return err
+		}
+		run, err := store.Decode[model.Operation](record)
+		if err != nil {
+			return err
+		}
+		snapshot.RunStartedAt, _ = time.Parse(time.RFC3339Nano, run.StartedAt)
 	}
-	return e.Store.Put(ctx, "discovery_scans", project, snapshot, record.Version)
+	for {
+		record, err := e.Store.Get(ctx, "discovery_scans", project)
+		if err == nil && !snapshot.RunStartedAt.IsZero() {
+			var previous struct {
+				RunStartedAt time.Time `json:"run_started_at"`
+			}
+			if err := json.Unmarshal(record.Data, &previous); err != nil {
+				return err
+			}
+			if previous.RunStartedAt.After(snapshot.RunStartedAt) {
+				return nil
+			}
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		err = e.Store.Put(ctx, "discovery_scans", project, snapshot, record.Version)
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 }

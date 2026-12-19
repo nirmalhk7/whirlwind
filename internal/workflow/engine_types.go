@@ -32,6 +32,7 @@ type Engine struct {
 	projectRunners           map[string]projectRunner
 	running                  map[string]context.CancelFunc
 	active                   map[string]int
+	ideationDispatch         map[string]int
 	gitMu                    sync.Mutex
 	background               sync.WaitGroup
 	runnerWait               sync.WaitGroup

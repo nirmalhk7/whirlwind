@@ -65,9 +65,22 @@ func assertPreparationWithoutBudget(t *testing.T, role string, configured bool) 
 	}
 	reservations, err := h.engine.Store.List(context.Background(), "budget_reservations")
 	requireWorkflowSuccess(t, err)
-	if len(reservations) != 0 {
-		t.Fatal("preparation created budget reservations")
+	want := 0
+	if configured {
+		want = 2
 	}
+	if len(reservations) != want {
+		t.Fatalf("preparation capacity records = %d, want %d", len(reservations), want)
+	}
+	for _, record := range reservations {
+		r, err := store.Decode[model.BudgetReservation](record)
+		requireWorkflowSuccess(t, err)
+		if r.Kind != model.PreparationCapacityReservation || r.Status != "settled" ||
+			r.Tokens != 0 || r.Cost != 0 || r.RuntimeSeconds != 0 {
+			t.Fatalf("preparation touched financial/runtime budgets: %+v", r)
+		}
+	}
+
 }
 
 func preparationHarness(t *testing.T, configured bool) retryHarness {

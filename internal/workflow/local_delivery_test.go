@@ -230,6 +230,7 @@ func TestAcceptedDeliveryShowsEveryUnmetRequirementToFinalizer(t *testing.T) {
 	}
 	for _, required := range []string{
 		"Return only the following Bash checkout command",
+		"identify the failed operation and next safe action",
 		"git -C '" + project.Path + "' switch -- '" + delivery.Branch + "'",
 		"Do not edit files",
 		"Reviewed commit: " + delivery.ReviewedCommit,
