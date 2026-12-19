@@ -317,6 +317,6 @@ func qltyRepairPrompt(issue error) string {
 	if len(diagnostic) > 4000 {
 		diagnostic = diagnostic[len(diagnostic)-4000:]
 	}
-	return "Repair only the following host check failures in the existing candidate. Preserve its other changes and the approved scope. Return the completion response expected for this coding task. Whirlwind will rerun the checks.\n\n" +
+	return "Repair only the following host check failures in the existing candidate. Preserve its other changes and the approved scope. Report the changed path and the finding addressed; do not claim the host recheck passed. Add comments only for non-obvious rationale. Whirlwind will rerun the checks.\n\n" +
 		string(diagnostic)
 }

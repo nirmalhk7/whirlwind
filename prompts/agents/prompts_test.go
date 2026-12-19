@@ -48,3 +48,30 @@ func TestRenderUnknownPrompt(t *testing.T) {
 		t.Fatal("unknown template must return error")
 	}
 }
+
+func TestPromptsRequirePreciseAgentComments(t *testing.T) {
+	for _, tc := range []struct {
+		prompt string
+		want   []string
+	}{
+		{"ideate.md", []string{"observed behavior and its source", "unverified effects in uncertainty"}},
+		{"plan.md", []string{"concrete action at a file or symbol", "do not present planned checks as completed"}},
+		{"idea-plan.md", []string{"concrete action at a file or symbol", "do not present planned checks as completed"}},
+		{"implement", []string{"non-obvious constraints, invariants, or tradeoffs", "check IDs with observed results", "Mark checks not run"}},
+		{"repair", []string{"non-obvious constraints, invariants, or tradeoffs", "check IDs with observed results", "Mark checks not run"}},
+		{"review.md", []string{"triggering condition", "concrete impact", "distinguish unverified from failed"}},
+		{"submit.md", []string{"verified check names and results", "label checks not run"}},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			got, err := Render(tc.prompt, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing comment guidance %q", want)
+				}
+			}
+		})
+	}
+}

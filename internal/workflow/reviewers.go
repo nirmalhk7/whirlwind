@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
@@ -35,7 +36,7 @@ func (step *taskStep) primaryReview(prompt, commit string) (model.Review, error)
 func validateReviewFindings(findings []model.Finding) error {
 	for n := range findings {
 		f := &findings[n]
-		if f.Message == "" {
+		if strings.TrimSpace(f.Message) == "" {
 			return errors.New("review finding lacks message")
 		}
 		if f.ID == "" {
