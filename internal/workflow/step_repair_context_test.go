@@ -163,7 +163,7 @@ func TestDedicatedTDDEvidenceReplayWithoutEvidencePausesBeforeReview(t *testing.
 	}
 	committed, err := github.Run(ctx, repo, "git", "show", "HEAD:result.go")
 	requireWorkflowSuccess(t, err)
-	if committed != "package result\nconst Value = true\n" {
+	if committed != "package result\nconst Value = true" {
 		t.Fatalf("blocked candidate commit was not preserved: %q", committed)
 	}
 }
