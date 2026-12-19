@@ -175,7 +175,7 @@ func orderedFallbackOutput(t *testing.T, p model.Provider, in provider.Input, cw
 		}
 		return provider.Output{SessionID: "exhausted-session"}, errors.New("usageLimitExceeded")
 	}
-	if p.ID != "fallback" || in.SessionID != "" || !strings.Contains(in.Prompt, "preserve completed work") {
+	if p.ID != "fallback" || in.SessionID != "" || !strings.Contains(strings.ToLower(in.Prompt), "preserve completed work") {
 		t.Errorf("bad fallback: %s %+v", p.ID, in)
 	}
 	if contents, err := os.ReadFile(filepath.Join(cwd, "partial.txt")); err != nil || string(contents) != "preserve me" {

@@ -32,7 +32,7 @@ func (a *agentRun) prepareHandoff() {
 	if branch, err := github.Run(a.ctx, a.input.CWD, "git", "branch", "--show-current"); err == nil {
 		a.task.Handoff.Branch = branch
 	}
-	a.input.Prompt += "\nUse this handoff to preserve completed work.\nVersioned handoff:\n" + jsonText(a.task.Handoff)
+	a.input.Prompt += "\nPreserve completed work. If reporting progress, cite the changed path, result, or blocker and the next action. Label unverified claims.\nVersioned handoff:\n" + jsonText(a.task.Handoff)
 }
 
 func (a *agentRun) prepareContextPack() error {
