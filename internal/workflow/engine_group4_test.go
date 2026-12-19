@@ -220,12 +220,28 @@ func assertPlannerRuntimeClaimsIgnored(t *testing.T, ctx context.Context) {
 	}
 }
 
-type waitingAgent struct{}
+type timedAgentObservation struct {
+	Entered     time.Time
+	Deadline    time.Time
+	Canceled    time.Time
+	Err         error
+	CallerErr   error
+	HasDeadline bool
+}
 
-// Run blocks until context cancellation and returns its error to exercise run timeouts.
-func (waitingAgent) Run(ctx context.Context, in provider.Input, h provider.Hooks) (provider.Output, error) {
+type timedAgent struct {
+	caller   context.Context
+	observed chan timedAgentObservation
+}
+
+// Run records the deadline granted to the provider and the cancellation it observes.
+func (a timedAgent) Run(ctx context.Context, in provider.Input, h provider.Hooks) (provider.Output, error) {
+	entered := time.Now()
+	deadline, hasDeadline := ctx.Deadline()
 	<-ctx.Done()
-	return provider.Output{}, ctx.Err()
+	observed := timedAgentObservation{Entered: entered, Deadline: deadline, HasDeadline: hasDeadline, Canceled: time.Now(), Err: ctx.Err(), CallerErr: a.caller.Err()}
+	a.observed <- observed
+	return provider.Output{}, observed.Err
 }
 
 // TestConfiguredRunBudgetStopsAttempt verifies an explicit project run timeout cancels an agent attempt.
@@ -233,13 +249,26 @@ func TestConfiguredRunBudgetStopsAttempt(t *testing.T) {
 	e, task, repo := testEngine(t)
 	p, _ := e.Project(context.Background(), task.ProjectID)
 	p.Policy.RunTimeoutSeconds = 1
-	e.Adapter = func(model.Provider) provider.Adapter { return waitingAgent{} }
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	start := time.Now()
+	agent := timedAgent{caller: ctx, observed: make(chan timedAgentObservation, 1)}
+	e.Adapter = func(model.Provider) provider.Adapter { return agent }
 	_, err := e.agent(ctx, p, task, provider.Input{Role: "code", CWD: repo, Prompt: "test", ReadOnly: false, SessionID: ""})
-	if !errors.Is(err, store.ErrBudgetExceeded) || time.Since(start) > 3*time.Second {
-		t.Fatalf("run budget not enforced: %v %s", err, time.Since(start))
+	var observed timedAgentObservation
+	select {
+	case observed = <-agent.observed:
+	case <-time.After(time.Second):
+		t.Fatal("configured run budget never invoked the provider adapter")
+	}
+	if !errors.Is(err, store.ErrBudgetExceeded) {
+		t.Fatalf("run budget not enforced: %v", err)
+	}
+	callerDeadline, hasCallerDeadline := ctx.Deadline()
+	if !observed.HasDeadline || !hasCallerDeadline || !observed.Deadline.Equal(callerDeadline) {
+		t.Fatalf("provider did not retain caller deadline independently of its runtime budget: provider=%s caller=%s provider_has_deadline=%t caller_has_deadline=%t", observed.Deadline, callerDeadline, observed.HasDeadline, hasCallerDeadline)
+	}
+	if !errors.Is(observed.Err, context.Canceled) || observed.CallerErr != nil || observed.Canceled.Sub(observed.Entered) > 3*time.Second {
+		t.Fatalf("provider budget cancellation was not timely or caller was already canceled: started=%s canceled=%s provider_error=%v caller_error=%v interval=%s", observed.Entered, observed.Canceled, observed.Err, observed.CallerErr, observed.Canceled.Sub(observed.Entered))
 	}
 	assertOnlyAttemptStatus(t, e, "failed")
 	usage, usageErr := e.Store.TaskUsage(context.Background(), task.ID)

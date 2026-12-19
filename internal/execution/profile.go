@@ -37,6 +37,9 @@ type FrozenQltyRuntime struct {
 }
 
 type Profile struct {
+	PlaywrightBrowsersPath string `json:"playwright_browsers_path,omitempty"`
+	PlaywrightRuntimeDir   string `json:"playwright_runtime_dir,omitempty"`
+
 	FrozenQltyRuntime   *FrozenQltyRuntime                 `json:"frozen_qlty_runtime,omitempty"`
 	ProtectedFiles      []string                           `json:"protected_files,omitempty"`
 	LifecycleHook       *lifecycleHook                     `json:"lifecycle_hook,omitempty"`
@@ -230,6 +233,7 @@ func (p Profile) Digest() string {
 	p.ExecutionLabelValue = ""
 	p.Launcher = ""
 	p.RuntimeDir = ""
+	p.PlaywrightRuntimeDir = ""
 	p.Sockets = nil
 	p.ReadRoots = slices.Clone(p.ReadRoots)
 	slices.Sort(p.ReadRoots)
@@ -274,6 +278,11 @@ func defaultLauncher() string {
 	if launcher := os.Getenv("WHIRLWIND_EXECUTION_LAUNCHER"); launcher != "" {
 		return launcher
 	}
+	return NativeNonoLauncher()
+}
+
+// NativeNonoLauncher locates the built-in native sandbox independently of the provider transport.
+func NativeNonoLauncher() string {
 	if binary, err := os.Executable(); err == nil {
 		path := filepath.Join(filepath.Dir(binary), "bridges", "nono", "launch.mjs")
 		if _, err := os.Stat(path); err == nil {

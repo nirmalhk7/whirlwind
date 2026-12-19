@@ -1,26 +1,77 @@
 # Whirlwind integration interfaces
 
-The shipped supervisor exposes two same-user Unix-domain sockets.
+The shipped supervisor exposes two same-user Unix-domain sockets. No TCP REST,
+webhook listener, browser frontend, or HTTP UI server starts with the launcher.
 
-- The [command socket](docs/local-supervisor.md#private-command-socket)
-  accepts named JSON commands, paged inspection, and
-  [versioned role-queue requests](docs/local-supervisor.md#private-role-queue-commands).
-  The terminal dashboard uses this socket.
-- The [dedicated role-queue socket](docs/local-supervisor.md#dedicated-queue-socket)
-  accepts HTTP push and pop over its Unix socket. The supervisor retains
-  worker lease ownership, completion and retries.
+- The command socket accepts named JSON commands, paged inspection, and versioned
+  role-queue requests. The terminal dashboard and launcher use this socket.
+- The dedicated role-queue socket accepts HTTP push/pop requests over its Unix
+  socket. The supervisor owns worker leases, completion, and retries. These queue
+  operations do not publish Git branches.
 
-See [local supervisor setup](docs/local-supervisor.md) for startup and
-[legacy flag behavior](docs/local-supervisor.md#legacy-http-and-webhook-flags).
+Control sockets require an owned private directory (0700) and socket (0600).
+Requests contain one JSON object, reject unknown fields, and have a 1 MiB limit.
+Decisions use expected resource versions and idempotency keys. Stale decisions
+cannot silently replace newer state. See [launcher usage](README.md#run-locally)
+and run `./bin/whirlwind --help` for supported commands. `inspect`, `trace`,
+`evidence`, `memory`, and `state` commands expose local inspection and recovery.
+They do not imply authorization for inference or remote publication.
+
+## Current execution settings and evidence
+
+Run `./bin/whirlwind setup` to install [local MiniLM screening](README.md#local-idea-similarity).
+Without the model, the supervisor skips cosine comparison and retains exact
+fingerprint and repository checks. With the model installed, the supervisor
+screens generated ideas before publication. It compares all directions and statuses in
+the same project, including earlier accepted ideas in the batch. A cosine score
+of 0.75 or higher blocks publication even when a human requested reconsideration.
+The two legacy settings under `workers.ideation`, `semantic_novelty` and
+`semantic_novelty_embeddings`, remain readable for compatibility. They cannot
+disable this check or select its embedding provider. Use `./bin/whirlwind doctor`
+to check the local installation.
+
+The YAML selected by `WHIRLWIND_SETTINGS_FILE` is authoritative. Shared
+`workers.coding_skills` and each `projects[].coding_skills` map skill names to
+absolute directories containing `SKILL.md`. Effective project selection is
+canonical-path scoped. Conflicting shared/project names are rejected. Derived
+`project_coding_skills` is runtime state and is omitted when encoding operator
+YAML. Only writable Coding attempts receive these grants. See
+[configuration examples](README.md#coding-skills-browser-checks-and-memory).
+
+`workers.playwright` supplies `browsers_path`, optional `module_path`, and
+project-path-keyed `previews` start commands. Configured Coding attempts can call
+`browser_preview` with a local `path`, optional `width`/`height` (defaults 390/844),
+and at most ten `click`, `fill`, or `press` actions. The broker rejects arbitrary
+commands and nonlocal URLs. Results contain `path`, `title`, `snapshot`, and a
+host-recorded `source_hash`. Each call freezes current dirty source in disposable
+staging. Source or configured preview inputs changing during execution invalidate
+the request. Preview evidence does not certify formal acceptance.
+
+Approved checks use `playwright: true`. Flat project settings also accept
+`playwright_checks`. Playwright checks are mandatory and run fresh. The verifier rejects
+optional, reusable, autofix and SARIF browser checks. Runtime-owned browser/port environment cannot be
+overridden. Existing plan/policy approval and mandatory verification gates remain
+binding. Native nono/browser execution currently requires macOS. Linux inspection
+and opt-in offline Docker checks are separate supported paths.
+
+Project memory recall is limited to five whole lessons and 2,048 UTF-8 bytes,
+including heading and provenance, within the overall context budget. Recall
+records omission reasons and rechecks available source attempt, plan and
+verification fingerprints. Missing/changed evidence excludes fingerprinted
+lessons. Historical lessons without fingerprints retain legacy provenance.
+Advisory memory cannot grant permissions, change approvals, or authorize delivery.
+Finalization still creates a local accepted branch. Agents cannot push, open PRs,
+or merge.
 
 ## Historical REST and webhook reference
 
-> All remaining sections and the [legacy OpenAPI file](docs/openapi.json)
-> describe retired interfaces. The shipped launcher opens no TCP REST or
+> All remaining sections describe retired interfaces retained for historical
+> compatibility context. The former OpenAPI artifact is no longer shipped.
+> The shipped launcher opens no TCP REST or
 > GitHub webhook listener. Retained internal compatibility handlers do not
 > make these routes reachable. The private queue socket serves only its
 > documented push and pop routes. For current approval and local delivery,
-> see [workflow modes](docs/workflow-modes.md).
+> see [engineering loops](README.md#engineering-loops).
 
 ### Contracts
 
@@ -150,7 +201,7 @@ Additional read-only resource kinds: `review_parts`, `audit`, `publications`,
 matching the task's plan version, commit, base, and policy. Mutation changes and
 replay receipts commit atomically; delayed version conflicts still return 409.
 
-See [persistence and recovery](docs/persistence.md) for capture limits, credential
+The retained storage implementation defines capture limits, credential
 handling, restart reconciliation, and publication intent guarantees.
 
 ### Authoritative settings file
@@ -180,7 +231,7 @@ All paths below use `/api/v1`. Mutations retain `Idempotency-Key` and current re
 
 Task `wait` separates quota waiting from budget/setup/policy/manual boundaries. Native `quota_snapshot` retains windows, timestamps and explicit pool identity; missing values remain null/unknown. `workers.admission` configures default task and discovery budgets plus per-pool reserve/freshness. Finite attempt/runtime bounds are required; implementation also reserves verification capacity. Policy adds `sandbox`, `context_input_tokens`, `parallel_units`, `adaptive_routing`, and check output/reuse/freshness declarations.
 
-Inbox notifications include `current`, `next_action`, `completed`, `evidence_id`, `usage`, occurrence count and first/last timestamps. Reconnect does not create a second durable alert. Full setup and enforcement limits: [local orchestration](docs/local-orchestration.md).
+Inbox notifications include `current`, `next_action`, `completed`, `evidence_id`, `usage`, occurrence count and first/last timestamps. Reconnect does not create a second durable alert. Current operator setup and enforcement limits are described in [README.md](README.md).
 
 Generated directions include `rank`, `expected_benefit`, `effort_estimate`, `uncertainty`, and `problem_kind` (`observed_defect` or `opportunity`). An observed defect requires persisted failed-verification evidence. Source hypotheses and prospective improvements are opportunities and must state remaining uncertainty. These assessment fields may be absent on historical or imported issue candidates.
 

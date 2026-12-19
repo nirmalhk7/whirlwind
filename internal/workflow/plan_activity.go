@@ -84,7 +84,20 @@ func resumePlanState(plan *model.ExecutionPlan) error {
 	plan.Error, plan.ResumeStage = "", ""
 	plan.EligibilityOverride = !plan.Issue.Eligible()
 	plan.UnchangedFailures, plan.Recoveries, plan.HostCheckFailures = 0, 0, 0
-	plan.Wait = nil
+	if err := restoreQuotaWait(plan); err != nil {
+		return err
+	}
 	plan.RecoveryGeneration++
+	return nil
+}
+func restoreQuotaWait(plan *model.ExecutionPlan) error {
+	if plan.Stage == "waiting_quota" {
+		if plan.Wait == nil || plan.Wait.ResumeStage == "" {
+			return errors.New("quota wait metadata unavailable")
+		}
+		plan.ResumeStage, plan.Error = plan.Wait.ResumeStage, plan.Wait.Reason
+	} else {
+		plan.Wait = nil
+	}
 	return nil
 }

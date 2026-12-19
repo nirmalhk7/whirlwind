@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"whirlwind/internal/execution"
 )
 
 const (
@@ -80,6 +82,9 @@ func TestOfflineDockerManagedManifestPinsPolicyAndImage(t *testing.T) {
 func TestOfflineDockerShippedVerifier(t *testing.T) {
 	image := os.Getenv("WHIRLWIND_TEST_OFFLINE_DOCKER_IMAGE")
 	if image == "" {
+		if os.Getenv("WHIRLWIND_TEST_OFFLINE_DOCKER_REQUIRED") == "1" {
+			t.Fatal("required Linux rootless Docker acceptance image was not configured")
+		}
 		t.Skip("set a locally available immutable Linux Go Alpine image to test managed rootless Docker")
 	}
 	if runtime.GOOS != "linux" {
@@ -111,9 +116,10 @@ func TestOfflineDockerShippedVerifier(t *testing.T) {
 	git("init", "-q", "-b", "offline-fixture")
 	write(".gitattributes", "go.mod filter=canary export-ignore\n")
 	write("go.mod", "module example.test/offline\ngo 1.23.0\n")
-	write("result.go", "package result\nfunc Result() bool { return false }\n")
-	base, baseTree := commit()
+	write("result.go", "package result\nfunc Result() bool { return true }\n")
 	write("result_test.go", "package result\nimport \"testing\"\nfunc TestResult(t *testing.T) { if !Result() { t.Fatal(\"Result must return true\") } }\n")
+	base, baseTree := commit()
+	write("result.go", "package result\nfunc Result() bool { return false }\n")
 	red, redTree := commit()
 	write("result.go", "package result\nfunc Result() bool { return true }\n")
 	green, greenTree := commit()
@@ -138,6 +144,25 @@ func TestOfflineDockerShippedVerifier(t *testing.T) {
 				{Name: "isolation", Command: []string{"sh", "-eu", "-c", offlineIsolationControl, "control", canaryPath}, TimeoutSeconds: 12},
 			}}
 	}
+	policyHash := strings.Repeat("a", 64)
+	setupManifest := manifest("managed-setup", base, baseTree)
+	setupManifest.Purpose, setupManifest.ProjectID, setupManifest.OperationID = ProjectSetupPurpose, "project_offline_fixture", "managed-setup"
+	setupManifest.PlanID, setupManifest.PlanHash, setupManifest.PlanVersion = "", "", 0
+	setupManifest.PolicyHash, setupManifest.ConfigurationHash = policyHash, policyHash
+	setupReport, err := RunLocalJob(ctx, verifier, setupManifest, nil)
+	requireVerificationSuccess(t, err)
+	if !setupReport.Passed || setupReport.Purpose != ProjectSetupPurpose || setupReport.ProjectID != setupManifest.ProjectID || len(setupReport.Results) != len(setupManifest.Commands) {
+		t.Fatalf("managed setup did not produce complete passing evidence: %+v", setupReport)
+	}
+	qualifiedImage := setupReport.Results[0].Runtime.ImageID
+	if !execution.IsOfflineDockerImageID(qualifiedImage) {
+		t.Fatalf("managed setup omitted the immutable image identity: %q", qualifiedImage)
+	}
+	for _, result := range setupReport.Results {
+		if result.Status != "pass" || result.Runtime.ImageID != qualifiedImage || !result.Runtime.CleanupVerified {
+			t.Fatalf("managed setup check lacks image and cleanup proof: %+v", result)
+		}
+	}
 	_, baseResult := assertOfflineDockerJob(t, ctx, verifier, manifest("baseline", base, baseTree), "pass")
 	redReport, redResult := assertOfflineDockerJob(t, ctx, verifier, manifest("regression-red", red, redTree), "fail")
 	if redReport.Passed || !IsStructuredTestFailure(redResult) {
@@ -152,6 +177,21 @@ func TestOfflineDockerShippedVerifier(t *testing.T) {
 		t.Fatal("report accepted a changed candidate")
 	}
 	assertOfflineJobReplay(t, ctx, verifier, greenManifest, greenReport)
+	managedFailure := manifest("managed-regression", red, redTree)
+	managedFailure.ProjectID, managedFailure.PolicyHash, managedFailure.OfflineImageID = setupManifest.ProjectID, policyHash, qualifiedImage
+	managedReport, err := RunLocalJob(ctx, verifier, managedFailure, nil)
+	requireVerificationSuccess(t, err)
+	if managedReport.Passed || managedReport.Results[0].Status != "fail" || !managedReport.Results[0].Runtime.CleanupVerified || managedReport.Results[0].Runtime.ImageID != qualifiedImage {
+		t.Fatalf("managed candidate failure did not retain qualified execution evidence: %+v", managedReport.Results[0])
+	}
+	managedOutput, _, err := ReadJobStreams(managedFailure.Root, 0)
+	requireVerificationSuccess(t, err)
+	if !strings.Contains(managedOutput, "Result must return true") {
+		t.Fatalf("managed candidate failure output was not retained: %q", managedOutput)
+	}
+	if _, err := os.Stat(filepath.Join(managedFailure.Root, "report.json")); err != nil {
+		t.Fatalf("managed candidate failure report was not retained: %v", err)
+	}
 	missing := manifest("missing-image", green, greenTree)
 	missing.OfflineDockerImage = "golang@sha256:" + strings.Repeat("0", 64)
 	if _, err := RunLocalJob(ctx, verifier, missing, nil); err == nil || !strings.Contains(err.Error(), "already be present locally") {

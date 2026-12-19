@@ -82,11 +82,24 @@ func historyBudgetFrom(ctx context.Context) *ideationHistoryBudget {
 	return budget
 }
 
+func (budget *ideationHistoryBudget) check(bytes int) error {
+	budget.mu.Lock()
+	defer budget.mu.Unlock()
+	return budget.checkLocked(bytes)
+}
+
+func (budget *ideationHistoryBudget) checkLocked(bytes int) error {
+	if bytes < 0 || bytes > budget.remaining {
+		return fmt.Errorf("%w during bounded retrieval", errIdeationHistoryBudget)
+	}
+	return nil
+}
+
 func (budget *ideationHistoryBudget) consume(bytes int) error {
 	budget.mu.Lock()
 	defer budget.mu.Unlock()
-	if bytes < 0 || bytes > budget.remaining {
-		return fmt.Errorf("%w during bounded retrieval", errIdeationHistoryBudget)
+	if err := budget.checkLocked(bytes); err != nil {
+		return err
 	}
 	if budget.persist != nil {
 		remaining, err := budget.persist(bytes)

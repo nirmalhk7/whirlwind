@@ -7,6 +7,7 @@ type FinalizationReport struct {
 	Task             model.ExecutionPlan  `json:"plan_id"`
 	Review           model.Review         `json:"review"`
 	Adherence        model.Adherence      `json:"adherence"`
+	Push             *LocalPushPreview    `json:"push_preview,omitempty"`
 	ApprovedPlanHash string               `json:"approved_plan_hash"`
 	PolicyHash       string               `json:"policy_hash"`
 	Diff             FinalizationDiffPage `json:"diff"`

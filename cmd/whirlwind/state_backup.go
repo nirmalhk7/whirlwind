@@ -20,8 +20,10 @@ import (
 const (
 	stateDatabase         = store.LegacyStateDatabaseName // Existing backup format filename.
 	snapshotManifest      = "manifest.sha256"
+	snapshotMembers       = "members.json"
 	snapshotParityMarker  = "snapshot-parity.state"
 	snapshotFormat        = "whirlwind-sqlite-backup-v1\n"
+	snapshotFormatV2      = "whirlwind-sqlite-backup-v2\n"
 	inspectionOnlyMarker  = "inspection-only.state"
 	inspectionOnlyMessage = "SQLite backup state is inspection only: external recovery files were not captured; supervisor startup is blocked."
 )
@@ -85,8 +87,20 @@ func backupSQLite(ctx context.Context, source, stage string) (err error) {
 	if err := checkSnapshotDatabase(ctx, target); err != nil {
 		return err
 	}
+	if err := writeApprovedPlanMembers(ctx, target, stage); err != nil {
+		return err
+	}
 	sum, err := hashSnapshot(ctx, target, io.Discard)
 	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(stage, snapshotMembers)); err == nil {
+		membersSum, err := hashSnapshot(ctx, filepath.Join(stage, snapshotMembers), io.Discard)
+		if err != nil {
+			return err
+		}
+		return writeSnapshotFile(stage, snapshotManifest, snapshotFormatV2+sum+"\n"+membersSum+"\n")
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 	return writeSnapshotFile(stage, snapshotManifest, snapshotFormat+sum+"\n")
@@ -100,15 +114,10 @@ func restoreSQLite(ctx context.Context, backup, stage string) error {
 	if marker != parityStateIdentity {
 		return errors.New("unrecognized backup parity state identity")
 	}
-	length := len(snapshotFormat) + sha256.Size*2 + 1
-	manifest, err := readSnapshotMetadata(filepath.Join(backup, snapshotManifest), length)
+	expected, expectedMembers, err := readBackupManifest(backup)
 	if err != nil {
 		return err
 	}
-	if len(manifest) != length || !strings.HasPrefix(manifest, snapshotFormat) || !strings.HasSuffix(manifest, "\n") {
-		return errors.New("invalid SQLite backup manifest")
-	}
-	expected := manifest[len(snapshotFormat) : len(manifest)-1]
 	target := filepath.Join(stage, stateDatabase)
 	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -121,7 +130,52 @@ func restoreSQLite(ctx context.Context, backup, stage string) error {
 	if actual != expected {
 		return errors.New("SQLite backup checksum mismatch for whirlwind.db")
 	}
-	return writeRecoveryReport(ctx, stage, target)
+	if err := checkMembersManifest(ctx, backup, expectedMembers); err != nil {
+		return err
+	}
+	capturedPlans, err := restoreSnapshotMembers(ctx, backup, stage, target)
+	if err != nil {
+		return err
+	}
+	return writeRecoveryReportWithMembers(ctx, stage, target, capturedPlans)
+}
+
+func readBackupManifest(backup string) (databaseHash, membersHash string, err error) {
+	manifest, err := readSnapshotMetadata(filepath.Join(backup, snapshotManifest), len(snapshotFormatV2)+sha256.Size*4+2)
+	if err != nil {
+		return "", "", err
+	}
+	if len(manifest) == len(snapshotFormat)+sha256.Size*2+1 && strings.HasPrefix(manifest, snapshotFormat) && strings.HasSuffix(manifest, "\n") {
+		return manifest[len(snapshotFormat) : len(manifest)-1], "", nil
+	}
+	if len(manifest) != len(snapshotFormatV2)+sha256.Size*4+2 || !strings.HasPrefix(manifest, snapshotFormatV2) || !strings.HasSuffix(manifest, "\n") {
+		return "", "", errors.New("invalid SQLite backup manifest")
+	}
+	parts := strings.Split(strings.TrimPrefix(manifest, snapshotFormatV2), "\n")
+	if len(parts) != 3 || parts[2] != "" {
+		return "", "", errors.New("invalid SQLite backup manifest")
+	}
+	return parts[0], parts[1], nil
+}
+
+func checkMembersManifest(ctx context.Context, backup, expected string) error {
+	path := filepath.Join(backup, snapshotMembers)
+	if expected == "" {
+		if _, err := os.Lstat(path); err == nil {
+			return errors.New("state members manifest is not covered by SQLite backup manifest")
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	actual, err := hashSnapshot(ctx, path, io.Discard)
+	if err != nil {
+		return err
+	}
+	if actual != expected {
+		return errors.New("state members manifest checksum mismatch")
+	}
+	return nil
 }
 
 func checkSQLiteSource(path string) error {

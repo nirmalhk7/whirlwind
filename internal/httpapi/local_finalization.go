@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"whirlwind/internal/control"
@@ -18,8 +17,6 @@ import (
 const finalizationDiffPageBytes = 64 * 1024
 const finalizationDiffScanLimit = 64 * 1024 * 1024
 const finalizationDiffLineLimit = 256 * 1024
-
-var pinnedGitCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type boundedOutput struct {
 	data     []byte
@@ -122,12 +119,54 @@ func (s *Server) inspectFinalization(ctx context.Context, command LocalCommand) 
 		if err != nil {
 			return nil, err
 		}
+		if task.Delivery.Stage == "complete" {
+			preview, previewErr := control.BuildLocalPushPreview(task, project)
+			if previewErr == nil && !accepted {
+				previewErr = errors.New("stored delivery no longer has accepted review and verification evidence")
+			}
+			if previewErr == nil {
+				previewErr = verifyLocalPushReference(ctx, project.Path, task.Delivery)
+			}
+			if previewErr != nil {
+				preview = control.LocalPushPreview{Reason: previewErr.Error()}
+			}
+			view.Push = &preview
+		}
 	}
 	return json.Marshal(view)
 }
 
+func verifyLocalPushReference(ctx context.Context, checkout string, delivery *model.LocalDelivery) error {
+	if checkout == "" || delivery == nil || delivery.Branch == "" {
+		return errors.New("stored local delivery is missing its checkout or branch")
+	}
+	return verifyLocalPushReferenceWith(delivery, func(args ...string) (string, error) {
+		output, _, err := runBoundedGit(ctx, checkout, 256, args...)
+		return strings.TrimSpace(output), err
+	})
+}
+
+func verifyLocalPushReferenceWith(delivery *model.LocalDelivery, run func(...string) (string, error)) error {
+	if delivery == nil || delivery.Branch == "" {
+		return errors.New("stored local delivery is missing its checkout or branch")
+	}
+	ref := "refs/heads/" + delivery.Branch
+	if _, err := run("check-ref-format", ref); err != nil {
+		return fmt.Errorf("stored local delivery branch is invalid: %w", err)
+	}
+	commit, err := run("rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if err != nil || commit != delivery.DeliveryCommit {
+		return errors.Join(errors.New("stored local delivery branch no longer points at the receipt commit"), err)
+	}
+	tree, err := run("rev-parse", "--verify", "--end-of-options", delivery.DeliveryCommit+"^{tree}")
+	if err != nil || tree != delivery.Tree {
+		return errors.Join(errors.New("stored local delivery commit no longer matches the receipt tree"), err)
+	}
+	return nil
+}
+
 func exactCandidateDiffPage(ctx context.Context, task model.ExecutionPlan, offset int64) (control.FinalizationDiffPage, error) {
-	if task.Worktree == "" || !pinnedGitCommit.MatchString(task.Base) || !pinnedGitCommit.MatchString(task.ReviewedCommit) {
+	if task.Worktree == "" || !model.ValidGitObjectID(task.Base) || !model.ValidGitObjectID(task.ReviewedCommit) {
 		return control.FinalizationDiffPage{}, errors.New("critical candidate is missing its worktree or pinned commit identities")
 	}
 	head, _, err := runBoundedGit(ctx, task.Worktree, finalizationDiffScanLimit, "rev-parse", "HEAD")

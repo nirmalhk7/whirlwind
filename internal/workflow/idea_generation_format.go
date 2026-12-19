@@ -6,15 +6,17 @@ import (
 	"strings"
 
 	"whirlwind/internal/model"
-	"whirlwind/internal/provider"
 )
 
 // The public generation contract has explicit human fields. Direction remains
 // an internal compatibility carrier until its remaining consumers are retired.
 func decodeGeneratedIdeas(text string) ([]model.Direction, error) {
 	var entries []json.RawMessage
-	if err := provider.JSON(text, &entries); err != nil {
+	if err := json.Unmarshal([]byte(text), &entries); err != nil {
 		return nil, err
+	}
+	if entries == nil {
+		return nil, errors.New("expected a JSON array of ideas")
 	}
 	directions := make([]model.Direction, 0, len(entries))
 	for _, raw := range entries {

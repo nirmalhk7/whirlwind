@@ -3,11 +3,11 @@ package workflow
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 )
@@ -31,11 +31,12 @@ func (e *Engine) TestProviderChoice(ctx context.Context, p model.Provider, choic
 		return provider.Output{}, err
 	}
 	defer e.release(capacity.ID)
-	workspace, err := os.MkdirTemp("", "whirlwind-connectivity-")
+	temporary, err := process.NewTemporary("whirlwind-connectivity-")
 	if err != nil {
 		return provider.Output{}, err
 	}
-	defer func() { _ = os.RemoveAll(workspace) }()
+	workspace := temporary.Path
+	defer temporary.Remove()
 	marker := "WW_" + store.ID()
 	input := provider.Input{Model: choice.Model, Thinking: choice.Thinking, Role: "plan", Purpose: "provider_test", CWD: workspace, ReadOnly: true, Prompt: "Reply with exactly " + marker + ". Do not use tools or inspect or modify files."}
 	var out provider.Output

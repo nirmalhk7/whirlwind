@@ -22,6 +22,8 @@ import (
 // JobManifest is trusted input from the local supervisor or an offline check
 // operator. It has no store handle or authority to change workflow state.
 type JobManifest struct {
+	PlaywrightBrowsersPath string `json:"playwright_browsers_path,omitempty"`
+
 	HostQlty           bool                   `json:"host_qlty,omitempty"`
 	Purpose            string                 `json:"purpose,omitempty"`
 	ProjectID          string                 `json:"project_id,omitempty"`
@@ -49,6 +51,7 @@ type JobManifest struct {
 }
 
 type JobCommand struct {
+	Playwright       bool              `json:"playwright,omitempty"`
 	ProjectDirectory bool              `json:"project_directory,omitempty"`
 	Mode             string            `json:"mode,omitempty"`
 	Name             string            `json:"name"`
@@ -147,6 +150,10 @@ func (m JobManifest) validateDefinition() error {
 		return err
 	}
 	for _, command := range m.Commands {
+		if command.Playwright && (!filepath.IsAbs(m.PlaywrightBrowsersPath) || m.OfflineDockerImage != "" ||
+			command.ProjectDirectory || !execution.IsNonoLauncher(m.Launcher)) {
+			return errors.New("Playwright check requires a browser cache and native sandboxed verification")
+		}
 		if command.ProjectDirectory && (m.Purpose != ProjectSetupPurpose || m.OfflineDockerImage != "" || command.Mode == "autofix") {
 			return errors.New("project-directory execution is only available for native setup checks")
 		}
@@ -262,6 +269,9 @@ func validateJobCommands(commands []JobCommand) error {
 }
 
 func validateJobCommand(command JobCommand, seen map[string]bool) error {
+	if err := (model.Check{Playwright: command.Playwright, Name: command.Name, Mode: command.Mode, Command: command.Command, Required: command.Required, ReportFormat: command.ReportFormat, Environment: command.Environment}).ValidatePlaywright(); err != nil {
+		return err
+	}
 	if !slices.Contains([]string{"", "verify", "autofix"}, command.Mode) {
 		return fmt.Errorf("unsupported approved command mode %q", command.Mode)
 	}

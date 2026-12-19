@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve, relative, isAbsolute, delimiter } fro
 import { fileURLToPath } from "node:url";
 import { createMCPGateway } from "./mcp-gateway.mjs";
 import { randomBytes } from "node:crypto";
+import { startPlaywrightLoopback, playwrightRules } from "./playwright-loopback.mjs";
 import { codingRules } from "./scope.mjs";
 import { lifecycleHookExit, prepareLifecycleHook } from "./lifecycle-hooks.mjs";
 
@@ -87,10 +88,17 @@ function networkDomainGrants(domains) {
   };
 }
 
+// Managed launches inherit a short private TMPDIR from the Go supervisor.
+const managedTemp =
+  /^[a-f0-9]{32}$/.test(process.env.WHIRLWIND_PROCESS_TOKEN ?? "") &&
+  /^\/private\/tmp\/ww-run-[0-9]+$/.test(tmpdir());
+const shortTempRoot = managedTemp ? tmpdir() : "/private/tmp";
+
 let scratch,
   temporary = false,
   control,
   proxy,
+  browserLoopback,
   cursorAlias;
 try {
   const profile = JSON.parse(process.argv[2]);
@@ -133,7 +141,7 @@ try {
   if (basename(command[0]) === "cursor-agent") {
     // Cursor otherwise falls back to shared /tmp/.cursor for long state paths.
     // Only this trusted, non-writable alias is short; durable data stays in scratch.
-    cursorAlias = await mkdtemp("/private/tmp/ww-cursor-");
+    cursorAlias = await mkdtemp(join(shortTempRoot, "ww-cursor-"));
     await symlink(scratch, join(cursorAlias, "runtime"), "dir");
     homes.CURSOR_DATA_DIR = join(cursorAlias, "runtime", "data", "cursor");
     homes.CURSOR_CONFIG_DIR = join(homes.HOME, ".cursor");
@@ -242,6 +250,23 @@ try {
   )
     throw new Error("Configure explicit bounded network domains");
   const { plainDomains, endpointDomains } = networkDomainGrants(domains);
+  let browserCache;
+  if (profile.playwright_browsers_path !== undefined) {
+    const configured = profile.playwright_browsers_path;
+    if (!isAbsolute(configured) || configured === "/" || domains.length || services.length || proxy)
+      throw new Error("Playwright requires a bounded browser cache and an offline sandbox");
+    browserCache = await realpath(configured);
+    if (
+      browserCache !== configured ||
+      !(await lstat(browserCache)).isDirectory() ||
+      inside(browserCache, cwd) ||
+      inside(cwd, browserCache) ||
+      inside(browserCache, scratch) ||
+      inside(scratch, browserCache)
+    )
+      throw new Error("Playwright cache must be a separate canonical directory");
+    browserLoopback = await startPlaywrightLoopback(await mkdtemp(join(shortTempRoot, "ww-pw-")));
+  }
   const system = [
     "/bin",
     "/sbin",
@@ -278,6 +303,7 @@ try {
     await realpath(process.execPath),
     ...(cursorAlias ? [cursorAlias] : []),
     ...(profile.read_roots ?? []),
+    ...(browserCache ? [browserCache] : []),
   ];
   const writes = [scratch, ...(profile.write_roots ?? [])];
   if (!profile.read_only && process.platform !== "darwin") {
@@ -365,6 +391,7 @@ try {
       '(allow file-write-data (literal "/dev/null"))',
       ...codingRules(profile, cwd),
       ...(await frozenQltyRules(profile.frozen_qlty_runtime, scratch)),
+      ...(browserCache ? playwrightRules(browserCache, browserLoopback) : []),
       ...(domains.length || services.length ? [publicCA] : []),
       ...protectedPaths.map((path) => `(deny file-write* (subpath ${JSON.stringify(path)}))`),
       ...Array.from(
@@ -398,6 +425,12 @@ try {
     NO_PROXY: "",
     no_proxy: "",
   };
+  if (browserCache) {
+    env.PLAYWRIGHT_BROWSERS_PATH = browserCache;
+    env.HOST = "127.0.0.1";
+    env.PORT = String(browserLoopback.port);
+    env.WHIRLWIND_PLAYWRIGHT_SOCKET = browserLoopback.socket;
+  }
   for (const name of [
     "HTTP_PROXY",
     "HTTPS_PROXY",
@@ -425,6 +458,14 @@ try {
     policyFile,
     "--allow-cwd",
     ...plainDomains.flatMap((domain) => ["--allow-domain", domain]),
+    ...(browserLoopback
+      ? [
+          "--allow-unix-socket",
+          browserLoopback.relay,
+          "--allow-unix-socket-dir-bind",
+          dirname(browserLoopback.socket),
+        ]
+      : []),
     "--",
     process.execPath,
     resolve(bridge, "../sandbox/initialize-state.mjs"),
@@ -432,6 +473,14 @@ try {
       homes,
       readRoots: profile.read_roots ?? [],
       nativeFiles: profile.native_files ?? [],
+      playwright: browserLoopback
+        ? {
+            bridge: join(bridge, "playwright-loopback.mjs"),
+            preload: join(bridge, "playwright-listen.mjs"),
+            relay: browserLoopback.relay,
+            socket: browserLoopback.socket,
+          }
+        : undefined,
     }),
     "--",
     ...command,
@@ -447,12 +496,16 @@ try {
   console.error(`nono execution failed: ${error.message}`);
   process.exitCode = 1;
 } finally {
+  if (browserLoopback) await browserLoopback.close();
   if (proxy)
     await new Promise((ok) => {
       proxy.close(() => ok());
       proxy.closeAllConnections();
     });
-  if (control) await rm(control, { recursive: true, force: true });
-  if (temporary && scratch) await rm(scratch, { recursive: true, force: true });
-  if (cursorAlias) await rm(cursorAlias, { recursive: true, force: true });
+  // Managed runs are measured and removed after the entire process group drains.
+  if (!managedTemp) {
+    if (control) await rm(control, { recursive: true, force: true });
+    if (temporary && scratch) await rm(scratch, { recursive: true, force: true });
+    if (cursorAlias) await rm(cursorAlias, { recursive: true, force: true });
+  }
 }

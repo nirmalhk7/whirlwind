@@ -57,6 +57,7 @@ type SourceRef struct {
 func (t ExecutionPlan) Cancelled() bool { return t.Stage == "cancelled" }
 
 type PlanDocument struct {
+	IdeaCRC32    string `json:"idea_crc32,omitempty"`
 	Path         string `json:"path"`
 	Hash         string `json:"hash"`
 	CreatedAt    string `json:"created_at,omitempty"`

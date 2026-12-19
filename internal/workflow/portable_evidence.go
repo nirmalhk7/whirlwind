@@ -18,6 +18,16 @@ func (e *Engine) ExportDeliveryEvidence(ctx context.Context, planID string, vers
 	if planID == "" || len(planID) > 128 || version < 1 || !flightObjectID(commit) {
 		return bundle, errors.New("evidence export requires a plan ID, plan version and full delivered commit ID")
 	}
+	record, err := e.Store.Get(ctx, "execution_plans", planID)
+	if err == nil {
+		plan, decodeErr := store.Decode[model.ExecutionPlan](record)
+		if decodeErr != nil {
+			return bundle, decodeErr
+		}
+		bundle.IdeaCRC32 = model.IdeaCRC32(plan.IdeaID)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return bundle, err
+	}
 	receipt, err := e.flightDelivery(ctx, planID, version)
 	switch {
 	case errors.Is(err, store.ErrNotFound):

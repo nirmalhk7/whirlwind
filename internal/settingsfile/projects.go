@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"whirlwind/internal/model"
@@ -21,8 +22,10 @@ type projectSetting struct {
 	BaseBranch                 string                `json:"base_branch,omitempty"`
 	Policy                     *projectPolicySetting `json:"policy,omitempty"`
 	Checks                     []string              `json:"checks,omitempty"`
+	PlaywrightChecks           []model.Check         `json:"playwright_checks,omitempty"`
 	PreCoding                  []string              `json:"pre_coding,omitempty"`
 	PostCoding                 []string              `json:"post_coding,omitempty"`
+	CodingSkills               map[string]string     `json:"coding_skills,omitempty"`
 	Allow                      string                `json:"allowed_paths,omitempty"`
 	Block                      string                `json:"blocked_paths,omitempty"`
 	Root                       string                `json:"qlty_root,omitempty"`
@@ -42,7 +45,7 @@ func (p *projectSetting) UnmarshalJSON(data []byte) error {
 }
 
 func (p projectSetting) MarshalJSON() ([]byte, error) {
-	if p.Policy == nil && !p.hasFlatPolicy() && p.BaseBranch == "" {
+	if p.Policy == nil && !p.hasFlatPolicy() && p.BaseBranch == "" && len(p.CodingSkills) == 0 {
 		return json.Marshal(p.Path)
 	}
 	type fields projectSetting
@@ -55,6 +58,7 @@ func (c *configurationChanges) projectValues(doc Document, policies map[string]p
 		return err
 	}
 	c.checkoutIDs = make(map[string]string, len(doc.Projects))
+	c.projectCodingSkills = make(map[string]map[string]string)
 	statuses := make([]model.ProjectStatus, 0, len(doc.Projects))
 	seen := map[string]model.ProjectStatus{}
 	for _, entry := range doc.Projects {
@@ -79,6 +83,19 @@ func (c *configurationChanges) projectValues(doc Document, policies map[string]p
 				return err
 			}
 			policies[status.ProjectID] = approval
+		}
+		if status.Status == "OK" && status.CanonicalPath != "" && len(entry.CodingSkills) > 0 {
+			configured := c.projectCodingSkills[status.CanonicalPath]
+			if configured == nil {
+				configured = make(map[string]string, len(entry.CodingSkills))
+				c.projectCodingSkills[status.CanonicalPath] = configured
+			}
+			for name, directory := range entry.CodingSkills {
+				if previous, exists := configured[name]; exists && previous != directory {
+					return fmt.Errorf("projects[%q].coding_skills contains conflicting directories for %q", entry.Path, name)
+				}
+				configured[name] = directory
+			}
 		}
 	}
 	return c.appendValue("project_status", "configured", statuses)
@@ -116,6 +133,9 @@ func (c *configurationChanges) onboardProject(entry projectSetting, previous mod
 	defer cancel()
 	canonical, err := projectregistry.Root(ctx, path)
 	if err != nil {
+		if errors.Is(err, syscall.ENOSPC) {
+			return status, err
+		}
 		status.Detail = err.Error()
 		return status, c.ctx.Err()
 	}
@@ -145,6 +165,9 @@ func (c *configurationChanges) onboardProject(entry projectSetting, previous mod
 		status.ProjectID = registrations[0].record.ID
 	}
 	if err != nil {
+		if errors.Is(err, syscall.ENOSPC) {
+			return status, err
+		}
 		status.Detail = "Onboarding failed: " + err.Error()
 		return status, c.ctx.Err()
 	}

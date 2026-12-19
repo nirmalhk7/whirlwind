@@ -140,6 +140,12 @@ func (s *Store) runLogDetailsBody(ctx context.Context, id string, attempt model.
 		return nil, nil
 	}
 	details := map[string]any{"run": runLogRunDetails(id, attempt), "questions": questions}
+	if attempt.IdeaCRC32 != "" {
+		details["idea_crc32"] = attempt.IdeaCRC32
+	}
+	if len(attempt.IdeaCRC32s) > 0 {
+		details["idea_crc32s"] = attempt.IdeaCRC32s
+	}
 	if err := s.addRunLogTask(ctx, details, attempt.Task); err != nil {
 		return nil, err
 	}
@@ -156,6 +162,12 @@ func (s *Store) addRunLogTask(ctx context.Context, details map[string]any, id st
 	}
 	if err == nil {
 		details["task"] = record.Data
+		var plan struct {
+			IdeaID string `json:"idea_id"`
+		}
+		if json.Unmarshal(record.Data, &plan) == nil && plan.IdeaID != "" {
+			details["idea_crc32"] = model.IdeaCRC32(plan.IdeaID)
+		}
 	}
 	return err
 }

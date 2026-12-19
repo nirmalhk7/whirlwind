@@ -121,6 +121,16 @@ func assertHumanSetupOutcome(t *testing.T, e *Engine, id string, failing bool) i
 		t.Fatalf("human commands not all executed: %+v", evidence.Report)
 	}
 	requireWorkflowSuccess(t, evidence.Report.Validate(evidence.Manifest))
+	if failing {
+		baseline := projectSetupEvidence{Onboarding: true, Phase: "qualify", Manifest: evidence.Manifest, Report: evidence.Report}
+		if err := projectSetupReportError(baseline, nil); err != nil {
+			t.Errorf("existing project regression blocked onboarding: %v", err)
+		}
+		baseline.Report.Results = nil
+		if projectSetupReportError(baseline, nil) == nil {
+			t.Error("incomplete report accepted")
+		}
+	}
 	return record.Version
 }
 

@@ -32,10 +32,7 @@ func (e *Engine) Run(ctx context.Context) {
 	defer ticker.Stop()
 	lastSettingsError := ""
 	nextReconcile := time.Now().Add(5 * time.Minute)
-	if err := e.checkDispatchRecovery(ctx); err != nil {
-		log.Printf("reconcile standalone sandbox runtimes: %v", err)
-	}
-	if !e.settings(ctx).Stopped {
+	if e.checkDispatchRecovery(ctx) == nil && !e.settings(ctx).Stopped {
 		e.background.Go(func() { e.Reconcile(ctx) })
 	}
 	lastSettingsError, nextReconcile = e.runCycle(ctx, lastSettingsError, nextReconcile)
@@ -61,18 +58,21 @@ func (e *Engine) Run(ctx context.Context) {
 
 func (e *Engine) runCycle(ctx context.Context, lastSettingsError string, nextReconcile time.Time) (string, time.Time) {
 	if err := e.Store.RefreshSettings(ctx); err != nil {
+		if isDiskFull(err) {
+			e.diskFailure(err)
+			return lastSettingsError, nextReconcile
+		}
 		if err.Error() != lastSettingsError {
 			log.Printf("settings configuration: %v", err)
 			lastSettingsError = err.Error()
 		}
 		return lastSettingsError, nextReconcile
 	}
-	if e.settings(ctx).Stopped {
+	if e.settings(store.WithoutSettingsSource(ctx)).Stopped {
 		e.StopAll()
 		return "", nextReconcile
 	}
 	if err := e.checkDispatchRecovery(ctx); err != nil {
-		log.Printf("standalone sandbox runtime recovery blocks dispatch: %v", err)
 		return lastSettingsError, nextReconcile
 	}
 	e.refreshLocalApprovals(ctx)

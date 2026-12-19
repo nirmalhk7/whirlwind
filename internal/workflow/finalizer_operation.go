@@ -144,7 +144,7 @@ func prepareFinalizationIntent(ctx context.Context, source string, plan model.Ex
 		return model.LocalFinalization{}, err
 	}
 	var err error
-	intent.Commit, err = createFinalizationCommit(ctx, source, intent)
+	intent.Commit, err = writeDeliveryHistory(ctx, source, intent, model.IdeaCRC32(plan.IdeaID))
 	if err != nil {
 		return model.LocalFinalization{}, err
 	}

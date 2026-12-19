@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -20,6 +21,10 @@ func TestRecoveryInspectionThroughLauncher(t *testing.T) {
 	}
 	ctx := t.Context()
 	data := t.TempDir()
+	buildCache, err := exec.Command("go", "env", "GOCACHE").Output()
+	mustSeedTerminal(t, err)
+	moduleCache, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	mustSeedTerminal(t, err)
 	db := openSeededTerminalStore(t, data)
 	const id, project = "recovery-plan", "recovery-project"
 	mustSeedTerminal(t, db.Put(ctx, "projects", project, model.Project{ID: project, Name: "Recovery Fixture"}, 0))
@@ -32,6 +37,9 @@ func TestRecoveryInspectionThroughLauncher(t *testing.T) {
 		},
 	}
 	mustSeedTerminal(t, db.Put(ctx, "execution_plans", id, task, 0))
+	// Exercise the legacy read path with a plan predating stored CRC32 tags.
+	_, err = db.DB.Exec("UPDATE resources SET data=json_set(data,'$.idea_id','idea_1e2feb89414c343c') WHERE kind='execution_plans' AND id=?", id)
+	mustSeedTerminal(t, err)
 	tokens, cost := int64(125), 2.0
 	usage := model.UsageEntry{
 		AttemptID: "known", TaskID: id, Delta: &model.Usage{TotalTokens: &tokens, Cost: &cost},
@@ -56,7 +64,8 @@ func TestRecoveryInspectionThroughLauncher(t *testing.T) {
 		cmd := exec.CommandContext(ctx, command, args...)
 		cmd.Dir = root
 		cmd.Env = []string{
-			"PATH=" + os.Getenv("PATH"), "HOME=" + home, "WHIRLWIND_ROOT=" + root,
+			"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GOMODCACHE=" + strings.TrimSpace(string(moduleCache)), "WHIRLWIND_ROOT=" + root,
+			"GOCACHE=" + strings.TrimSpace(string(buildCache)),
 			"WHIRLWIND_DATA_DIR=" + data, "TERM=xterm-256color", "PYTHONDONTWRITEBYTECODE=1",
 			"GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off",
 		}
@@ -100,11 +109,11 @@ from dashboard_pty_support import PTYSession
 
 session = PTYSession(os.environ.copy())
 try:
-    session.wait_for_render((b"Recovery Fixture", b"Inbox"))
+    session.wait_for_render("Recovery Fixture", "Inbox")
     os.write(session.master, b"\t\t\tt")
-    session.wait_for_render((b"Enter to inspect",))
+    session.wait_for_render("Enter to inspect")
     os.write(session.master, b"\r")
-    session.wait_for_render((b"Fixture provider quota exhausted", b"Uncertain reservations: 1", b"unknown (limit 1000)", b"Wait for the supervisor to recheck provider capacity."))
+    session.wait_for_render("0cb844d7", "Fixture provider quota exhausted", "Uncertain reservations: 1", "unknown (limit 1000)", "Wait for the supervisor to recheck provider capacity.")
 finally:
     session.close()
 `)
@@ -120,6 +129,11 @@ finally:
 		var cli model.TaskRecovery
 		mustSeedTerminal(t, json.Unmarshal(run(t, "./bin/whirlwind", "inspect", id), &cli))
 		if !reflect.DeepEqual(recovery, cli) {
+			t.Fatalf("full plan lookup: %+v", cli)
+		}
+		cli = model.TaskRecovery{}
+		mustSeedTerminal(t, json.Unmarshal(run(t, "./bin/whirlwind", "inspect", "0CB844D7"), &cli))
+		if cli.IdeaCRC32 != "0cb844d7" || !reflect.DeepEqual(recovery, cli) {
 			t.Fatalf("CLI differs from saved inspection: %+v", cli)
 		}
 		runDashboard(t)

@@ -39,21 +39,19 @@ func (d *Dashboard) refreshInbox(ideas map[string]*model.Record, directionNotice
 			id: "direction-notice:" + notice.projectID, projectID: notice.projectID, title: notice.label, message: notice.message,
 		})
 	}
+	d.mergeInboxIdeas()
 	d.renderInboxRows(selectedID, selected)
 }
 
 func (d *Dashboard) inboxProposalRow(direction model.Direction, record *model.Record) inboxRow {
 	row := inboxRow{id: "proposal:" + direction.ID, projectID: direction.ProjectID, directionID: direction.ID,
-		status: direction.Status, title: direction.Title, kind: ideaKind(direction.Category)}
+		status: ideaInboxStatus(direction.Status), title: direction.Title, kind: ideaKind(direction.Category)}
 	if record != nil {
 		idea, err := store.Decode[model.Idea](*record)
 		if err == nil && idea.ProjectID == direction.ProjectID {
 			row.at, row.message = firstInboxTime(record.UpdatedAt), ideaDetails(idea)
 			return row
 		}
-	}
-	if row.status == "" {
-		row.status = "proposed"
 	}
 	row.at, row.message = d.recordInboxTime("directions", direction.ID), directionRationale(direction)
 	return row
@@ -74,20 +72,21 @@ func (d *Dashboard) renderInboxRows(selectedID string, selected int) {
 			prefix = d.inboxProjectLabel(row.projectID)
 		} else {
 			project := tview.Escape(d.projectName(row.projectID))
-			prefix = inboxTimestamp(row.at) + " · " + inboxStatusLabel(row.status) + " · " + tview.Escape(row.kind) + " · "
+			prefix = inboxTimestamp(row.at) + " · "
+			status := row.status
+			if row.taskID != "" && row.taskID == d.verifyingPlan && status == "awaiting_approval" {
+				status = "verifying"
+			}
+			if label := inboxStatusLabel(status); label != "" {
+				prefix += label + " · "
+			}
+			prefix += tview.Escape(row.kind) + " · "
 			if width > 0 {
 				prefix = project + strings.Repeat(" ", width-tview.TaggedStringWidth(project)) + " · " + prefix
 			}
 		}
-		ideaID := row.ideaID
-		if ideaID == "" {
-			ideaID = row.directionID
-		}
-		if ideaID == "" {
-			ideaID = d.inboxPlans[row.taskID].IdeaID
-		}
-		if strings.HasPrefix(ideaID, "idea_") {
-			prefix += tview.Escape(ideaID) + " · "
+		if strings.HasPrefix(row.ideaID, "idea_") {
+			prefix += model.IdeaCRC32(row.ideaID) + " · "
 		}
 		d.inboxRows[i].prefix = prefix
 		d.inbox.AddItem(prefix+tview.Escape(row.title), "", 0, nil)
@@ -105,21 +104,75 @@ func (d *Dashboard) renderInboxRows(selectedID string, selected int) {
 	}
 }
 
-func inboxStatusLabel(status string) string {
+func ideaInboxStatus(status string) string {
 	switch status {
-	case "":
-		return "unknown"
-	case "draft":
-		return "[#666666]draft[-]"
-	case "approved", "complete":
-		return "[green::b]" + status + "[-::-]"
-	case "error", "failed":
-		return "[red::b]" + status + "[-::-]"
-	case "in_process", "Awaiting approval":
-		return "[yellow::b]" + status + "[-::-]"
+	case "approved", "in_process":
+		return "preapproved"
+	case "proposed", "":
+		return "draft"
+	case "failed":
+		return "error"
 	default:
-		return tview.Escape(status)
+		return status
 	}
+}
+
+var inboxStyles = map[string]string{
+	"draft": "::b", "preapproved": "green", "awaiting_approval": "yellow::b",
+	"verifying": "#666666", "approved": "green", "pre_coding": "gray", "coding": "gray",
+	"post_coding": "gray", "reviewing": "magenta::b", "finalizing": "cyan::b",
+	"ready": "green::b", "paused": "red", "waiting": "#666666", "error": "#ff3333::b",
+}
+
+func inboxStatusLabel(status string) string {
+	style := inboxStyles[status]
+	if style == "" {
+		return ""
+	}
+	return "[" + style + "]" + status + "[-::-]"
+}
+
+// Keep plan controls on the surviving row and retain notices for the message viewer.
+func (d *Dashboard) mergeInboxIdeas() {
+	rows := make([]inboxRow, 0, len(d.inboxRows))
+	positions := make(map[string]int)
+	for _, row := range d.inboxRows {
+		id := row.ideaID
+		if id == "" {
+			id = row.directionID
+		}
+		if id == "" {
+			id = d.inboxPlans[row.taskID].IdeaID
+		}
+		if id == "" {
+			rows = append(rows, row)
+			continue
+		}
+		row.ideaID = id
+		index, exists := positions[id]
+		if !exists {
+			positions[id] = len(rows)
+			rows = append(rows, row)
+			continue
+		}
+		current := &rows[index]
+		if strings.HasPrefix(row.id, "plan:") {
+			// The idea editor owns cancellation while the planner is running.
+			if current.directionID != "" && row.status == "preapproved" {
+				continue
+			}
+			if !strings.HasPrefix(current.id, "plan:") || d.recordInboxTime("execution_plans", row.taskID).After(d.recordInboxTime("execution_plans", current.taskID)) {
+				if row.title == row.taskID && current.directionID != "" {
+					row.title = current.title
+				}
+				*current = row
+			}
+		} else if row.message != "" {
+			current.message = strings.TrimSpace(current.message + "\n\n" + row.message)
+			current.title += " · " + row.title
+		}
+	}
+	d.inboxRows = rows
 }
 
 func (d *Dashboard) addInboxNotifications() {
@@ -156,7 +209,14 @@ func (d *Dashboard) addInboxPlans() {
 				}
 				phase, err := store.Decode[model.Operation](operation)
 				if version, ok := phase.Input.(float64); err == nil && ok && int(version) == plan.PlanVersion {
-					display.Stage = phase.Stage
+					switch phase.Stage {
+					case "verifying", "pre_coding":
+						display.Stage = "pre_coding"
+					case "coding":
+						display.Stage = "active_coding"
+					case "post_coding":
+						display.Stage = "post_coding"
+					}
 				}
 				break
 			}
@@ -180,34 +240,43 @@ func (d *Dashboard) addInboxPlans() {
 }
 
 func inboxPlanStatus(plan model.ExecutionPlan) string {
-	if plan.IdeaID != "" {
-		return inboxIdeaPlanStatus(plan)
-	}
-	if hasCompletedDelivery(plan) {
-		return "complete"
-	}
-	document := plan.PlanDocument
-	if document == nil || document.Hash == "" || plan.Cancelled() {
+	if plan.Cancelled() {
 		return ""
 	}
-	if plan.Stage == "plan_approval" {
-		return "Awaiting approval"
+	if hasCompletedDelivery(plan) {
+		return "ready"
 	}
-	if document.ApprovedHash != document.Hash {
+	document := plan.PlanDocument
+	if plan.Stage == "plan_approval" {
+		if document != nil && document.Hash != "" {
+			return "awaiting_approval"
+		}
+		return ""
+	}
+	if plan.IdeaID == "" && (document == nil || document.Hash == "" || document.ApprovedHash != document.Hash) {
 		return ""
 	}
 	switch plan.Stage {
-	case "coding", "repair":
-		return "in_coding"
+	case "planning", "plan_ready":
+		return "preapproved"
+	case "coding":
+		return "approved"
+	case "active_coding", "repair":
+		return "coding"
+	case "verifying", "pre_coding", "post_coding", "paused", "error":
+		return plan.Stage
 	case "review":
-		return "in_reviewing"
-	case "publishing", "submitting":
+		return "reviewing"
+	case "publishing", "submitting", "complete":
 		return "finalizing"
 	case "approval":
-		return "Awaiting finalization approval"
-	default:
-		return plan.Stage
+		return "awaiting_approval"
+	case "waiting_quota", "queued":
+		return "waiting"
+	case "failed":
+		return "error"
 	}
+	return ""
 }
 
 func hasCompletedDelivery(plan model.ExecutionPlan) bool {
@@ -309,7 +378,7 @@ func (d *Dashboard) addNotices(notices []model.Notification, questions []model.Q
 			if !hasTask || task.Stage != "approval" {
 				continue
 			}
-			role, status = agentRoleLabel("finalizer"), "Awaiting approval"
+			role, status = agentRoleLabel("finalizer"), "awaiting_approval"
 		}
 		if role == "" && notice.Kind == "delivery" {
 			role = agentRoleLabel("finalizer")
@@ -370,32 +439,4 @@ func (d *Dashboard) openInboxSelection(index int) {
 			d.openTaskDetails(planIndex)
 		}
 	}
-}
-
-func inboxIdeaPlanStatus(plan model.ExecutionPlan) string {
-	switch plan.Stage {
-	case "plan_approval":
-		if plan.PlanDocument != nil && plan.PlanDocument.Hash != "" {
-			return "Awaiting approval"
-		}
-	case "verifying":
-		return "Verifying"
-	case "coding", "repair":
-		return "in_coding"
-	case "post_coding":
-		return "Post-coding"
-	case "review":
-		return "in_reviewing"
-	case "submitting", "publishing":
-		return "finalizing"
-	case "complete":
-		return "complete"
-	case "paused":
-		return "paused"
-	case "waiting_quota":
-		return "Waiting for capacity"
-	case "error":
-		return "error"
-	}
-	return ""
 }

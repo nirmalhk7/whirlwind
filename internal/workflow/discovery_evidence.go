@@ -20,6 +20,8 @@ type discoverySnapshot struct {
 	HistoryContextBytes   int                             `json:"-"`
 	PlanContextBytes      int                             `json:"-"`
 	repositorySourceText  map[string]string               `json:"-"`
+	repositoryPath        string                          `json:"-"`
+	implementationContext ideationRepositoryContext       `json:"-"`
 	memoryQuery           string                          `json:"-"`
 	Fingerprint           string                          `json:"fingerprint"`
 	Commit                string                          `json:"commit"`
@@ -90,7 +92,7 @@ func (e *Engine) prepareDiscovery(ctx context.Context, p model.Project) (string,
 		return "", nil, base.previous, false, err
 	}
 	index, previous, brief := base.index, base.previous, base.brief
-	snapshot := discoverySnapshot{Commit: index.Commit, Files: map[string]string{}, Sources: jsonText(base.sources), Brief: brief, repositorySourceText: frozenRepositorySourceText(index)}
+	snapshot := discoverySnapshot{Commit: index.Commit, Files: map[string]string{}, Sources: jsonText(base.sources), Brief: brief, repositorySourceText: frozenRepositorySourceText(index), repositoryPath: p.Path}
 	snapshot.Evidence = append(snapshot.Evidence, base.externalRefs...)
 	snapshot.PolicyHash = p.PolicyHash
 	configuredMax := brief.MaxCandidates
@@ -152,7 +154,7 @@ func (e *Engine) prepareDiscovery(ctx context.Context, p model.Project) (string,
 	}
 	indexContext := ideationRepositoryIndexJSON(changed)
 	repositoryBudget := ideationRepositoryContextLimit - len(indexContext) - 128
-	repositoryContext := buildIdeationRepositoryContext(&snapshot, index, repositoryBudget)
+	repositoryContext := buildIdeationRepositoryContextAt(ctx, p.Path, &snapshot, index, repositoryBudget)
 	snapshot.memoryQuery = repositoryContext.memoryQuery()
 	prompt, err := agents.Render("ideate.md", map[string]string{
 		"Index": indexContext, "RepositoryContext": jsonText(repositoryContext),

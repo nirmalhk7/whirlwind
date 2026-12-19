@@ -6,12 +6,12 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { launcherPaths } from "./launcher-paths.mjs";
 
-test("launcher defaults retain parity state and checkout settings", async () => {
+test("launcher defaults keep settings with runtime state", async () => {
   const root = await realpath(dirname(dirname(fileURLToPath(import.meta.url))));
   assert.deepEqual(await launcherPaths({}), {
     root,
     data: join(homedir(), ".whirlwind"),
-    settings: join(root, "settings.yaml"),
+    settings: join(homedir(), ".whirlwind", "settings.yaml"),
   });
   assert.deepEqual(
     await launcherPaths({
@@ -47,4 +47,12 @@ test("relative overrides follow the real checkout, including symlink roots and s
   await assert.rejects(launcherPaths({ WHIRLWIND_ROOT: join(root, "missing") }), {
     code: "ENOENT",
   });
+});
+
+test("custom data directories isolate project settings", async () => {
+  const data = await realpath(tmpdir());
+  assert.equal(
+    (await launcherPaths({ WHIRLWIND_DATA_DIR: data })).settings,
+    join(data, "settings.yaml"),
+  );
 });

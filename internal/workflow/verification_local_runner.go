@@ -68,6 +68,9 @@ func (run *verificationRun) localCheckManifest(policy model.Policy, checks []mod
 	}
 	manifest := verification.JobManifest{Version: 1, JobID: run.id, PlanID: task.ID, PlanVersion: task.PlanVersion, PlanHash: task.PlanDocument.ApprovedHash, ConfigurationHash: verificationConfigurationHash(*task), CandidateCommit: run.head, CandidateTree: tree, BaseCommit: task.Base, Repository: task.Worktree, Root: filepath.Join(run.engine.Root, "verification", run.id), Sandbox: policy.Sandbox}
 	manifest.Commands = verificationJobCommands(checks)
+	if err := run.engine.settings(run.ctx).Playwright.bind(&manifest); err != nil {
+		return verification.JobManifest{}, err
+	}
 	if policy.OfflineDockerImage != "" {
 		if err := run.bindOfflineManifest(&manifest, policy); err != nil {
 			return verification.JobManifest{}, err
@@ -116,7 +119,7 @@ func nativeVerificationSandbox(policy model.Policy) *model.SandboxPolicy {
 
 func (run *verificationRun) bindNpmDependencies(manifest *verification.JobManifest) error {
 	bundles := run.engine.settings(run.ctx).NpmDependencies
-	if len(bundles) == 0 {
+	if len(bundles) == 0 || !verification.NeedsNpm(manifest.Commands) {
 		return nil
 	}
 	record, err := run.engine.Store.Get(run.ctx, "projects", run.task.ProjectID)
@@ -128,7 +131,7 @@ func (run *verificationRun) bindNpmDependencies(manifest *verification.JobManife
 		return err
 	}
 	if path := bundles[project.Path]; path != "" {
-		manifest.NpmDependencies, err = verification.FreezeNpmDependencies(path)
+		manifest.NpmDependencies, err = run.engine.requiredBundle(run.ctx, run.task.ID, project, path, manifest.Repository, manifest.CandidateCommit)
 	}
 	return err
 }

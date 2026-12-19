@@ -11,7 +11,7 @@ import (
 const unavailableDetails = "message=\"Run details unavailable\""
 
 var detailToken = regexp.MustCompile("^[A-Za-z0-9_./-]+$")
-var detailFields = regexp.MustCompile(`^(?:(?:status|role|provider|model|plan_id|plan_version|plan_stage|branch|pending_question_sets|next_action|error|message)=(?:[A-Za-z0-9_./-]+|"(?:[^"\\]|\\.)*")(?: |$))+$`)
+var detailFields = regexp.MustCompile(`^(?:(?:status|role|provider|model|idea_crc32|idea_crc32s|plan_id|plan_version|plan_stage|branch|pending_question_sets|next_action|error|message)=(?:[A-Za-z0-9_./-]+|"(?:[^"\\]|\\.)*")(?: |$))+$`)
 
 // ValidDetails identifies a complete compact details payload during restart replay.
 func ValidDetails(payload []byte) bool { return detailFields.Match(payload) }
@@ -19,7 +19,9 @@ func ValidDetails(payload []byte) bool { return detailFields.Match(payload) }
 // FormatDetails renders the fields an operator needs from a legacy run snapshot.
 func FormatDetails(data []byte) string {
 	var details struct {
-		Run struct {
+		Tag  string   `json:"idea_crc32"`
+		Tags []string `json:"idea_crc32s"`
+		Run  struct {
 			Status        string `json:"status"`
 			Role          string `json:"role"`
 			Provider      string `json:"provider"`
@@ -52,7 +54,7 @@ func FormatDetails(data []byte) string {
 		{"role", run.Role},
 		{"provider", run.Provider},
 		{"model", cmp.Or(run.ResolvedModel, run.Model)},
-		{"plan_id", run.PlanID},
+		{"idea_crc32", details.Tag}, {"idea_crc32s", strings.Join(details.Tags, ",")}, {"plan_id", run.PlanID},
 	} {
 		if field.value != "" {
 			fields = append(fields, detailField(field.key, field.value))

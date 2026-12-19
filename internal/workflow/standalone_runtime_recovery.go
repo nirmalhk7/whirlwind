@@ -27,6 +27,8 @@ func (e *Engine) reconcileStandaloneRuntimes(ctx context.Context) error {
 	return nil
 }
 
+var errRuntimeCleanup = errors.New("standalone cleanup pending")
+
 func reconcileStandaloneRuntime(ctx context.Context, root string, locator execution.StandaloneRuntimeLocator) error {
 	profile, err := execution.StandaloneRuntimeProfile(root, locator)
 	if err != nil {
@@ -40,7 +42,7 @@ func reconcileStandaloneRuntime(ctx context.Context, root string, locator execut
 		return err
 	}
 	if err := execution.ReconcileRuntime(ctx, profile); err != nil {
-		return fmt.Errorf("reconcile standalone runtime %s before replacement: %w", locator.ExecutionID, err)
+		return fmt.Errorf("reconcile standalone runtime %s before replacement: %w: %w", locator.ExecutionID, errRuntimeCleanup, err)
 	}
 	return finishStandaloneRecovery(root, locator)
 }

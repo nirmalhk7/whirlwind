@@ -35,6 +35,10 @@ func putResource(ctx context.Context, tx *sql.Tx, kind, id string, v any, expect
 			return err
 		}
 	}
+	data, err = tagResource(ctx, tx, kind, id, data)
+	if err != nil {
+		return err
+	}
 	if err = writeResource(ctx, tx, Change{kind, id, v, expected}, data); err != nil {
 		return err
 	}

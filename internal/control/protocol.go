@@ -8,6 +8,7 @@ import (
 // Request is the bounded local supervisor protocol. Operation is a named
 // command, never an HTTP path or arbitrary method dispatch.
 type Request struct {
+	IdeaCRC32       string          `json:"-"`
 	RequestID       string          `json:"request_id"`
 	Operation       string          `json:"operation"`
 	ProjectID       string          `json:"project_id,omitempty"`

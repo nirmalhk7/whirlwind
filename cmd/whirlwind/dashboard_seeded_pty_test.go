@@ -57,6 +57,9 @@ func TestSeededHumanWorkflowThroughPTY(t *testing.T) {
 	w := workflow.New(s, nil, data)
 	w.PlansRoot = filepath.Join(data, "plans")
 	hash := seedTerminalWorkflow(t, s, w, data)
+	mustSeedTerminal(t, s.Put(t.Context(), "operations", "fixture-project-setup", model.Operation{
+		Kind: "project_setup", Subject: fixtureProject, Stage: "complete",
+	}, 0))
 	mustSeedTerminal(t, s.Put(t.Context(), "verification", "oversized-check", map[string]string{
 		"output": strings.Repeat("result", 100_000),
 	}, 0))
@@ -304,7 +307,8 @@ func seedTerminalWorkflow(t *testing.T, s *store.Store, w *workflow.Engine, data
 
 	paused := model.ExecutionPlan{ID: fixturePausedPlan, ProjectID: project.ID, Mode: model.AgenticMode,
 		Stage: "paused", ResumeStage: "coding", PlanVersion: 2, Issue: model.Issue{Title: "Await fixture clarification"},
-		Wait: &model.ExecutionPlanWait{Kind: "human_decision", AttemptID: fixtureAttempt, ResumeStage: "coding", PlanVersion: 2}}
+		Error: "agent lifecycle hook blocked completion: sandbox post_coding hook failed: tests (npm test) in /tmp/worktree: exit status 1\n\x1b[31mFAIL\x1b[0m src/__tests__/seoPages.test.ts (7.364 s)\n  ● page SEO contracts › gives every shared route its own branded preview and route-specific copy\n    TypeError: Cannot read properties of undefined (reading 'title')",
+		Wait:  &model.ExecutionPlanWait{Kind: "human_decision", AttemptID: fixtureAttempt, ResumeStage: "coding", PlanVersion: 2}}
 	save("execution_plans", paused.ID, paused)
 	save("sessions", fixtureAttempt, model.Attempt{AttemptID: fixtureAttempt, Task: paused.ID, ProjectID: project.ID,
 		Role: "code", PlanVersion: paused.PlanVersion, Finished: true, Status: "awaiting_human",

@@ -62,7 +62,7 @@ func TestInboxPrefixesSavedTimestampsForEveryMessageKind(t *testing.T) {
 		"questions":       {record("q", model.QuestionSet{ID: "q", TaskID: "task", AttemptID: "attempt"})},
 		"inbox":           {notice, legacy},
 	})
-	for i, want := range []string{"2026-11-09 14:20 · proposed · ID · Timestamped idea", "2026-11-09 14:20 · question · CD · Agent clarification awaits answer: q", "2026-11-09 13:10 · unknown · RE · Recorded sender"} {
+	for i, want := range []string{"11/09 14:20 · [::b]draft[-::-] · ID · Timestamped idea", "11/09 14:20 · CD · Agent clarification awaits answer: q", "11/09 13:10 · RE · Recorded sender"} {
 		got, _ := d.inbox.GetItemText(i)
 		if got != want {
 			t.Errorf("Inbox item %d: %q, want %q", i, got, want)

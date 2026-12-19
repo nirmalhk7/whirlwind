@@ -1,11 +1,13 @@
 package workflow
 
 import (
+	"context"
 	"sort"
 	"strings"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/model"
+	"whirlwind/internal/policy"
 )
 
 const ideationRepositoryContextLimit = 24000
@@ -15,6 +17,7 @@ type ideationRepositoryContext struct {
 	IndexedPathsComplete   bool                       `json:"indexed_paths_complete"`
 	Sources                []ideationRepositorySource `json:"sources"`
 	SourceCoverageComplete bool                       `json:"source_coverage_complete"`
+	Commits                []ideationRepositoryCommit `json:"relevant_commits,omitempty"`
 }
 
 func ideationRepositoryIndexJSON(changed []map[string]any) string {
@@ -49,10 +52,64 @@ type ideationRepositorySource struct {
 	Complete bool   `json:"complete"`
 }
 
+type ideationRepositoryCommit struct {
+	Revision string `json:"revision"`
+	Change   string `json:"change,omitempty"`
+}
+
 func buildIdeationRepositoryContext(snapshot *discoverySnapshot, index ctxengine.Index, budget int) ideationRepositoryContext {
+	return buildIdeationRepositoryContextAt(context.Background(), snapshot.repositoryPath, snapshot, index, budget)
+}
+
+func buildIdeationRepositoryContextAt(ctx context.Context, repository string, snapshot *discoverySnapshot, index ctxengine.Index, budget int) ideationRepositoryContext {
+	budget = min(max(budget, 0), ideationRepositoryContextLimit)
+	base := buildIdeationRepositoryBaseContext(snapshot, index, budget)
+	if len(base.Sources) == 0 || repository == "" || snapshot.Commit == "" {
+		snapshot.implementationContext = base
+		return base
+	}
+	paths := make([]string, 0, len(base.Sources))
+	for _, source := range base.Sources {
+		if source.Revision == snapshot.Commit && ctxengine.IsSourcePath(source.Path) && !implementationTestPath(source.Path) {
+			paths = append(paths, source.Path)
+		}
+	}
+	if len(paths) == 0 {
+		snapshot.implementationContext = base
+		return base
+	}
+	changes, err := policy.RelevantIdeationChanges(ctx, repository, snapshot.Commit, paths, ideationRepositoryHistoryLimit)
+	if err != nil || len(changes) == 0 {
+		// History is optional. A shallow repository or history read failure must
+		// not reduce the complete current source already available to the model.
+		snapshot.implementationContext = base
+		return base
+	}
+	base.Commits = ideationChangesToContext(changes)
+	for len(jsonText(base)) > budget && len(base.Commits) > 0 {
+		base.Commits = base.Commits[:len(base.Commits)-1]
+	}
+	snapshot.implementationContext = base
+	return base
+}
+
+const ideationRepositoryHistoryLimit = 4096
+
+func ideationChangesToContext(changes []policy.IdeationChange) []ideationRepositoryCommit {
+	commits := make([]ideationRepositoryCommit, 0, len(changes))
+	for _, change := range changes {
+		commits = append(commits, ideationRepositoryCommit{Revision: change.Revision, Change: change.Change})
+	}
+	return commits
+}
+
+func buildIdeationRepositoryBaseContext(snapshot *discoverySnapshot, index ctxengine.Index, budget int) ideationRepositoryContext {
 	context := ideationRepositoryContext{IndexedPathsComplete: true, SourceCoverageComplete: true}
 	if budget > ideationRepositoryContextLimit {
 		budget = ideationRepositoryContextLimit
+	}
+	if budget < 0 {
+		budget = 0
 	}
 	paths := ideationRepositorySourceOrder(*snapshot, index)
 	for _, path := range paths {

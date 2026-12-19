@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"whirlwind/internal/github"
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
+	"whirlwind/internal/store"
 )
 
 func TestRepairFitsApprovedMarkdownWithoutDuplicatingPlanFields(t *testing.T) {
@@ -99,6 +101,70 @@ func TestRepairStaleEvidenceUsesSeparateSessionAndRequiresNewCheck(t *testing.T)
 	}
 	if input.Purpose != "repair_tdd_evidence" || !strings.Contains(input.Prompt, "record red and green in this attempt") || !strings.Contains(input.Prompt, "restore each from git show HEAD:<path>") {
 		t.Fatalf("stale evidence reused the ordinary repair session or its prior results: purpose=%q", input.Purpose)
+	}
+	if !strings.Contains(input.Prompt, "Committed check IDs: [\"test\"]") {
+		t.Fatalf("dedicated evidence replay did not name approved check IDs: %s", input.Prompt)
+	}
+}
+
+func TestDedicatedTDDEvidenceReplayWithoutEvidencePausesBeforeReview(t *testing.T) {
+	e, task, repo := testEngine(t)
+	ctx := t.Context()
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	task.Stage, task.Worktree = "repair", repo
+	task.Base = submissionGit(t, repo, "rev-parse", "HEAD")
+	task.Plan = &model.PlanSpecification{
+		Specification: "Approved change requires a test-first regression.",
+		Units:         []model.Unit{{ID: "main", AllowedPaths: []string{resultFile}}},
+	}
+	task.PlanDocument = &model.PlanDocument{ApprovedHash: localPlanHash(task.Plan.Specification)}
+	task.Error = errMissingTDDEvidence.Error() + " for result.go; rerun its test-first regression through run_check"
+	task.ChecksPassed = false
+	record, err := e.Store.Get(ctx, "execution_plans", task.ID)
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "execution_plans", task.ID, task, record.Version))
+	record, err = e.Store.Get(ctx, "execution_plans", task.ID)
+	requireWorkflowSuccess(t, err)
+	step := taskStep{Engine: e, ctx: ctx, task: task, project: project, record: record}
+	var calls int
+	e.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, hooks provider.Hooks) (provider.Output, error) {
+			calls++
+			out, err := (fakeAgent{9}).Run(ctx, input, hooks)
+			if err == nil && input.Role == "code" {
+				err = os.WriteFile(filepath.Join(input.CWD, "result.go"), []byte("package result\nconst Value = true\n"), 0600)
+			}
+			return out, err
+		})
+	}
+	finished, err := step.repair()
+	if err == nil {
+		t.Fatal("dedicated evidence replay advanced without new TDD evidence")
+	}
+	if !finished {
+		t.Fatalf("blocked evidence repair remained in the automatic repair loop: %v", err)
+	}
+	if persistErr := step.finishStep(err, nil); persistErr != nil {
+		t.Fatalf("pause the blocked evidence replay: %v", persistErr)
+	}
+	savedRecord, err := e.Store.Get(ctx, "execution_plans", task.ID)
+	requireWorkflowSuccess(t, err)
+	saved, err := store.Decode[model.ExecutionPlan](savedRecord)
+	requireWorkflowSuccess(t, err)
+	if saved.Stage != "paused" || saved.ResumeStage != "repair" || saved.ChecksPassed || saved.ReviewID != "" {
+		t.Fatalf("missing TDD evidence did not pause before review: stage=%q resume=%q passed=%v review=%q", saved.Stage, saved.ResumeStage, saved.ChecksPassed, saved.ReviewID)
+	}
+	if !strings.Contains(saved.Error, "Committed check IDs: [\"test\"]") {
+		t.Fatalf("pause error omitted approved check IDs: %s", saved.Error)
+	}
+	if calls != 1 {
+		t.Fatalf("missing evidence triggered an automatic replay loop: coding calls=%d", calls)
+	}
+	committed, err := github.Run(ctx, repo, "git", "show", "HEAD:result.go")
+	requireWorkflowSuccess(t, err)
+	if committed != "package result\nconst Value = true\n" {
+		t.Fatalf("blocked candidate commit was not preserved: %q", committed)
 	}
 }
 

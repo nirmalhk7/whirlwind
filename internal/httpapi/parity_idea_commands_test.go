@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -78,14 +79,20 @@ func TestParityArchivedIdeaReconsiderationPreservesFiveStateHistory(t *testing.T
 		t.Fatal("request prematurely bypassed generation/novelty", err)
 	}
 	requireAPISuccess(t, s.Store.Put(ctx, "operations", "later", model.Operation{Kind: "ideation", Subject: "p", Stage: "running"}, 0))
+	lease, err := s.Store.Claim(ctx, "generation:p", "reconsideration-test", time.Minute)
+	requireAPISuccess(t, err)
+	ctx = store.WithLeaseFence(ctx, "generation:p", lease)
 	id, _, err := s.Store.ReserveIdeaCandidate(ctx, "later", "expand")
 	requireAPISuccess(t, err)
 	next := idea
 	next.ID, next.RunID, next.PredecessorID, next.RevisitReason = id, "later", idea.ID, requests[0].Reason
 	next.ArchivedAt, next.ArchiveReason = "", ""
-	if err := s.Store.CompleteIdeaCandidate(ctx, id, &next, ""); err != nil {
-		t.Fatalf("authorized linked draft could not publish: %v", err)
-	}
+	requireReconsiderationCandidatePublication(t, s, ctx, id, next, false)
+	id, _, err = s.Store.ReserveIdeaCandidate(ctx, "later", "expand")
+	requireAPISuccess(t, err)
+	next.ID = id
+	next.Why = "Auditors need a monthly ledger export"
+	requireReconsiderationCandidatePublication(t, s, ctx, id, next, true)
 	nextRecord, err := s.Store.Get(ctx, "ideas", id)
 	requireAPISuccess(t, err)
 	linked, _ := store.Decode[model.Idea](nextRecord)
@@ -97,6 +104,22 @@ func TestParityArchivedIdeaReconsiderationPreservesFiveStateHistory(t *testing.T
 	}
 	assertOriginalIdeaUnchanged(t, ctx, s.Store, idea.ID, savedRecord.Data)
 
+}
+
+func requireReconsiderationCandidatePublication(t *testing.T, s *Server, ctx context.Context, id string, draft model.Idea, expected bool) {
+	t.Helper()
+	candidate := model.Direction{
+		ID: id, ProjectID: draft.ProjectID, Category: draft.Direction, Title: draft.Title,
+		IdeaFields: &model.IdeaDraft{What: draft.What, Why: draft.Why, Where: draft.Where, HowItHelps: draft.HowItHelps},
+		Problem:    draft.Why, Mechanism: draft.Mechanism, Components: draft.Components,
+		Description: draft.HowItHelps, PredecessorID: draft.PredecessorID, RevisitReason: draft.RevisitReason,
+	}
+	requireAPISuccess(t, s.Store.RecordGeneratedIdeaCandidates(ctx, map[string]model.Direction{id: candidate}))
+	requireAPISuccess(t, s.Store.RecordLocalIdeaSimilarity(ctx, id, 0, ""))
+	published, err := s.Store.PublishIdeaCandidate(ctx, id, draft)
+	if err != nil || published != expected {
+		t.Fatalf("candidate publication: expected %v, got %v: %v", expected, published, err)
+	}
 }
 
 func assertOriginalIdeaUnchanged(t *testing.T, ctx context.Context, database *store.Store, id string, data []byte) {

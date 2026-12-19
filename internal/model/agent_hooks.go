@@ -9,6 +9,9 @@ import (
 func ValidateChecks(checks []Check) error {
 	names := map[string]bool{}
 	for _, c := range checks {
+		if err := c.ValidatePlaywright(); err != nil {
+			return err
+		}
 		if !slices.Contains([]string{"", "verify", "autofix"}, c.Mode) {
 			return errors.New("verification command mode must be verify or autofix")
 		}
@@ -54,6 +57,9 @@ func resolveHookChecks(configured []Check) ([]Check, error) {
 	}
 	byName := make(map[string]Check, len(configured))
 	for _, check := range configured {
+		if check.Playwright {
+			return nil, fmt.Errorf("Playwright check %q must run in the project verifier", check.Name)
+		}
 		if check.Mode == "autofix" {
 			return nil, fmt.Errorf("mutating check %q cannot run as an agent hook", check.Name)
 		}

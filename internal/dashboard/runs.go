@@ -83,6 +83,10 @@ func (d *Dashboard) appendAttemptRuns(rows []runRow) ([]runRow, error) {
 		if !visibleRunStatus(attempt.Status) || agentRoleLabel(attempt.Role) == "" {
 			continue
 		}
+		if attempt.IdeaCRC32 == "" {
+			_, plan, _ := d.planRecord(attempt.Task)
+			attempt.IdeaCRC32 = model.IdeaCRC32(plan.IdeaID)
+		}
 		projectID := attempt.ProjectID
 		if projectID == "" {
 			_, task, ok := d.planRecord(attempt.Task)
@@ -150,6 +154,12 @@ func runRowText(row runRow) (string, string) {
 		return agentRoleLabel("ideate") + " · " + runStatusLabel(ideationRunStatus(*row.operation)), details
 	}
 	attempt := row.attempt
+	if attempt.IdeaCRC32 != "" {
+		details = attempt.IdeaCRC32 + " · " + details
+	}
+	for _, tag := range attempt.IdeaCRC32s {
+		details = tag + " · " + details
+	}
 	name := attempt.ProviderName
 	if name == "" {
 		name = attempt.Provider

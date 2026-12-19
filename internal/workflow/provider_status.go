@@ -3,12 +3,12 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
 )
@@ -148,9 +148,10 @@ func (e *Engine) runProviderStatusCheck(parent context.Context, p model.Provider
 		return status
 	}
 	defer e.release(capacity.ID)
-	workspace, err := os.MkdirTemp("", "whirlwind-status-")
+	temporary, err := process.NewTemporary("whirlwind-status-")
 	if err == nil {
-		defer func() { _ = os.RemoveAll(workspace) }()
+		workspace := temporary.Path
+		defer temporary.Remove()
 		status.Detail, err = provider.CheckConnectionWithSupervisorDir(ctx, p, workspace, filepath.Join(e.Root, "supervisor", "standalone"))
 	}
 	if err != nil {

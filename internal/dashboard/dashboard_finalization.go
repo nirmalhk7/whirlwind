@@ -128,6 +128,9 @@ func finalizationReportText(report control.FinalizationReport) string {
 		Report   model.Adherence                 `json:"computed_adherence"`
 	}{Approval: model.LocalFinalizationApproval{PlanVersion: report.Task.PlanVersion, ApprovedPlanHash: report.ApprovedPlanHash, ReviewedCommit: report.Task.ReviewedCommit, ReviewID: report.Task.ReviewID, VerificationID: report.Task.VerificationID, PolicyHash: report.PolicyHash}, Review: report.Review, Report: report.Adherence}, "", "  ")
 	var view strings.Builder
+	if report.Task.IdeaID != "" {
+		fmt.Fprintf(&view, "Idea CRC32: %s\n", model.IdeaCRC32(report.Task.IdeaID))
+	}
 	fmt.Fprintf(&view, "Approve local finalization only. No pull request or branch push.\nComputed adherence: %g%%\nUnmet requirement IDs:\n", report.Adherence.Score)
 	unmet := 0
 	for _, result := range report.Adherence.Results {

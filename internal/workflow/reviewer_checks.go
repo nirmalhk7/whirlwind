@@ -111,11 +111,12 @@ func (a *agentAttempt) executeReviewerCheck(ctx context.Context, id string, chec
 		}
 		return a.persistReviewerResult(ctx, reviewerResultEvidence{id: id, current: current, head: head, effective: profile, result: result})
 	}
-	scratch, err := os.MkdirTemp("", "whirlwind-review-check-")
+	temporary, err := process.NewTemporary("whirlwind-review-check-")
 	if err != nil {
 		return provider.CheckResult{}, err
 	}
-	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(scratch)) }()
+	defer func() { resultErr = errors.Join(resultErr, temporary.Remove()) }()
+	scratch := temporary.Path
 	snapshot := filepath.Join(scratch, "source")
 	if err = os.Mkdir(snapshot, 0700); err != nil {
 		return provider.CheckResult{}, err

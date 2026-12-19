@@ -67,6 +67,7 @@ func observeMetadataFixtureExit(t *testing.T, p model.Provider, operation string
 	// root. Observe that marker from the host without granting workspace writes.
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
+	t.Setenv("WHIRLWIND_PROCESS_REGISTRY", tmp)
 	t.Setenv("WHIRLWIND_EXECUTION_LAUNCHER", "")
 	cwd, registry := t.TempDir(), t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -77,7 +78,7 @@ func observeMetadataFixtureExit(t *testing.T, p model.Provider, operation string
 		result <- metadataProbeFailure(ctx, p, cwd, registry, operation)
 	}()
 	defer func() { cancel(); <-done }()
-	marker := filepath.Join(tmp, "whirlwind-nono-state-*", "tmp", metadataReadyMarker)
+	registration := filepath.Join(tmp, "temporary", "ww-run-*.active")
 	phase := "wait for fixture to receive initialize"
 	deadline := time.NewTimer(time.Minute)
 	defer deadline.Stop()
@@ -97,7 +98,15 @@ func observeMetadataFixtureExit(t *testing.T, p model.Provider, operation string
 			if initialized {
 				continue
 			}
-			matches, err := filepath.Glob(marker)
+			roots, err := filepath.Glob(registration)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(roots) != 1 {
+				continue
+			}
+			root := strings.TrimSuffix(filepath.Base(roots[0]), ".active")
+			matches, err := filepath.Glob(filepath.Join("/private/tmp", root, "whirlwind-nono-state-*", "tmp", metadataReadyMarker))
 			if err != nil {
 				t.Fatal(err)
 			}

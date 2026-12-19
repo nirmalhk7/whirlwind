@@ -20,10 +20,14 @@ func (s *providerSession) checkTools() []any {
 	if s.hasFinalizationTool() {
 		return []any{s.finalizationTool()}
 	}
-	if !s.hasCheckTool() {
-		return nil
+	var tools []any
+	if s.hasCheckTool() {
+		tools = append(tools, map[string]any{"type": "function", "name": "run_check", "description": "Run one committed check ID in an isolated snapshot; accepts no command, path, or shell text.", "inputSchema": checkSchema()})
 	}
-	return []any{map[string]any{"type": "function", "name": "run_check", "description": "Run one committed check ID in an isolated snapshot; accepts no command, path, or shell text.", "inputSchema": checkSchema()}}
+	if s.hasBrowserPreview() {
+		tools = append(tools, browserPreviewTool())
+	}
+	return tools
 }
 
 func (s *providerSession) runCheckTool(ctx context.Context, raw json.RawMessage) (CheckResult, error) {

@@ -318,3 +318,11 @@ func TestRunsShowsOnlySupportedRunTypes(t *testing.T) {
 		t.Fatalf("Runs omitted types: %v", known)
 	}
 }
+
+func TestSuccessfulEmptyIdeationDetails(t *testing.T) {
+	run := ideationRunView{Operation: model.Operation{Kind: "ideation", Stage: "complete"}}
+	details := ideationRunDetails("empty", run)
+	if !strings.Contains(details, "Ideas saved: 0 of 4") || strings.Contains(details, "Run error") {
+		t.Fatal(details)
+	}
+}

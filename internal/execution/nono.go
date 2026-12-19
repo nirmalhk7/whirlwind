@@ -67,16 +67,22 @@ func ReconcileRuntime(ctx context.Context, profile Profile) error {
 		return ReconcileOpenShellRuntime(ctx, profile)
 	}
 	lifecycle, exists, err := ReadRuntimeLifecycle(profile)
-	if err != nil || !exists {
+	if err != nil {
 		return errors.Join(ErrIsolationUnverified, err)
 	}
-	if lifecycle.SandboxPhase == "Stopped" && lifecycle.SandboxHealth == "stopped" {
+	if !exists {
+		return fmt.Errorf("%w: missing lifecycle proof for %s", ErrIsolationUnverified, profile.ExecutionID)
+	}
+	if lifecycle.SandboxPhase == "Stopped" && lifecycle.SandboxHealth == "stopped" && lifecycle.ActiveProcesses == 0 {
 		return nil
 	}
 	registry := os.Getenv("WHIRLWIND_PROCESS_REGISTRY")
 	report, err := process.Inspect(registry)
-	if err != nil || !report.Clean {
+	if err != nil {
 		return errors.Join(ErrIsolationUnverified, err)
+	}
+	if !report.Clean {
+		return fmt.Errorf("%w: process registry has %d registrations and %d live processes", ErrIsolationUnverified, report.Registrations, len(report.Processes))
 	}
 	lifecycle.SandboxID = "nono-" + profile.ExecutionLabelValue
 	lifecycle.SandboxPhase = "Stopped"

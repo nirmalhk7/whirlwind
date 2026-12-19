@@ -27,6 +27,7 @@ type capabilityManifest struct {
 	Runtime              capabilityRuntime      `json:"runtime"`
 	Network              capabilityNetwork      `json:"network"`
 	CommittedCheckIDs    []string               `json:"committed_check_ids,omitempty"`
+	BrowserPreview       bool                   `json:"browser_preview,omitempty"`
 	Integrations         capabilityIntegrations `json:"integrations"`
 }
 
@@ -88,6 +89,7 @@ func (a *agentAttempt) saveCapabilityManifest() error {
 			AllowedDomains: append([]string{}, profile.Domains...), CredentialRouteCount: len(profile.Credentials),
 		},
 		CommittedCheckIDs: capabilityCheckIDs(a.project.Policy),
+		BrowserPreview:    a.browserPreview != nil,
 		Integrations:      a.capabilityIntegrations(),
 	}
 	data, err := json.Marshal(manifest)

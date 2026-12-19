@@ -241,9 +241,21 @@ func (r *RPC) Call(ctx context.Context, method string, params any, out any) erro
 	}
 }
 
-// Close cancels the provider, closes its input, and waits for reader cleanup exactly once.
+// Close lets the provider finish on EOF. Parent cancellation still terminates it immediately.
 func (r *RPC) Close() error {
-	r.once.Do(func() { r.cancel(); _ = r.input.Close(); <-r.done })
+	r.once.Do(func() {
+		_ = r.input.Close()
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-r.done:
+			return
+		case <-timer.C:
+			r.cancel()
+		case <-r.ctx.Done():
+		}
+		<-r.done
+	})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.cleanupErr

@@ -15,6 +15,8 @@ import (
 
 const repairTDDEvidencePurpose = "repair_tdd_evidence"
 
+var errRepairTDDEvidence = errors.New("dedicated TDD evidence replay did not produce current evidence")
+
 func (step *taskStep) repair() (bool, error) {
 	project, err := repairProject(step.project, step.task.Plan)
 	if err != nil {
@@ -54,6 +56,9 @@ func (step *taskStep) repair() (bool, error) {
 	if step.task.HostCheckFailures > 0 && blocker != "" {
 		prompt = qltyRepairPrompt(errors.New(blocker))
 	}
+	if purpose == repairTDDEvidencePurpose {
+		prompt += step.repairEvidenceCheckIDs()
+	}
 	out, runErr := step.agent(step.ctx, project, step.task, provider.Input{Role: "code", Purpose: purpose, CWD: step.task.Worktree, Prompt: prompt})
 	if runErr != nil {
 		return true, runErr
@@ -63,10 +68,19 @@ func (step *taskStep) repair() (bool, error) {
 	if err = step.commit(step.ctx, project, step.task.Worktree, "Address review findings"); err != nil {
 		return true, err
 	}
+	if purpose == repairTDDEvidencePurpose {
+		if err = step.requireTDDEvidence(step.ctx, step.task); err != nil {
+			return true, fmt.Errorf("%w: %w; Committed check IDs: %s", errRepairTDDEvidence, err, jsonText(capabilityCheckIDs(step.project.Policy)))
+		}
+	}
 	if err = step.verifyRepair(); err != nil {
 		return true, err
 	}
 	return false, nil
+}
+
+func (step *taskStep) repairEvidenceCheckIDs() string {
+	return "\nUse run_check with {\"check_id\":\"exact ID\"}. Committed check IDs: " + jsonText(capabilityCheckIDs(step.project.Policy))
 }
 
 func (step *taskStep) repairReplayPaths() (string, error) {

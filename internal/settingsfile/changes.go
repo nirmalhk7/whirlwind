@@ -16,18 +16,19 @@ type configurationChanges struct {
 	values               []store.Change
 	checkoutIDs          map[string]string
 	registeredByCheckout map[string][]checkoutRegistration
+	projectCodingSkills  map[string]map[string]string
 }
 
 func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]store.Change, error) {
 	c := &configurationChanges{source: s, ctx: ctx, values: []store.Change{}}
-	if err := c.settingsValues(doc); err != nil {
-		return nil, err
-	}
 	if err := c.providerValues(doc); err != nil {
 		return nil, err
 	}
 	policies := doc.approvedPolicies()
 	if err := c.projectValues(doc, policies); err != nil {
+		return nil, err
+	}
+	if err := c.settingsValues(doc); err != nil {
 		return nil, err
 	}
 	if err := c.projectPolicyValues(policies); err != nil {
@@ -40,7 +41,9 @@ func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]stor
 }
 
 func (c *configurationChanges) settingsValues(doc Document) error {
-	if err := c.appendValue("settings", "global", doc.Workers); err != nil {
+	workers := doc.Workers
+	workers.ProjectCodingSkills = c.projectCodingSkills
+	if err := c.appendValue("settings", "global", workers); err != nil {
 		return err
 	}
 	state := model.WorkflowConfig{ActiveMode: model.EffectiveMode(c.source.activeMode), ConfiguredMode: model.EffectiveMode(doc.Mode), RestartRequired: model.EffectiveMode(c.source.activeMode) != model.EffectiveMode(doc.Mode), Integrations: doc.Integrations, AgentHooks: doc.AgentHooks}

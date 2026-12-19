@@ -19,6 +19,12 @@ func (a *agentRun) prepareExecutionProfile(chosen model.Provider) error {
 	if err != nil {
 		return fmt.Errorf("sandbox setup required: %w", err)
 	}
+	if a.input.Role == "code" {
+		policy, err = a.codingExecutionPolicy(policy)
+		if err != nil {
+			return err
+		}
+	}
 	profile, err := execution.ForProvider(a.input.CWD, a.input.ReadOnly, a.project.PolicyHash, policy, effective.Command)
 	if err != nil {
 		return fmt.Errorf("sandbox setup required: %w", err)
@@ -50,6 +56,33 @@ func (a *agentRun) prepareExecutionProfile(chosen model.Provider) error {
 	}
 	a.input.Execution = &profile
 	return nil
+}
+
+func (a *agentRun) codingExecutionPolicy(policy *model.SandboxPolicy) (*model.SandboxPolicy, error) {
+	settings := a.settings(a.ctx)
+	a.codingSkillPrompt = ""
+	a.browserPreview = nil
+	a.browserNpmBundle = ""
+	if settings.Playwright != nil && len(settings.Playwright.Previews[a.project.Path]) > 0 && !a.input.ReadOnly && a.input.Purpose != "provider_test" {
+		a.browserPreview = settings.Playwright
+		a.browserNpmBundle = settings.NpmDependencies[a.project.Path]
+	}
+	if a.input.ReadOnly || a.input.Purpose == "provider_test" {
+		return policy, nil
+	}
+	skills, prompt, err := codingSkills(settings.CodingSkills, settings.ProjectCodingSkills[a.project.Path], a.input.CWD)
+	if err != nil {
+		return nil, fmt.Errorf("configure Coding skills: %w", err)
+	}
+	a.codingSkillPrompt = prompt
+	if len(skills) == 0 {
+		return policy, nil
+	}
+	if policy == nil {
+		policy = &model.SandboxPolicy{}
+	}
+	policy.ReadRoots = append(policy.ReadRoots, skills...)
+	return policy, nil
 }
 
 func configurePlannerProfile(profile *execution.Profile, input provider.Input) error {

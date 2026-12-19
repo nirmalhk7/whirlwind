@@ -35,7 +35,18 @@ permissions, worktrees, and recovery counters survive closing the terminal.
 Five roles: Ideation, Planner, Coding, Reviewer, and Finalizer. Independent YAML
 queues select ACP providers, models, and supported thinking settings. Bundled
 Claude, Codex, and Cursor profiles require compatible installed, authorized
-runtimes. Every agent runs inside NVIDIA OpenShell in its own Git worktree.
+runtimes. Native agents run inside nono 0.81.0 in isolated Git worktrees on macOS.
+Linux supports terminal inspection and explicitly configured offline Docker
+verification. Native Linux execution is not currently advertised. OpenShell is
+retained for legacy recovery.
+
+New ideas must pass repository evidence and exact duplicate checks.
+Without MiniLM, Whirlwind skips cosine comparison. After `whirlwind setup`
+installs `all-MiniLM-L6-v2`, Whirlwind compares each candidate against this project's
+history and earlier accepted candidates in the same batch. A cosine score of
+0.75 or higher blocks the idea across all directions and statuses. Explicit
+reconsideration keeps the same threshold. If the installed model cannot run, Whirlwind
+withholds the candidate.
 
 Direction selection and plan approval are separate human decisions. Approval
 freezes the specification and requirement IDs. Coding and review repeat until the
@@ -52,6 +63,19 @@ Each attempt has a fixed 300-second deadline. Persisted recovery allows three
 restarts after the initial launch, then the same role's next configured choice.
 Old writers and interrupted effects must be reconciled before replacement work.
 Missing credentials, unknown ownership, and unavailable enforcement fail closed.
+
+Coding skills combine explicitly configured shared and project-only directories.
+Only Coding receives their read-only grants. Skill instructions cannot change
+permissions or approvals. Optional browser previews inspect a fresh disposable
+snapshot of dirty Coding files. Approved Playwright checks remain trusted,
+fresh verification gates. Preview success cannot replace them.
+
+Optional memory remains project- and role-scoped advisory data. Recall includes
+at most five complete lessons and 2,048 UTF-8 bytes, including provenance and
+heading, inside the existing context allowance. Changed or missing recorded
+attempt, plan, or verification evidence makes a fingerprinted lesson ineligible.
+Legacy records without fingerprints retain weaker provenance. No measured token
+savings or independent lesson-quality guarantee follows from bounded recall.
 
 ## Brand Commitments
 

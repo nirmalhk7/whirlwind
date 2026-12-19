@@ -37,6 +37,8 @@ func newProjectMemoryLaunchFixture(t *testing.T) projectMemoryLaunchFixture {
 	root := t.TempDir()
 	repoRoot, err := filepath.Abs("../..")
 	mustSeedTerminal(t, err)
+	moduleCache, err := exec.Command("go", "env", "GOMODCACHE").Output()
+	mustSeedTerminal(t, err)
 	state, target, home := filepath.Join(root, "state"), filepath.Join(root, "target"), filepath.Join(root, "home")
 	for _, dir := range []string{state, target, home} {
 		mustSeedTerminal(t, os.Mkdir(dir, 0700))
@@ -69,7 +71,7 @@ func newProjectMemoryLaunchFixture(t *testing.T) projectMemoryLaunchFixture {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, filepath.Join(repoRoot, "bin", "whirlwind"), args...)
 		cmd.Dir = repoRoot
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "WHIRLWIND_ROOT=" + repoRoot, "WHIRLWIND_DATA_DIR=" + state, "WHIRLWIND_SETTINGS_FILE=" + settings}
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GOMODCACHE=" + strings.TrimSpace(string(moduleCache)), "WHIRLWIND_ROOT=" + repoRoot, "WHIRLWIND_DATA_DIR=" + state, "WHIRLWIND_SETTINGS_FILE=" + settings}
 		for _, key := range []string{"GOCACHE", "GOMODCACHE", "GOFLAGS"} {
 			if value := os.Getenv(key); value != "" {
 				cmd.Env = append(cmd.Env, key+"="+value)
@@ -137,7 +139,7 @@ func (f projectMemoryLaunchFixture) verifyMemoryCommands(t *testing.T) {
 	mustSeedTerminal(t, db.Put(ctx, "sessions", attemptID, source, 0))
 	note := "Keep the generated fixture in a temporary directory."
 	launcher("memory", "remember", id, "code", attemptID, note)
-	requireMemoryLesson(t, list("code"), model.RoleLesson{Note: note, PlanID: planID, PlanVersion: 4, SourcePolicy: fields[2], SourceCommit: commit})
+	requireMemoryLesson(t, list("code"), model.RoleLesson{Note: note, PlanID: planID, PlanVersion: 4, SourcePolicy: fields[2], SourceCommit: commit, SourceVerificationID: verificationID})
 	const correction = "Remove generated fixtures after each test."
 	launcher("memory", "propose", id, "code", attemptID, correction)
 	before := list("code")
@@ -234,6 +236,13 @@ func requireMemoryLesson(t *testing.T, view workflow.ProjectMemoryView, want mod
 	}
 	got := view.Lessons[0]
 	want.AttemptID, want.RecordedAt = got.AttemptID, got.RecordedAt
+	want.SourceAttemptEvidence, want.SourcePlanEvidence = got.SourceAttemptEvidence, got.SourcePlanEvidence
+	if !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(got.SourceAttemptEvidence) || !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(got.SourcePlanEvidence) {
+		t.Fatalf("lesson source evidence is not SHA256 fingerprint data: attempt=%q plan=%q", got.SourceAttemptEvidence, got.SourcePlanEvidence)
+	}
+	if got.SourceVerificationEvidence != "" {
+		t.Fatalf("missing verification record unexpectedly produced a fingerprint: %q", got.SourceVerificationEvidence)
+	}
 	if got != want {
 		t.Fatalf("wrong source provenance: %+v", got)
 	}

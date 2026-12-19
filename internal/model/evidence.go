@@ -4,6 +4,7 @@ import "encoding/json"
 
 // Evidence payloads live outside resource snapshots so SSE never duplicates content.
 type Artifact struct {
+	IdeaCRC32   string `json:"idea_crc32,omitempty"`
 	OwnerKind   string `json:"owner_kind"`
 	ID          string `json:"id"`
 	AttemptID   string `json:"attempt_id"`
@@ -104,6 +105,8 @@ const AttemptAwaitingPlanPublication = "awaiting_plan_publication"
 
 // Attempt preserves additive session fields while distinguishing reported runtime metadata from configured input.
 type Attempt struct {
+	IdeaCRC32             string          `json:"idea_crc32,omitempty"`
+	IdeaCRC32s            []string        `json:"idea_crc32s,omitempty"`
 	IdeaID                string          `json:"idea_id,omitempty"`
 	ExecutionID           string          `json:"execution_id,omitempty"`
 	SandboxName           string          `json:"sandbox_name,omitempty"`

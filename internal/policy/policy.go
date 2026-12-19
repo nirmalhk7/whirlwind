@@ -126,6 +126,9 @@ func validateRiskRule(r model.RiskRule) error {
 		return errors.New("risk selector required")
 	}
 	for _, c := range r.Checks {
+		if err := c.ValidatePlaywright(); err != nil {
+			return err
+		}
 		if !slices.Contains([]string{"", "verify", "autofix"}, c.Mode) {
 			return errors.New("verification command mode must be verify or autofix")
 		}

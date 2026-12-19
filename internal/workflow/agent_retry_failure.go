@@ -22,6 +22,10 @@ func (a *agentAttempt) failureKind(err error) (provider.FailureKind, error) {
 		return provider.FailureUnknown, err
 	}
 	if errors.Is(err, ErrMalformedRoleOutput) {
+		// Ideation accounts for malformed batches against its own generation allowance.
+		if a.input.Role == "ideate" && a.input.Purpose == "generation" {
+			return provider.FailureUnknown, nil
+		}
 		return provider.FailureTransient, nil
 	}
 	if errors.Is(err, ErrRuntimeHealthLost) {

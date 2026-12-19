@@ -30,6 +30,9 @@ type agentRun struct {
 	queuePosition        int
 	queueLength          int
 	autofixReadRoots     []string
+	codingSkillPrompt    string
+	browserPreview       *PlaywrightSettings
+	browserNpmBundle     string
 	codingQlty           *codingQlty
 	codingRepairChoice   model.AgentChoice
 }

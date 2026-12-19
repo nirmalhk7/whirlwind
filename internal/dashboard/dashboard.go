@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,12 @@ type Dashboard struct {
 	detail                       *tview.TextView
 	status                       *dashboardStatus
 	runnerStatus                 *tview.TextView
+	mouseMenuButton              *tview.TextView
+	hoverSelect                  atomic.Bool
+	dialogCloseX                 int
+	lastMouseClickX              int
+	lastMouseClickY              int
+	lastMouseClickAction         tview.MouseAction
 	agents                       *tview.TextView
 	agentInspection              *tview.TextView
 	focus                        int
@@ -47,6 +54,7 @@ type Dashboard struct {
 	modal                        tview.Primitive
 	ideaDetailView               *tview.TextView
 	planReviewView               *tview.TextView
+	verifyingPlan                string
 	planReviewForm               *tview.Form
 	planReviewRequest            string
 	planReviewVim                func()
@@ -99,7 +107,9 @@ func New(dataDirectories ...string) *Dashboard {
 	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs}, 0, 1, false)
 	d.detail.SetBorder(true).SetTitle(inboxTitle)
 	panels := tview.NewFlex().AddItem(navigation, 0, 3, true).AddItem(d.inbox, 0, 10, false)
-	statusRow := tview.NewFlex().AddItem(d.status, 0, 1, false).AddItem(d.runnerStatus, 8, 0, false)
+	d.mouseMenuButton = tview.NewTextView().SetText("[Menu]").SetTextColor(tcell.ColorAqua)
+	statusRow := tview.NewFlex().AddItem(d.status, 0, 1, false).AddItem(d.mouseMenuButton, 7, 0, false).AddItem(d.runnerStatus, 8, 0, false)
+	d.SetMouseCapture(d.captureDashboardMouse).SetAfterDrawFunc(d.drawDialogClose)
 	d.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(panels, 0, 1, true).AddItem(statusRow, 1, 0, false)
 
 	for _, panel := range []struct {
@@ -196,6 +206,12 @@ func (d *Dashboard) submitWithResult(request control.Request, onResult func(erro
 	if d.commands == nil {
 		d.status.SetText("Whirlwind | local supervisor unavailable; decisions remain saved and unchanged")
 		return
+	}
+	if strings.HasPrefix(request.ResourceID, "idea_") {
+		request.IdeaCRC32 = model.IdeaCRC32(request.ResourceID)
+	} else if request.PlanID != "" {
+		_, plan, _ := d.planRecord(request.PlanID)
+		request.IdeaCRC32 = model.IdeaCRC32(plan.IdeaID)
 	}
 	request.RequestID = store.ID()
 	if request.IdempotencyKey == "" {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -246,4 +247,47 @@ func stopEngineOnStartup(t *testing.T, engine *Engine) {
 	<-done
 	entries, err := execution.ReadStandaloneRuntimes(filepath.Join(engine.Root, "supervisor", "standalone"))
 	t.Fatalf("Engine.Run did not reconcile stale standalone runtime at startup: entries=%+v err=%v", entries, err)
+}
+
+func TestStandaloneFailureIsSupervisorBlock(t *testing.T) {
+	e, task, _ := testEngine(t)
+	dir := filepath.Join(e.Root, "supervisor", "standalone")
+	requireWorkflowSuccess(t, os.MkdirAll(dir, 0700))
+	requireWorkflowSuccess(t, os.WriteFile(execution.StandaloneRegistryPath(dir), []byte(`{"version":1,"executions":[{"execution_id":"fixture","state":"active"}]}`), 0600))
+	err := e.Step(t.Context(), task.ID)
+	if !errors.Is(err, execution.ErrIsolationUnverified) || stepFailed(err) || e.DispatchHealth().BlockReason == "" {
+		t.Fatalf("recovery error would pause plan: %v", err)
+	}
+}
+
+func TestDelayedStandaloneCleanupRetriesWithoutPausingPlan(t *testing.T) {
+	e, task, cwd := testEngine(t)
+	profile := standaloneRecoveryProfile(e, cwd, "delayed-stop")
+	profile.Launcher = "/app/bridges/nono/launch.mjs"
+	profile.LifecycleFile = filepath.Join(filepath.Dir(profile.LifecycleFile), "nono.json")
+	profile.GatewayName, profile.GatewayEndpoint, profile.Workspace = "", "", ""
+	profile.DeadlineAt = time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano)
+	requireWorkflowSuccess(t, execution.RegisterStandaloneRuntime(profile))
+	ctx := t.Context()
+	if err := e.checkDispatchRecovery(ctx); err == nil || !strings.Contains(err.Error(), "missing lifecycle") {
+		t.Fatalf("unexplained cleanup block: %v", err)
+	}
+	lifecycle := execution.SandboxLifecycle{ExecutionID: profile.ExecutionID, ExecutionGeneration: profile.ExecutionGeneration, DeadlineAt: profile.DeadlineAt, ExecutionLabelValue: profile.ExecutionLabelValue, SandboxName: profile.SandboxName, SandboxID: "nono-" + profile.ExecutionLabelValue, SandboxPhase: "Stopped", SandboxHealth: "stopped"}
+	raw, err := json.Marshal(lifecycle)
+	requireWorkflowSuccess(t, err)
+	requireWorkflowSuccess(t, os.MkdirAll(filepath.Dir(profile.LifecycleFile), 0700))
+	requireWorkflowSuccess(t, os.WriteFile(profile.LifecycleFile, raw, 0600))
+	if e.checkDispatchRecovery(ctx) == nil {
+		t.Fatal("busy retry before deadline")
+	}
+	select {
+	case <-e.wake:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no retry")
+	}
+	requireWorkflowSuccess(t, e.checkDispatchRecovery(ctx))
+	saved, _ := localStoredTask(t, e, task.ID)
+	if saved.Stage != task.Stage || e.DispatchHealth().BlockReason != "" {
+		t.Fatal("recovery changed plan or stayed blocked")
+	}
 }

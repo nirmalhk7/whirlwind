@@ -17,10 +17,11 @@ import (
 var managedCommands sync.Map
 
 type managedCommand struct {
-	record registration
-	root   string
-	mu     sync.Mutex
-	done   bool
+	temporary *Temporary
+	record    registration
+	root      string
+	mu        sync.Mutex
+	done      bool
 }
 
 func setCommandRegistry(cmd *exec.Cmd, root string) {
@@ -58,6 +59,9 @@ func forgetCommand(cmd *exec.Cmd) error {
 	}
 	state.done = true
 	managedCommands.Delete(cmd)
+	if state.temporary != nil {
+		return state.temporary.Remove()
+	}
 	return nil
 }
 

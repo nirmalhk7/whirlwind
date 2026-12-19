@@ -90,7 +90,7 @@ func (step *taskStep) approvedRunnerChecks(m verification.JobManifest) ([]model.
 		if timeout <= 0 {
 			timeout = 600
 		}
-		want := verification.JobCommand{Name: check.Name, Mode: check.Mode, Command: check.Command, TimeoutSeconds: timeout, DependsOn: check.DependsOn, Required: check.Required, OutputPaths: check.OutputPaths, ReportFormat: check.ReportFormat, Environment: check.Environment}
+		want := verification.JobCommand{Name: check.Name, Mode: check.Mode, Command: check.Command, TimeoutSeconds: timeout, DependsOn: check.DependsOn, Required: check.Required, OutputPaths: check.OutputPaths, ReportFormat: check.ReportFormat, Environment: check.Environment, Playwright: check.Playwright}
 		// JSON equivalence treats empty and omitted slices identically, as the
 		// persisted manifest does; command argv/order remain exact.
 		if !reflect.DeepEqual(normalizeJobCommand(want), normalizeJobCommand(m.Commands[i])) {

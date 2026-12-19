@@ -113,6 +113,9 @@ func (d *Dashboard) supervisorStatus(snapshot control.Snapshot) string {
 			if state.BlockReason != "" {
 				return "Dispatch blocked (! details): " + dispatchBlockSummary(state.BlockReason)
 			}
+			if state.Warning != "" {
+				return "Warning (! details): " + state.Warning
+			}
 			if !state.Checked {
 				return "Whirlwind | sandbox recovery status unverified"
 			}

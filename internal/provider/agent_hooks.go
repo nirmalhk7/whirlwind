@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"os"
 	"strings"
 	"sync/atomic"
 
 	"whirlwind/internal/execution"
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 )
 
 func (a ProcessAdapter) runWithAgentHooks(ctx context.Context, p model.Provider, in Input, h Hooks, configuredCodingHooks *model.AgentHookChecks) (Output, error) {
@@ -30,16 +29,12 @@ func (a ProcessAdapter) runWithAgentHooks(ctx context.Context, p model.Provider,
 		return Output{}, err
 	}
 	if len(checks.After)+len(codingHooks.After) > 0 && profile.RuntimeDir == "" {
-		dir, err := os.MkdirTemp("", "whirlwind-hook-session-")
+		dir, err := process.NewTemporary("whirlwind-hook-session-")
 		if err != nil {
 			return Output{}, err
 		}
-		defer func() {
-			if err := os.RemoveAll(dir); err != nil {
-				log.Printf("remove private hook session: %v", err)
-			}
-		}()
-		in.hookRuntimeDir = dir
+		defer dir.Remove()
+		in.hookRuntimeDir = dir.Path
 	}
 	run := providerHookRun{adapter: a, provider: p, input: in, hooks: h, deferDelivery: len(checks.After) > 0, sessionID: in.SessionID}
 	result, err := execution.RunAgentHooks(ctx, profile, in.Policy, checks, codingHooks, run.round, run.observe, h.SaveCodingQlty)

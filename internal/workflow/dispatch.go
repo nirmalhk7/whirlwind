@@ -101,7 +101,7 @@ type dispatchCursor struct {
 
 func runnableStage(stage string) bool {
 	switch stage {
-	case "plan_approval", "cancelled", "awaiting_selection", "paused", "questions", "approval", "pr_created", "complete", "error":
+	case "waiting_quota", "plan_approval", "cancelled", "awaiting_selection", "paused", "questions", "approval", "pr_created", "complete", "error":
 		return false
 	}
 	return true
@@ -119,6 +119,9 @@ func (e *Engine) runningCounts(records []model.Record) map[string]int {
 	return counts
 }
 func (e *Engine) dispatchTask(ctx context.Context, task model.ExecutionPlan, counts map[string]int, expected int) (bool, error) {
+	if e.awaitingBundle(task.ID) {
+		return false, ErrProjectSetup
+	}
 	project, err := e.dispatchProject(ctx, task.ProjectID)
 	if err != nil {
 		return false, err
@@ -143,7 +146,11 @@ func (e *Engine) dispatchTask(ctx context.Context, task model.ExecutionPlan, cou
 	counts[project.ID]++
 	e.background.Go(func() {
 		defer func() { e.mu.Lock(); delete(e.running, task.ID); e.mu.Unlock() }()
-		if err := e.runStepAtVersion(run, task.ID, expected, e.failOwnedStep); expected == 0 && stepFailed(err) {
+		err := e.runStepAtVersion(run, task.ID, expected, e.failOwnedStep)
+		if isDiskFull(err) {
+			e.diskFailure(err)
+		}
+		if expected == 0 && stepFailed(err) {
 			e.fail(ctx, task.ID, err)
 		}
 	})
@@ -189,7 +196,7 @@ func (e *Engine) advanceDispatchCursor(ctx context.Context, projectID, queue str
 }
 
 func stepFailed(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || isDiskFull(err) || errors.Is(err, errDispatchBlocked) || errors.Is(err, context.Canceled) {
 		return false
 	}
 	return !errors.Is(err, store.ErrLeased) && !errors.Is(err, store.ErrConflict) && !errors.Is(err, ErrProjectPaused) && !errors.Is(err, ErrProjectCheckout) && !errors.Is(err, ErrProjectSetup)

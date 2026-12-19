@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,8 +32,13 @@ func TestProjectMemoryIsBoundedAndScopedInAgentInput(t *testing.T) {
 	remember := func(p model.Project, role string, n int, note string, version int) (int, string) {
 		t.Helper()
 		id := fmt.Sprintf("%s-%s-memory-%02d", p.ID, role, n)
-		source := model.Attempt{AttemptID: id, Role: role, ProjectID: p.ID, Task: task.ID, PlanVersion: 4,
+		source := model.Attempt{AttemptID: id, Role: role, ProjectID: p.ID, PlanVersion: task.PlanVersion,
 			Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: "source-policy", ContextCommit: "source-commit"}
+		if p.ID == task.ProjectID {
+			source.Task = task.ID
+		} else {
+			source.OperationID = id
+		}
 		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", id, source, 0))
 		current, err := engine.RememberProjectLesson(ctx, p.ID, role, id, note, p.PolicyHash, version)
 		requireWorkflowSuccess(t, err)
@@ -42,7 +48,7 @@ func TestProjectMemoryIsBoundedAndScopedInAgentInput(t *testing.T) {
 	var source string
 	for n := range maxRoleLessons + 2 {
 		note := fmt.Sprintf("unrelated observation %02d", n)
-		if n >= 4 && n <= 6 {
+		if n >= 4 && n <= 8 {
 			note = fmt.Sprintf("indexing tip %02d", n)
 		}
 		if n == 3 {
@@ -241,6 +247,199 @@ func TestRenderProjectMemoryOmitsUnmatchedNotes(t *testing.T) {
 	}
 }
 
+func TestRenderProjectMemoryIncludesFiveCompleteLessonsWithinUTF8Budget(t *testing.T) {
+	lessons := make([]model.RoleLesson, 7)
+	for i := range lessons {
+		lessons[i] = model.RoleLesson{
+			AttemptID: fmt.Sprintf("indexing-attempt-%d", i), PlanID: "approved-plan",
+			PlanVersion: 3, SourcePolicy: "approved-policy", SourceCommit: "source-commit",
+			SourceAttemptEvidence: strings.Repeat("a", 64), SourcePlanEvidence: strings.Repeat("b", 64),
+			SourceVerificationID: "verification-id", SourceVerificationEvidence: strings.Repeat("c", 64),
+			Note: fmt.Sprintf("Use the indexing fixture 🧪 %d", i),
+		}
+	}
+	recall, err := renderProjectMemory(lessons, memoryTestIssue)
+	requireWorkflowSuccess(t, err)
+	if got := strings.Count(recall.Prompt, `"attempt_id"`); got != 5 {
+		t.Fatalf("recall included %d lessons, want five complete lessons: %s", got, recall.Prompt)
+	}
+	if size := len([]byte(recall.Prompt)); size > 2048 {
+		t.Fatalf("recall exceeded its UTF-8 byte budget: %d", size)
+	}
+	if !strings.Contains(recall.Prompt, `"source_policy":"approved-policy"`) || !strings.Contains(recall.Prompt, `"source_commit":"source-commit"`) {
+		t.Fatalf("included lessons lost their provenance: %s", recall.Prompt)
+	}
+	for _, private := range []string{"source_attempt_evidence", "source_plan_evidence", "source_verification_evidence", strings.Repeat("a", 64)} {
+		if strings.Contains(recall.Prompt, private) {
+			t.Fatalf("internal evidence digest entered the prompt: %s", private)
+		}
+	}
+	if len(recall.Decisions) != 7 {
+		t.Fatalf("missing decisions for whole omitted lessons: %+v", recall.Decisions)
+	}
+}
+
+func TestProjectMemoryInvalidatesChangedEvidenceButIgnoresDelayedUsage(t *testing.T) {
+	for _, mutation := range []memoryEvidenceMutation{
+		{name: "attempt outcome", attemptStatus: "failed"},
+		{name: "approved plan", planApprovedHash: "changed-approved-hash"},
+		{name: "policy", policyAllowedPath: "changed.txt"},
+		{name: "commit", reviewedCommit: "changed-reviewed-commit"},
+		{name: "verification", runnerPassed: memoryBool(false)},
+		{name: "verification results", runnerResults: []string{"changed indexing check result"}},
+		{name: "verification manifest", runnerManifestCommit: "changed-source-commit"},
+		{name: "legacy verification report", legacyPassed: memoryBool(false)},
+		{name: "legacy verification results", legacyResults: []string{"changed legacy indexing result"}},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			fixture := newMemoryEvidenceFixture(t)
+			assertMemoryEvidenceRecall(t, fixture, true)
+			mutateMemoryEvidence(t, fixture, mutation)
+			assertMemoryEvidenceRecall(t, fixture, false)
+		})
+	}
+
+	t.Run("delayed usage metadata", func(t *testing.T) {
+		fixture := newMemoryEvidenceFixture(t)
+		record, err := fixture.engine.Store.Get(fixture.ctx, "sessions", fixture.source.AttemptID)
+		requireWorkflowSuccess(t, err)
+		changed := fixture.source
+		inputTokens, outputTokens := int64(900), int64(100)
+		changed.Usage = &model.Usage{InputTokens: &inputTokens, OutputTokens: &outputTokens}
+		requireWorkflowSuccess(t, fixture.engine.Store.Put(fixture.ctx, "sessions", fixture.source.AttemptID, changed, record.Version))
+		assertMemoryEvidenceRecall(t, fixture, true)
+	})
+}
+
+type memoryEvidenceMutation struct {
+	name, attemptStatus, planApprovedHash, policyAllowedPath, reviewedCommit, runnerManifestCommit string
+	runnerPassed, legacyPassed                                                                     *bool
+	runnerResults, legacyResults                                                                   []string
+}
+
+type memoryEvidenceFixture struct {
+	ctx     context.Context
+	engine  *Engine
+	project model.Project
+	task    model.ExecutionPlan
+	source  model.Attempt
+}
+
+const memoryVerificationPlanCommit = "source-commit"
+
+func memoryBool(value bool) *bool { return &value }
+
+func newMemoryEvidenceFixture(t *testing.T) *memoryEvidenceFixture {
+	t.Helper()
+	ctx := t.Context()
+	engine, task, _ := testEngine(t)
+	project, err := engine.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project = setTestMemoryPolicy(t, engine, project, true)
+	taskRecord, err := engine.Store.Get(ctx, "execution_plans", task.ID)
+	requireWorkflowSuccess(t, err)
+	task.Approved = true
+	task.Plan = &model.PlanSpecification{RepositoryTestInventory: "indexing tests"}
+	task.PlanDocument = &model.PlanDocument{Path: "plans/approved.md", Hash: "document-hash", ApprovedHash: "approved-hash", PlanVersion: task.PlanVersion, PolicyHash: project.PolicyHash}
+	task.VerificationID = "memory-verification"
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "execution_plans", task.ID, task, taskRecord.Version))
+	fixture := &memoryEvidenceFixture{ctx: ctx, engine: engine, project: project, task: task,
+		source: model.Attempt{AttemptID: "evidence-attempt", ProjectID: project.ID, Role: "code", Task: task.ID,
+			PlanVersion: task.PlanVersion, Finished: true, FinishedAt: "2026-01-02T00:00:00Z", Status: "complete",
+			PolicyHash: project.PolicyHash, ContextCommit: memoryVerificationPlanCommit}}
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "verification", task.VerificationID, fixture.verificationRecord(), 0))
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", fixture.source.AttemptID, fixture.source, 0))
+	_, err = engine.RememberProjectLesson(ctx, project.ID, fixture.source.Role, fixture.source.AttemptID, "Use the indexing fixture", project.PolicyHash, 0)
+	requireWorkflowSuccess(t, err)
+	return fixture
+}
+
+func (fixture *memoryEvidenceFixture) verificationRecord() map[string]any {
+	provenance := model.Provenance{Task: fixture.task.ID, PlanVersion: fixture.task.PlanVersion, Head: memoryVerificationPlanCommit,
+		Base: "base-commit", PolicyHash: fixture.project.PolicyHash, VerificationID: fixture.task.VerificationID}
+	return map[string]any{"stage": "complete", "provenance": provenance,
+		"runner_manifest": map[string]any{"candidate_commit": memoryVerificationPlanCommit},
+		"runner_report":   map[string]any{"passed": true, "results": []string{"indexing check passed"}},
+		"report":          map[string]any{"passed": true, "results": []string{"legacy indexing check passed"}}}
+}
+
+func mutateMemoryEvidence(t *testing.T, fixture *memoryEvidenceFixture, mutation memoryEvidenceMutation) {
+	t.Helper()
+	if mutation.attemptStatus != "" {
+		record, err := fixture.engine.Store.Get(fixture.ctx, "sessions", fixture.source.AttemptID)
+		requireWorkflowSuccess(t, err)
+		changed := fixture.source
+		changed.Status = mutation.attemptStatus
+		requireWorkflowSuccess(t, fixture.engine.Store.Put(fixture.ctx, "sessions", fixture.source.AttemptID, changed, record.Version))
+	}
+	if mutation.planApprovedHash != "" || mutation.reviewedCommit != "" {
+		record, err := fixture.engine.Store.Get(fixture.ctx, "execution_plans", fixture.task.ID)
+		requireWorkflowSuccess(t, err)
+		changed := fixture.task
+		if mutation.planApprovedHash != "" {
+			changed.PlanDocument.ApprovedHash = mutation.planApprovedHash
+		}
+		if mutation.reviewedCommit != "" {
+			changed.ReviewedCommit = mutation.reviewedCommit
+		}
+		requireWorkflowSuccess(t, fixture.engine.Store.Put(fixture.ctx, "execution_plans", fixture.task.ID, changed, record.Version))
+	}
+	if mutation.policyAllowedPath != "" {
+		content := "project_memory: true\nallowed_paths: [" + mutation.policyAllowedPath + "]\nrisk_rules: [{level: low, paths: ['**']}]\nchecks: [{name: regression, command: [true-check]}]\n"
+		rules, hash, err := policy.ParseManagedPolicy(fixture.project.ID, content)
+		requireWorkflowSuccess(t, err)
+		policyRecord, err := fixture.engine.Store.Get(fixture.ctx, policy.ManagedPolicyResource, fixture.project.ID)
+		requireWorkflowSuccess(t, err)
+		requireWorkflowSuccess(t, fixture.engine.Store.Put(fixture.ctx, policy.ManagedPolicyResource, fixture.project.ID, model.ProjectPolicyDocument{ProjectID: fixture.project.ID, Content: content}, policyRecord.Version))
+		projectRecord, err := fixture.engine.Store.Get(fixture.ctx, "projects", fixture.project.ID)
+		requireWorkflowSuccess(t, err)
+		fixture.project.ManagedPolicy, fixture.project.Policy, fixture.project.PolicyHash = true, rules, hash
+		requireWorkflowSuccess(t, fixture.engine.Store.Put(fixture.ctx, "projects", fixture.project.ID, fixture.project, projectRecord.Version))
+	}
+	if mutation.runnerPassed != nil || mutation.runnerResults != nil || mutation.runnerManifestCommit != "" || mutation.legacyPassed != nil || mutation.legacyResults != nil {
+		record, err := fixture.engine.Store.Get(fixture.ctx, "verification", fixture.task.VerificationID)
+		requireWorkflowSuccess(t, err)
+		updated := fixture.verificationRecord()
+		if mutation.runnerPassed != nil || mutation.runnerResults != nil {
+			updated["runner_report"] = map[string]any{"passed": true, "results": []string{"indexing check passed"}}
+			report := updated["runner_report"].(map[string]any)
+			if mutation.runnerPassed != nil {
+				report["passed"] = *mutation.runnerPassed
+			}
+			if mutation.runnerResults != nil {
+				report["results"] = mutation.runnerResults
+			}
+		}
+		if mutation.runnerManifestCommit != "" {
+			updated["runner_manifest"] = map[string]any{"candidate_commit": mutation.runnerManifestCommit}
+		}
+		if mutation.legacyPassed != nil || mutation.legacyResults != nil {
+			updated["report"] = map[string]any{"passed": true, "results": []string{"legacy indexing check passed"}}
+			report := updated["report"].(map[string]any)
+			if mutation.legacyPassed != nil {
+				report["passed"] = *mutation.legacyPassed
+			}
+			if mutation.legacyResults != nil {
+				report["results"] = mutation.legacyResults
+			}
+		}
+		requireWorkflowSuccess(t, fixture.engine.Store.Put(fixture.ctx, "verification", fixture.task.VerificationID, updated, record.Version))
+	}
+}
+
+func assertMemoryEvidenceRecall(t *testing.T, fixture *memoryEvidenceFixture, want bool) {
+	t.Helper()
+	task := fixture.task
+	task.Issue.Title = memoryTestIssue
+	run := &agentRun{Engine: fixture.engine, ctx: fixture.ctx, project: fixture.project, task: task, input: provider.Input{Role: fixture.source.Role}}
+	recall, err := run.projectMemoryPrompt()
+	requireWorkflowSuccess(t, err)
+	included := strings.Contains(recall.Prompt, "Use the indexing fixture")
+	if included != want {
+		t.Fatalf("lesson included=%t, want %t: %+v", included, want, recall)
+	}
+}
+
 func TestIdeationMemoryUsesRepositoryEvidenceInContextPack(t *testing.T) {
 	ctx := t.Context()
 	engine, task, repo := testEngine(t)
@@ -258,7 +457,7 @@ func TestIdeationMemoryUsesRepositoryEvidenceInContextPack(t *testing.T) {
 	)
 	remember := func(p model.Project, role, source, lesson string, version int) int {
 		t.Helper()
-		attempt := model.Attempt{AttemptID: source, ProjectID: p.ID, Role: role, Task: task.ID,
+		attempt := model.Attempt{AttemptID: source, ProjectID: p.ID, Role: role, OperationID: source,
 			Finished: true, FinishedAt: "2026-01-02T00:00:00Z", PolicyHash: p.PolicyHash}
 		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source, attempt, 0))
 		next, err := engine.RememberProjectLesson(ctx, p.ID, role, source, lesson, p.PolicyHash, version)
@@ -381,7 +580,7 @@ func requireMemoryPromptScope(t *testing.T, engine *Engine, project model.Projec
 			t.Fatalf("unexpected recall of %q in prompt: %s", forbidden, prompt)
 		}
 	}
-	if strings.Count(prompt, `"note":`) != maxRecallLessons || !strings.HasPrefix(prompt, memoryTestPrompt) {
+	if strings.Count(prompt, `"note":`) != 5 || !strings.HasPrefix(prompt, memoryTestPrompt) {
 		t.Fatalf("incorrect bounded advisory input: %s", prompt)
 	}
 	mandatory := memoryTestPrompt
@@ -457,7 +656,7 @@ func TestProjectMemoryRecallRevalidatesAttemptProvenance(t *testing.T) {
 	const note = "Use the indexing fixture"
 	source := model.Attempt{
 		AttemptID: "indexing-attempt", ProjectID: project.ID, Role: "code",
-		Task: task.ID, PlanVersion: 4, PolicyHash: project.PolicyHash, ContextCommit: "fixture-source-revision",
+		Task: task.ID, PlanVersion: task.PlanVersion, PolicyHash: project.PolicyHash, ContextCommit: "fixture-source-revision",
 		Finished: true, FinishedAt: "2026-01-02T00:00:00Z",
 	}
 	requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", source.AttemptID, source, 0))

@@ -51,6 +51,7 @@ func TestProjectSetupNativeAutomaticQltyOnboarding(t *testing.T) {
 			return err
 		})
 	})
+	removeFixtureQltyConfig(t, repository)
 	prepareNativeSetupRepository(t, repository, python, qualityRoot)
 	ctx := context.Background()
 	project, setupID := registerNativeSetupProject(t, ctx, e, repository)
@@ -61,6 +62,14 @@ func TestProjectSetupNativeAutomaticQltyOnboarding(t *testing.T) {
 	assertNativeSetupReadiness(t, ctx, e, project, repository, identity)
 	assertNativeSetupOperationCounts(t, ctx, e, project.ID)
 	t.Logf("native Qlty build %s; tools %v; effective catalog hash %s", identity.QltyVersion, identity.Tools, identity.PluginCatalogHash)
+}
+
+func removeFixtureQltyConfig(t *testing.T, repository string) {
+	t.Helper()
+	command := exec.Command("git", "-C", repository, "rm", "--", ".qlty/qlty.toml")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("remove tracked Qlty config from disposable onboarding fixture: %v: %s", err, output)
+	}
 }
 
 func prepareNativeSetupRepository(t *testing.T, repository, python, qualityRoot string) {
@@ -76,8 +85,10 @@ func prepareNativeSetupRepository(t *testing.T, repository, python, qualityRoot 
 		t.Fatal(err)
 	}
 	projectPolicy := model.Policy{
-		Quality:      &model.QualityPolicy{Root: qualityRoot},
-		Checks:       []model.Check{{Name: "python-syntax", Command: []string{python, "-c", "import ast,pathlib; ast.parse(pathlib.Path('app.py').read_text())"}, TimeoutSeconds: 60}},
+		Quality: &model.QualityPolicy{Root: qualityRoot},
+		Checks: []model.Check{
+			{Name: "existing-regression", Command: []string{python, "-c", "raise SystemExit(1)"}, TimeoutSeconds: 60},
+			{Name: "python-syntax", Command: []string{python, "-c", "import ast,pathlib; ast.parse(pathlib.Path('app.py').read_text())"}, TimeoutSeconds: 60}},
 		AllowedPaths: []string{"**"},
 		RiskRules:    []model.RiskRule{{Level: "low", Paths: []string{"**"}}},
 		Sandbox:      &model.SandboxPolicy{AllowedDomains: []string{"github.com", "api.github.com", "release-assets.githubusercontent.com"}},
@@ -187,6 +198,9 @@ func nativeSetupIdentityEvidence(t *testing.T, ctx context.Context, e *Engine, o
 
 func assertNativeSetupInstalledScanner(t *testing.T, finalEvidence projectSetupEvidence) {
 	t.Helper()
+	if finalEvidence.Report.Passed || finalEvidence.Report.Results[0].Name != "existing-regression" || finalEvidence.Report.Results[0].Status != "fail" {
+		t.Fatal("onboarding lost the failing project baseline")
+	}
 	var syntaxVerified, scannerInstalled bool
 	for index, command := range finalEvidence.Manifest.Commands {
 		result := finalEvidence.Report.Results[index]

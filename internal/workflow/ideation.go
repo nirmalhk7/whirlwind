@@ -101,6 +101,13 @@ func (e *Engine) previousDirections(ctx context.Context, project string, terms .
 	return e.searchPreviousDirections(ctx, model.ProposalQuery{ProjectID: project, Terms: strings.Join(terms, " ")}, historyBudget)
 }
 
+func (settings IdeationSchedule) generationAttempts() int {
+	if settings.MaxAttemptsPerDirection > 0 {
+		return settings.MaxAttemptsPerDirection
+	}
+	return 5
+}
+
 func discoveryHistoryBudgets(settings IdeationSchedule) (int, int) {
 	perRequest := settings.HistoryTokenBudget
 	if perRequest <= 0 {
@@ -110,11 +117,7 @@ func discoveryHistoryBudgets(settings IdeationSchedule) (int, int) {
 	if runBudget <= 0 {
 		runBudget = 12000
 	}
-	attempts := settings.NoveltyRepairAttempts
-	if attempts <= 0 {
-		attempts = 3
-	}
-	perCallBudget := runBudget / attempts
+	perCallBudget := runBudget / settings.generationAttempts()
 	if perCallBudget <= 0 {
 		perCallBudget = 1
 	}

@@ -95,7 +95,9 @@ func setGlobalPlanActivity(plan *model.ExecutionPlan, stopped bool) (bool, error
 			stage = resumedPlanStage(*plan)
 		}
 		plan.Stage, plan.ResumeStage, plan.Error = stage, "", ""
-		plan.Wait = nil
+		if err := restoreQuotaWait(plan); err != nil {
+			return false, err
+		}
 		plan.UnchangedFailures, plan.Recoveries = 0, 0
 		plan.RecoveryGeneration++
 	}

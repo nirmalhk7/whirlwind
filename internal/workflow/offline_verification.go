@@ -142,7 +142,7 @@ func verificationJobCommands(checks []model.Check) []verification.JobCommand {
 		if timeout <= 0 {
 			timeout = 600
 		}
-		out = append(out, verification.JobCommand{Name: check.Name, Mode: check.Mode, Command: append([]string(nil), check.Command...), TimeoutSeconds: timeout,
+		out = append(out, verification.JobCommand{Name: check.Name, Mode: check.Mode, Command: append([]string(nil), check.Command...), TimeoutSeconds: timeout, Playwright: check.Playwright,
 			DependsOn: append([]string(nil), check.DependsOn...), Required: check.Required, OutputPaths: append([]string(nil), check.OutputPaths...), ReportFormat: check.ReportFormat, Environment: check.Environment})
 	}
 	return out

@@ -41,6 +41,7 @@ func run() error {
 	signals, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	ctx, cancel := context.WithCancel(signals)
+	defer cancel()
 	app := dashboard.New(data)
 	actions, err := openDashboardLog(data)
 	var logger *log.Logger
@@ -51,6 +52,11 @@ func run() error {
 		logger = log.New(actions, "", log.LstdFlags|log.Lmicroseconds|log.LUTC)
 	}
 	app.SetActionLogger(logger)
+	settingsPath := os.Getenv("WHIRLWIND_SETTINGS_FILE")
+	if settingsPath == "" {
+		settingsPath = filepath.Join(data, "settings.yaml")
+	}
+	preferencesDone := watchDashboardPreferences(ctx, settingsPath, app.SetHoverSelect, logger)
 	client := control.NewClient(control.SocketPath(data))
 	app.SetCommandHandler(func(ctx context.Context, request control.Request) (_ json.RawMessage, err error) {
 		trace := control.TraceCommand(logger, request)
@@ -72,6 +78,7 @@ func run() error {
 	err = app.Run()
 	cancel()
 	<-done
+	<-preferencesDone
 	return err
 }
 

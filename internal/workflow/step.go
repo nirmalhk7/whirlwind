@@ -29,7 +29,7 @@ func (e *Engine) runStep(ctx context.Context, id string, onFailure func(*taskSte
 }
 
 func (e *Engine) runStepAtVersion(ctx context.Context, id string, expected int, onFailure func(*taskStep, error)) error {
-	if err := e.reconcileStandaloneRuntimes(ctx); err != nil {
+	if err := e.checkDispatchRecovery(ctx); err != nil {
 		return err
 	}
 	task, ready, err := e.validateStepInputAtVersion(ctx, id, expected)

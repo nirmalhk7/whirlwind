@@ -30,7 +30,12 @@ type Provider struct {
 	Capabilities []string             `json:"capabilities"`
 	Cost         *float64             `json:"cost,omitempty"`
 }
+type DashboardPreferences struct {
+	HoverSelect bool `json:"hover_select,omitempty"`
+}
+
 type Document struct {
+	Dashboard       DashboardPreferences             `json:"dashboard,omitzero"`
 	AgentHooks      map[string]model.AgentHookChecks `json:"agent_hooks,omitempty"`
 	Mode            string                           `json:"mode,omitempty"`
 	Integrations    model.IntegrationSettings        `json:"integrations,omitempty"`

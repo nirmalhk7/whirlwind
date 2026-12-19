@@ -18,6 +18,8 @@ import (
 	"whirlwind/internal/verification"
 )
 
+const testExternalPlanDocument = "external-plan.md"
+
 func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	ctx := t.Context()
 	parent, source, active := openBackupFixture(t)
@@ -28,7 +30,7 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	plan := model.ExecutionPlan{
 		ID: "paused", ProjectID: "fixture-project", PlanVersion: 2, Stage: "paused", Approved: true,
 		Wait:         &model.ExecutionPlanWait{Kind: "quota", ResumeStage: "coding", PlanVersion: 2},
-		PlanDocument: &model.PlanDocument{Path: filepath.Join(source, "external-plan.md"), Hash: "approved-document"},
+		PlanDocument: &model.PlanDocument{Path: filepath.Join(source, testExternalPlanDocument), Hash: "approved-document"},
 		Worktree:     filepath.Join(source, "missing-worktree"),
 		Plan: &model.PlanSpecification{
 			Scope: []string{"README.md"}, Approval: &model.PlanApproval{PlanVersion: 2, DocumentHash: "approved-document"},
@@ -55,7 +57,7 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	artifact, err := active.Capture(ctx, "attempt", "tool", "text/plain", []byte("inert evidence"), 80, false)
 	requireSnapshotSuccess(t, err)
 
-	paths := []string{"settings.yaml", ".env", "auth.json", "external-plan.md"}
+	paths := []string{"settings.yaml", ".env", "auth.json", testExternalPlanDocument}
 	for _, name := range paths {
 		requireSnapshotSuccess(t, os.WriteFile(filepath.Join(source, name), []byte("inert credential or file sentinel"), 0600))
 	}
@@ -76,7 +78,7 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 	assertSnapshotNames(t, backup, []string{inspectionOnlyMarker, snapshotManifest, snapshotParityMarker, stateDatabase})
 	// Restore derives the report itself. These unexpected backup files are ignored.
 	requireSnapshotSuccess(t, writeSnapshotFile(backup, recoveryReportName, "forged report"))
-	requireSnapshotSuccess(t, writeSnapshotFile(backup, "external-plan.md", "corrupt replacement plan"))
+	requireSnapshotSuccess(t, writeSnapshotFile(backup, testExternalPlanDocument, "corrupt replacement plan"))
 	requireSnapshotSuccess(t, runStateCommand(ctx, []string{"restore", backup, restored}))
 	assertSnapshotNames(t, restored, []string{inspectionOnlyMarker, recoveryReportName, snapshotParityMarker, stateDatabase})
 	reportPath := filepath.Join(restored, recoveryReportName)
@@ -139,6 +141,78 @@ func TestStateBackupRestoreCommittedWAL(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "external recovery files were not captured") {
 			t.Errorf("supervisor startup from %s: %v", data, err)
 		}
+	}
+}
+
+func TestStateBackupRestoresFrozenApprovedPlanDocument(t *testing.T) {
+	ctx := t.Context()
+	parent, source, active := openBackupFixture(t)
+	document := []byte("# Approved plan\n")
+	planPath := filepath.Join(parent, "outside-plan.md")
+	requireSnapshotSuccess(t, os.WriteFile(planPath, []byte("mutable external replacement"), 0600))
+	digest := fmt.Sprintf("%x", sha256.Sum256(document))
+	plan := model.ExecutionPlan{
+		ID: "paused-document", PlanVersion: 4, Stage: "paused",
+		PlanDocument: &model.PlanDocument{Path: planPath, Hash: digest, ApprovedHash: digest, PlanVersion: 4},
+		Plan:         &model.PlanSpecification{Specification: string(document), Approval: &model.PlanApproval{PlanVersion: 4, DocumentHash: digest}},
+	}
+	requireSnapshotSuccess(t, active.Put(ctx, "execution_plans", plan.ID, plan, 0))
+	backup, restored := filepath.Join(parent, "backup"), filepath.Join(parent, "restored")
+	requireSnapshotSuccess(t, runStateCommand(ctx, []string{"backup", source, backup}))
+	planIdentity := sha256.Sum256([]byte(plan.ID))
+	member := filepath.Join("members", "approved-plans", fmt.Sprintf("%x", planIdentity), "4.md")
+	if got, err := os.ReadFile(filepath.Join(backup, member)); err != nil || !bytes.Equal(got, document) {
+		t.Fatalf("backed up plan document = %q, %v", got, err)
+	}
+	memberManifest := filepath.Join(backup, snapshotMembers)
+	manifestBytes, err := os.ReadFile(memberManifest)
+	requireSnapshotSuccess(t, err)
+	memberPath := filepath.Join(backup, member)
+	outsideDocument := filepath.Join(parent, "outside-member.md")
+	requireSnapshotSuccess(t, os.WriteFile(outsideDocument, document, 0600))
+	requireSnapshotSuccess(t, os.Remove(memberPath))
+	requireSnapshotSuccess(t, os.Link(outsideDocument, memberPath))
+	err = runStateCommand(ctx, []string{"restore", backup, restored})
+	if err == nil || !strings.Contains(err.Error(), "must not be a hard link") {
+		t.Fatalf("hard-linked member restore error = %v", err)
+	}
+	assertSnapshotAbsent(t, restored)
+	requireSnapshotSuccess(t, os.Remove(memberPath))
+	requireSnapshotSuccess(t, os.WriteFile(memberPath, document, 0600))
+	memberDirectory := filepath.Dir(memberPath)
+	requireSnapshotSuccess(t, os.Remove(memberPath))
+	requireSnapshotSuccess(t, os.Remove(memberDirectory))
+	requireSnapshotSuccess(t, os.Symlink(parent, memberDirectory))
+	err = runStateCommand(ctx, []string{"restore", backup, restored})
+	if err == nil || !strings.Contains(err.Error(), "must be a directory") {
+		t.Fatalf("symlinked member parent restore error = %v", err)
+	}
+	assertSnapshotAbsent(t, restored)
+	requireSnapshotSuccess(t, os.Remove(memberDirectory))
+	requireSnapshotSuccess(t, os.Mkdir(memberDirectory, 0700))
+	requireSnapshotSuccess(t, os.WriteFile(memberPath, document, 0600))
+	requireSnapshotSuccess(t, os.Remove(memberManifest))
+	err = runStateCommand(ctx, []string{"restore", backup, restored})
+	if err == nil || !strings.Contains(err.Error(), "open required state file members.json") {
+		t.Fatalf("missing member manifest restore error = %v", err)
+	}
+	assertSnapshotAbsent(t, restored)
+	requireSnapshotSuccess(t, os.WriteFile(memberManifest, manifestBytes, 0600))
+	requireSnapshotSuccess(t, os.WriteFile(filepath.Join(backup, member), []byte("corrupt plan"), 0600))
+	err = runStateCommand(ctx, []string{"restore", backup, restored})
+	if err == nil || !strings.Contains(err.Error(), "state member checksum mismatch") {
+		t.Fatalf("corrupt plan restore error = %v", err)
+	}
+	assertSnapshotAbsent(t, restored)
+	requireSnapshotSuccess(t, os.WriteFile(filepath.Join(backup, member), document, 0600))
+	requireSnapshotSuccess(t, runStateCommand(ctx, []string{"restore", backup, restored}))
+	if got, err := os.ReadFile(filepath.Join(restored, member)); err != nil || !bytes.Equal(got, document) {
+		t.Fatalf("restored plan document = %q, %v", got, err)
+	}
+	report, err := os.ReadFile(filepath.Join(restored, recoveryReportName))
+	requireSnapshotSuccess(t, err)
+	if bytes.Contains(report, []byte(`"kind": "plan_document"`)) {
+		t.Errorf("captured plan document still reported omitted: %s", report)
 	}
 }
 

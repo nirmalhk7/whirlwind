@@ -267,6 +267,10 @@ func validateJobResult(m JobManifest, index int, result JobResult) error {
 	if result.Status != "pass" && result.Passed {
 		return errors.New("verification result status contradicts success")
 	}
+	if command.Playwright && (result.Status == "pass" || result.Status == "fail") &&
+		(result.Runtime.Kind != "nono" || result.Runtime.Launcher != m.Launcher || !result.Runtime.CleanupVerified) {
+		return errors.New("Playwright result lacks native runtime and cleanup evidence")
+	}
 	if m.OfflineDockerImage != "" {
 		return validateOfflineDockerResult(m, index, result)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -20,7 +21,65 @@ import (
 	"whirlwind/internal/workflow"
 )
 
-const onboardingReply = `[{"category":"expand","title":"Add completion alerts","problem":"External clients cannot detect completed local runs","mechanism":"Emit a bounded completion event through the existing local event stream","components":["internal/control"],"description":"Notify external tools when work finishes","scope":["internal/control"],"expected_benefit":"Avoid repeated work","effort_estimate":"Small scoped change","uncertainty":["Validate workload"],"problem_kind":"opportunity","evidence":[{"kind":"code","ref":"main.go"}]},{"category":"optimize","title":"Cache file indexes","problem":"Repeated repository scans recompute unchanged file indexes","mechanism":"Reuse a fingerprinted index for unchanged repository revisions","components":["internal/context"],"description":"Reuse unchanged repository scans","scope":["internal/context"],"expected_benefit":"Avoid repeated work","effort_estimate":"Small scoped change","uncertainty":["Validate workload"],"problem_kind":"opportunity","evidence":[{"kind":"code","ref":"main.go"}]},{"category":"harden","title":"Bound cancellation","problem":"Abandoned worker processes may outlive cancellation","mechanism":"Stop and verify the owned process group after cancellation","components":["internal/process"],"description":"Terminate abandoned worker processes","scope":["internal/process"],"expected_benefit":"Avoid repeated work","effort_estimate":"Small scoped change","uncertainty":["Validate workload"],"problem_kind":"opportunity","evidence":[{"kind":"code","ref":"main.go"}]},{"category":"simplify","title":"Unify provider setup","problem":"Provider setup has duplicate registration paths","mechanism":"Route setup through one validated registration path","components":["internal/provider"],"description":"Remove duplicate registration paths","scope":["internal/provider"],"expected_benefit":"Avoid repeated work","effort_estimate":"Small scoped change","uncertainty":["Validate workload"],"problem_kind":"opportunity","evidence":[{"kind":"code","ref":"main.go"}]}]`
+func onboardingReply(repositoryRevision string) string {
+	type evidence struct {
+		Kind     string `json:"kind"`
+		Ref      string `json:"ref"`
+		Revision string `json:"revision"`
+	}
+	type citation struct {
+		Kind      string `json:"kind"`
+		Ref       string `json:"ref"`
+		Revision  string `json:"revision"`
+		StartLine int    `json:"start_line"`
+		EndLine   int    `json:"end_line"`
+		Quote     string `json:"quote"`
+	}
+	type proposal struct {
+		Direction                 string     `json:"direction"`
+		What                      string     `json:"what"`
+		Why                       string     `json:"why"`
+		Where                     string     `json:"where"`
+		HowItHelps                string     `json:"how_it_helps"`
+		Mechanism                 string     `json:"mechanism"`
+		Components                []string   `json:"components"`
+		Scope                     []string   `json:"scope"`
+		Evidence                  []evidence `json:"evidence"`
+		RepositoryRevision        string     `json:"repository_revision"`
+		ExpectedBenefit           string     `json:"expected_benefit"`
+		EffortEstimate            string     `json:"effort_estimate"`
+		Uncertainty               []string   `json:"uncertainty"`
+		ProblemKind               string     `json:"problem_kind"`
+		ImplementationState       string     `json:"implementation_state"`
+		ImplementationExplanation string     `json:"implementation_explanation"`
+		ImplementationCitations   []citation `json:"implementation_citations"`
+	}
+
+	const quote = "func main() {}"
+	proposals := []proposal{
+		{Direction: "expand", What: "Add a clear startup result", Why: "The entry point has no explicit user-facing startup result.", Where: "main.go", HowItHelps: "Give callers a clear signal that the command started successfully.", Mechanism: "Return a bounded startup status from the command entry point.", Components: []string{"main.go"}, Scope: []string{"main.go"}, Evidence: []evidence{{Kind: "code", Ref: "main.go", Revision: repositoryRevision}}, RepositoryRevision: repositoryRevision, ExpectedBenefit: "Make command startup easier to observe.", EffortEstimate: "Small", Uncertainty: []string{"Confirm the desired output with CLI users."}, ProblemKind: "opportunity", ImplementationState: "not_established", ImplementationExplanation: "The complete captured entry point contains no startup status behavior.", ImplementationCitations: []citation{{Kind: "code", Ref: "main.go", Revision: repositoryRevision, StartLine: 2, EndLine: 2, Quote: quote}}},
+		{Direction: "optimize", What: "Avoid redundant entry point setup", Why: "The entry point currently has no explicit reusable setup path.", Where: "main.go", HowItHelps: "Keep startup work focused as command initialization grows.", Mechanism: "Group startup initialization behind one call from the entry point.", Components: []string{"main.go"}, Scope: []string{"main.go"}, Evidence: []evidence{{Kind: "code", Ref: "main.go", Revision: repositoryRevision}}, RepositoryRevision: repositoryRevision, ExpectedBenefit: "Reduce repeated startup work.", EffortEstimate: "Small", Uncertainty: []string{"Measure startup work before changing initialization."}, ProblemKind: "opportunity", ImplementationState: "not_established", ImplementationExplanation: "The complete captured entry point contains no reusable initialization path.", ImplementationCitations: []citation{{Kind: "code", Ref: "main.go", Revision: repositoryRevision, StartLine: 2, EndLine: 2, Quote: quote}}},
+		{Direction: "harden", What: "Handle startup failures explicitly", Why: "The entry point has no visible startup failure handling.", Where: "main.go", HowItHelps: "Make startup errors actionable for command users.", Mechanism: "Check initialization errors and return a concise failure status.", Components: []string{"main.go"}, Scope: []string{"main.go"}, Evidence: []evidence{{Kind: "code", Ref: "main.go", Revision: repositoryRevision}}, RepositoryRevision: repositoryRevision, ExpectedBenefit: "Make startup failures easier to diagnose.", EffortEstimate: "Small", Uncertainty: []string{"Identify initialization failures that need user-facing detail."}, ProblemKind: "opportunity", ImplementationState: "not_established", ImplementationExplanation: "The complete captured entry point contains no startup error handling behavior.", ImplementationCitations: []citation{{Kind: "code", Ref: "main.go", Revision: repositoryRevision, StartLine: 2, EndLine: 2, Quote: quote}}},
+		{Direction: "simplify", What: "Keep startup delegation explicit", Why: "The entry point is the only visible boundary for command startup.", Where: "main.go", HowItHelps: "Keep command startup behavior easy to follow.", Mechanism: "Use one named startup function as the entry point's sole delegation.", Components: []string{"main.go"}, Scope: []string{"main.go"}, Evidence: []evidence{{Kind: "code", Ref: "main.go", Revision: repositoryRevision}}, RepositoryRevision: repositoryRevision, ExpectedBenefit: "Make startup flow easier to maintain.", EffortEstimate: "Small", Uncertainty: []string{"Review the complete command flow before consolidating it."}, ProblemKind: "opportunity", ImplementationState: "not_established", ImplementationExplanation: "The complete captured entry point contains no named startup delegation.", ImplementationCitations: []citation{{Kind: "code", Ref: "main.go", Revision: repositoryRevision, StartLine: 2, EndLine: 2, Quote: quote}}},
+	}
+	encoded, err := json.Marshal(proposals)
+	if err != nil {
+		panic(err)
+	}
+	if len(encoded) > 4096 {
+		panic("onboarding fixture reply exceeds provider output limit")
+	}
+	return string(encoded)
+}
+
+func onboardingRepositoryRevision(t *testing.T, repo string) string {
+	t.Helper()
+	output, err := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("read onboarding fixture revision: %v", err)
+	}
+	return strings.TrimSpace(string(output))
+}
 
 const (
 	onboardingPolicyYAML    = ".whirlwind.yaml"
@@ -142,9 +201,26 @@ esac
 	}
 	ideation := model.AgentConfig{Role: "ideate", Chain: []model.AgentChoice{{Provider: preferred, Model: onboardingModelID}}}
 	mustSeedTerminal(t, s.Put(ctx, "agents", "ideate", ideation, 0))
-	server := httpapi.New(s, workflow.New(s, github.CLI{}, filepath.Join(root, "work")), "fixture-secret")
+	engine := workflow.New(s, github.CLI{}, filepath.Join(root, "work"))
+	engine.IdeaEmbedder = onboardingTestEmbedder
+	server := httpapi.New(s, engine, "fixture-secret")
 	server.Context = t.Context()
 	return onboardingFixture{server, repo, server.Context}
+}
+
+func onboardingTestEmbedder(_ context.Context, texts []string) ([][]float64, error) {
+	vectors := make([][]float64, len(texts))
+	for index, text := range texts {
+		vector := make([]float64, 384)
+		for block := 0; block < 12; block++ {
+			sum := sha256.Sum256([]byte(text + string(rune(block))))
+			for offset, value := range sum {
+				vector[block*32+offset] = float64(int(value) - 127)
+			}
+		}
+		vectors[index] = vector
+	}
+	return vectors, nil
 }
 
 func writeFixtureFile(t *testing.T, path, text string, mode os.FileMode) {

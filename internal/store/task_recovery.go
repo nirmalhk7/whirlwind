@@ -40,7 +40,7 @@ func ReadTaskRecovery(ctx context.Context, db *sql.DB, id string) (model.TaskRec
 	}
 	policy, source := savedRecoveryBudget(task, project, settings)
 	view := model.TaskRecovery{
-		PlanID: id, RecordVersion: version, PlanVersion: task.PlanVersion, Stage: task.Stage,
+		IdeaCRC32: model.IdeaCRC32(task.IdeaID), PlanID: id, RecordVersion: version, PlanVersion: task.PlanVersion, Stage: task.Stage,
 		Budget: recoveryBudget(policy, source, usage),
 	}
 	view.Blocker, view.NextAction, view.NextCheckAt = recoveryDecision(task, project, settings.Stopped)

@@ -16,6 +16,9 @@ import (
 // approved plan and verification identity. Neither worktree nor source refs are
 // edited, and creating the Git objects invokes no hooks or signer.
 func createFinalizationCommit(ctx context.Context, source string, intent model.LocalFinalization) (string, error) {
+	return writeDeliveryHistory(ctx, source, intent, "")
+}
+func writeDeliveryHistory(ctx context.Context, source string, intent model.LocalFinalization, tag string) (string, error) {
 	ancestry, err := submissionGitRun(ctx, source, "rev-list", "--first-parent", "--reverse", intent.Base+".."+intent.ReviewedCommit)
 	if err != nil {
 		return "", err
@@ -43,6 +46,9 @@ func createFinalizationCommit(ctx context.Context, source string, intent model.L
 			return "", err
 		}
 		message += "\n\nCheckpoint: " + snapshot
+		if tag != "" {
+			message += "\nIdea-CRC32: " + tag
+		}
 		if i == len(snapshots)-1 {
 			if tree != intent.Tree {
 				return "", errors.New("delivery commit differs from accepted tree")

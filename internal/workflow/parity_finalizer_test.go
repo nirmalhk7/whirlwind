@@ -249,7 +249,7 @@ func TestParityFinalizerScopedOperationPublishesAcceptedTreeIdempotently(t *test
 		t.Fatal("Finalizer did not create a provenance-bound local delivery commit")
 	}
 	message := submissionGit(t, project.Path, "show", "-s", "--format=%B", delivered.Commit)
-	for _, value := range []string{"Whirlwind local delivery", plan.ID, plan.ReviewedCommit, plan.PlanDocument.ApprovedHash, plan.VerificationID, plan.ReviewID} {
+	for _, value := range []string{"Idea-CRC32: " + model.IdeaCRC32(plan.IdeaID), "Whirlwind local delivery", plan.ID, plan.ReviewedCommit, plan.PlanDocument.ApprovedHash, plan.VerificationID, plan.ReviewID} {
 		if !strings.Contains(message, value) {
 			t.Fatalf("delivery commit lacks accepted provenance %q: %s", value, message)
 		}

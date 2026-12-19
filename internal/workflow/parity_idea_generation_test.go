@@ -19,7 +19,7 @@ func TestParityGeneratorPreservesExplicitFourFieldsAndSeparateEvidence(t *testin
 			if in.Purpose != "generation" {
 				return f.fixture.Run(ctx, in, h)
 			}
-			return explicitIdeaGenerationOutput(t), nil
+			return explicitIdeaGenerationOutput(t, in.CWD), nil
 		})
 	}
 	if err := f.engine.Ideate(ctx, f.project, "2026-11-11"); err != nil {
@@ -45,19 +45,24 @@ func TestParityGeneratorPreservesExplicitFourFieldsAndSeparateEvidence(t *testin
 	}
 }
 
-func explicitIdeaGenerationOutput(t *testing.T) provider.Output {
+func explicitIdeaGenerationOutput(t *testing.T, cwd string) provider.Output {
 	t.Helper()
+	batch := ideaBatch(t)
+	for n := range batch {
+		setFixtureImplementationAssessment(t, cwd, &batch[n])
+	}
+	generation := fixtureGeneratedIdeasJSON(t, batch)
 	var candidates []map[string]any
-	for _, legacy := range ideaBatch(t) {
-		raw, _ := json.Marshal(legacy)
-		var candidate map[string]any
-		_ = json.Unmarshal(raw, &candidate)
+	if err := json.Unmarshal(generation, &candidates); err != nil {
+		t.Fatal(err)
+	}
+	for n, legacy := range batch {
+		candidate := candidates[n]
 		delete(candidate, "category")
 		delete(candidate, "title")
 		delete(candidate, "problem")
 		delete(candidate, "description")
 		candidate["direction"], candidate["what"], candidate["why"], candidate["where"], candidate["how_it_helps"] = legacy.Category, "Explicit "+legacy.Title, legacy.Problem, "billing/"+legacy.Category+".go", legacy.Description
-		candidates = append(candidates, candidate)
 	}
 	raw, _ := json.Marshal(candidates)
 	return provider.Output{Text: string(raw)}

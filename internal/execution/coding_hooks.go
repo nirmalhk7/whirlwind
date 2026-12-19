@@ -43,7 +43,7 @@ func (execution agentHookExecution) runCodingChecks(ctx context.Context, phase s
 		if len(command) > 1 && filepath.Base(command[0]) == "qlty" && (command[1] == "check" || command[1] == "smells") {
 			err = execution.runCodingQlty(ctx, agent.CWD, phase, check)
 		} else {
-			err = runCodingCheck(ctx, agent.CWD, phase, check, nil)
+			err = runCodingCheckConfigured(ctx, agent.CWD, phase, check, command, nil)
 		}
 		if err != nil {
 			return err
@@ -53,11 +53,12 @@ func (execution agentHookExecution) runCodingChecks(ctx context.Context, phase s
 }
 
 func (execution agentHookExecution) runCodingQlty(ctx context.Context, cwd string, phase string, check model.Check) (result error) {
-	root, err := os.MkdirTemp("", "whirlwind-coding-qlty-")
+	temporary, err := process.NewTemporary("whirlwind-coding-qlty-")
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, os.RemoveAll(root)) }()
+	defer func() { result = errors.Join(result, temporary.Remove()) }()
+	root := temporary.Path
 	snapshot := filepath.Join(root, "source")
 	if _, err := freezeHookSnapshot(ctx, cwd, snapshot); err != nil {
 		return fmt.Errorf("freeze %s Qlty source: %w", phase, err)
@@ -90,6 +91,26 @@ func (execution agentHookExecution) runCodingQlty(ctx context.Context, cwd strin
 }
 
 func runCodingCheck(ctx context.Context, cwd string, phase string, check model.Check, stdout io.Writer, runtimeEnv ...string) error {
+	return runCodingCheckConfigured(ctx, cwd, phase, check, check.Command, stdout, runtimeEnv...)
+}
+
+func runCodingCheckConfigured(ctx context.Context, cwd string, phase string, check model.Check, configuredCommand []string, stdout io.Writer, runtimeEnv ...string) error {
+	eligibleNpmTest := (phase == "pre_coding" || phase == "post_coding") && isNpmTestCommand(configuredCommand)
+	if !eligibleNpmTest {
+		return runCodingCheckAttempt(ctx, cwd, phase, check, stdout, runtimeEnv...)
+	}
+	run := func() error {
+		return runCodingCheckAttempt(ctx, cwd, phase, check, stdout, runtimeEnv...)
+	}
+	err := run()
+	var failure *hookFailure
+	if errors.As(err, &failure) && failure.ordinaryExit && !isNpmMissingScript(failure.output) && isRunnerTimeout(failure.output) {
+		return run()
+	}
+	return err
+}
+
+func runCodingCheckAttempt(ctx context.Context, cwd string, phase string, check model.Check, stdout io.Writer, runtimeEnv ...string) error {
 	timeout := 5 * time.Minute
 	if check.TimeoutSeconds > 0 {
 		timeout = time.Duration(check.TimeoutSeconds) * time.Second
@@ -113,15 +134,35 @@ func runCodingCheck(ctx context.Context, cwd string, phase string, check model.C
 		}
 		var exit *exec.ExitError
 		if !errors.Is(err, process.ErrCleanup) && (errors.As(err, &exit) || checkCtx.Err() != nil) {
-			return &hookFailure{
+			failure := &hookFailure{
 				event: phase,
 				diagnostics: fmt.Sprintf("%s (%s) in %s: %v\n%s", check.Name, strings.Join(check.Command, " "),
 					cwd, errors.Join(checkCtx.Err(), err), strings.TrimSpace(output.text)),
+				checkName: check.Name,
+				output:    strings.TrimSpace(output.text),
 			}
+			if checkCtx.Err() == nil && errors.As(err, &exit) {
+				failure.ordinaryExit = exit.ExitCode() == 1
+			}
+			return failure
 		}
 		return fmt.Errorf("%s check %q: %w", phase, check.Name, err)
 	}
 	return nil
+}
+
+func isRunnerTimeout(diagnostics string) bool {
+	message := strings.ToLower(diagnostics)
+	if strings.Contains(message, "context deadline exceeded") || strings.Contains(message, "signal: killed") {
+		return false
+	}
+	return strings.Contains(message, "test timed out in ") && strings.Contains(message, "ms") ||
+		strings.Contains(message, "test timed out after ") && strings.Contains(message, "ms") ||
+		strings.Contains(message, "exceeded timeout of ") && strings.Contains(message, "for a test")
+}
+
+func isNpmMissingScript(output string) bool {
+	return strings.Contains(strings.ToLower(output), "missing script:")
 }
 
 type codingHookSARIF struct{ data bytes.Buffer }

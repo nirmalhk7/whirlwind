@@ -126,6 +126,12 @@ function validRevision(revision) {
 
 function validBundle(bundle) {
   if (bundle?.version !== 1) return false;
+  if (Object.hasOwn(bundle, "idea_crc32")) {
+    if (typeof bundle.idea_crc32 !== "string" || !/^[0-9a-f]{8}$/.test(bundle.idea_crc32))
+      return false;
+    bundle = { ...bundle };
+    delete bundle.idea_crc32;
+  }
   if (bundle.status === "missing") {
     return (
       recordWithOnly(bundle, ["version", "status", "reason"]) &&

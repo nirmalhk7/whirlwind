@@ -10,10 +10,11 @@ export async function launcherPaths(env = process.env) {
   const root = await realpath(
     env.WHIRLWIND_ROOT || dirname(dirname(fileURLToPath(import.meta.url))),
   );
+  const data = resolve(root, env.WHIRLWIND_DATA_DIR || join(homedir(), ".whirlwind"));
   return {
     root,
-    data: resolve(root, env.WHIRLWIND_DATA_DIR || join(homedir(), ".whirlwind")),
-    settings: resolve(root, env.WHIRLWIND_SETTINGS_FILE || "settings.yaml"),
+    data,
+    settings: resolve(root, env.WHIRLWIND_SETTINGS_FILE || join(data, "settings.yaml")),
   };
 }
 

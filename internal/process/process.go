@@ -20,6 +20,11 @@ import (
 
 const processTokenPrefix = "WHIRLWIND_PROCESS_TOKEN="
 
+var privateTempCommands sync.Map
+
+// UsePrivateTemp allocates a short, per-launch TMPDIR only when the command starts.
+func UsePrivateTemp(cmd *exec.Cmd) { privateTempCommands.Store(cmd, true) }
+
 var commandCleanupMu sync.Mutex
 var commandCleanups = make(map[*exec.Cmd][]func())
 var commandStarts = make(map[*exec.Cmd][]func() error)
@@ -87,6 +92,7 @@ func runStartCallbacks(cmd *exec.Cmd) error {
 }
 
 func runCleanupCallbacks(cmd *exec.Cmd) {
+	privateTempCommands.Delete(cmd)
 	commandCleanupMu.Lock()
 	callbacks := commandCleanups[cmd]
 	delete(commandCleanups, cmd)
@@ -164,6 +170,17 @@ func Start(cmd *exec.Cmd) error {
 		runCleanupCallbacks(cmd)
 		return err
 	}
+	if _, ok := privateTempCommands.LoadAndDelete(cmd); ok {
+		state.temporary, err = NewTemporary("ww-run-")
+		if err != nil {
+			if root != "" {
+				err = errors.Join(err, os.Remove(filepath.Join(root, state.record.Token+".json")))
+			}
+			runCleanupCallbacks(cmd)
+			return err
+		}
+		cmd.Env = append(cmd.Env, "TMPDIR="+state.temporary.Path)
+	}
 	managedCommands.Store(cmd, state)
 	if err := startRegisteredCommand(cmd, state, root); err != nil {
 		return err
@@ -195,6 +212,9 @@ func prepareCommandRegistration(cmd *exec.Cmd, root string) (*managedCommand, er
 func startRegisteredCommand(cmd *exec.Cmd, state *managedCommand, root string) error {
 	if err := cmd.Start(); err != nil {
 		managedCommands.Delete(cmd)
+		if state.temporary != nil {
+			err = errors.Join(err, state.temporary.Remove())
+		}
 		if root != "" {
 			_ = os.Remove(filepath.Join(root, token(cmd)+".json"))
 		}

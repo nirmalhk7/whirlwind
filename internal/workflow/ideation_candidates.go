@@ -51,34 +51,6 @@ func newCandidateValidationState(accepted []model.Direction) candidateValidation
 	return state
 }
 
-func (e *Engine) filterDirectionCandidates(ctx context.Context, request directionGenerationRequest, directions []model.Direction, state candidateValidationState) ([]model.Direction, error) {
-	newCandidates := []model.Direction{}
-	for _, candidate := range directions {
-		candidate.ProjectID = request.project.ID
-		candidate.Status = "proposed"
-		candidate.Selected = false
-		candidate.TaskID = ""
-		candidate.RejectionReason = ""
-		candidate.DeferralReason = ""
-		if candidate.ID == "" {
-			candidate.ID = model.NewIdeaID()
-		}
-		candidate, reason, err := e.directionRejectionReason(ctx, request, candidate, state)
-		if err != nil {
-			return nil, err
-		}
-		if reason != "" {
-			if err := e.rejectDuplicateCandidate(ctx, candidate, reason, state.accepted); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		state.categories[candidate.Category] = true
-		newCandidates = append(newCandidates, candidate)
-	}
-	return newCandidates, nil
-}
-
 func (e *Engine) directionRejectionReason(ctx context.Context, request directionGenerationRequest, candidate model.Direction, state candidateValidationState) (model.Direction, string, error) {
 	if state.categories[candidate.Category] {
 		return candidate, "category already has an accepted proposal", nil
@@ -91,10 +63,19 @@ func (e *Engine) directionRejectionReason(ctx context.Context, request direction
 		return candidate, err.Error(), nil
 	}
 	candidate = validated[0]
+	candidate, reason := implementationAssessmentRejection(candidate, request.snapshot)
+	if reason != "" {
+		return candidate, reason, nil
+	}
 	return candidate, "", nil
 }
 
 func (e *Engine) rejectDuplicateCandidate(ctx context.Context, candidate model.Direction, reason string, accepted []model.Direction) error {
+	if reason == implementationAssessmentNeedsRepairReason {
+		// An unresolved assessment is a retryable generation failure, not a
+		// project-wide duplicate. Do not reserve its fingerprint in history.
+		candidate.Fingerprint = ""
+	}
 	if reason == "category already has an accepted proposal" {
 		for _, old := range accepted {
 			if old.Fingerprint != "" && old.Fingerprint == candidate.Fingerprint {

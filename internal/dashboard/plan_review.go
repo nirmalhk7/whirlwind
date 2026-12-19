@@ -79,7 +79,11 @@ func (d *Dashboard) showPlanReview(plan model.ExecutionPlan, content, hash strin
 
 func (d *Dashboard) showPlanReviewControls(plan model.ExecutionPlan, content, hash string, expectedVersion int) {
 	view := tview.NewTextView().SetDynamicColors(false).SetScrollable(true).SetWrap(true)
-	view.SetText("Plan: " + plan.PlanDocument.Path + "\nHash: " + hash + "\nVersion: " + strconv.Itoa(expectedVersion) + "\n\n" + content)
+	prefix := ""
+	if plan.IdeaID != "" {
+		prefix = "Idea CRC32: " + model.IdeaCRC32(plan.IdeaID) + "\n"
+	}
+	view.SetText(prefix + "Plan: " + plan.PlanDocument.Path + "\nHash: " + hash + "\nVersion: " + strconv.Itoa(expectedVersion) + "\n\n" + content)
 	form := tview.NewForm().SetHorizontal(true)
 	result := tview.NewTextView().SetText("Tab / Shift-Tab to select · Enter to activate")
 	feedback := ""
@@ -165,5 +169,15 @@ func (d *Dashboard) submitPlanReview(plan model.ExecutionPlan, action, feedback,
 		onResult(err)
 		return
 	}
-	d.submitWithResult(request, onResult)
+	if action != "approve" {
+		d.submitWithResult(request, onResult)
+		return
+	}
+	d.verifyingPlan = plan.ID
+	d.renderInboxRows("", d.inbox.GetCurrentItem())
+	d.submitWithResult(request, func(err error) {
+		d.verifyingPlan = ""
+		d.renderInboxRows("", d.inbox.GetCurrentItem())
+		onResult(err)
+	})
 }

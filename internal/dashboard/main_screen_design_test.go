@@ -36,7 +36,7 @@ func TestDashboardShowsCompactRoleLabels(t *testing.T) {
 	d.ForceDraw()
 	rendered := screenText(screen)
 	for _, want := range []string{
-		"ID (optimize) · Improve indexing", "Awaiting approval · PL · Improve catalog",
+		"ID (optimize) · Improve indexing", "awaiting_approval · PL · Improve catalog",
 		"RE · Reviewer needs permission", "FZ · Local delivery ready",
 		"CD · Codex · running", "ID · failed",
 	} {
@@ -381,7 +381,7 @@ func TestInboxUsesRecordedSenderWithoutAttemptHistory(t *testing.T) {
 		"inbox":           {record("notice", model.Notification{TaskID: "task", Kind: "question", Message: "Need clarification", Role: "review"})},
 	})
 	label, _ := d.inbox.GetItemText(0)
-	if label != "time unknown · question · RE · Need clarification" {
+	if label != "time unknown · RE · Need clarification" {
 		t.Fatalf("label = %q", label)
 	}
 }
@@ -395,7 +395,7 @@ func TestInboxShowsSavedFinalizerDeliveryWithoutRecordedRole(t *testing.T) {
 		"inbox":           {record("notice", model.Notification{TaskID: "task", Kind: "delivery", Message: message})},
 	})
 	label, _ := d.inbox.GetItemText(0)
-	if label != "time unknown · delivery · FZ · "+message {
+	if label != "time unknown · FZ · "+message {
 		t.Fatalf("saved Finalizer delivery missing from Inbox: %q", label)
 	}
 }
@@ -420,7 +420,7 @@ func TestInboxSkipsAutomaticReviewHandoffsButShowsFinalizationApproval(t *testin
 	})
 	d.ForceDraw()
 	rendered := screenText(screen)
-	for _, want := range []string{"Local delivery ready", "Awaiting approval · FZ · Approve local finalization"} {
+	for _, want := range []string{"Local delivery ready", "awaiting_approval · FZ · Approve local finalization"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("Inbox omitted %q", want)
 		}
@@ -459,9 +459,9 @@ func TestInboxPlanKeepsItsRowThroughReviewAndOpensCheckout(t *testing.T) {
 	selected := d.inboxRows[d.inbox.GetCurrentItem()].id
 	plan.PlanDocument.ApprovedHash = plan.PlanDocument.Hash
 	for _, state := range []struct{ stage, status string }{
-		{"coding", "in_coding"}, {"review", "in_reviewing"}, {"repair", "in_coding"},
-		{"review", "in_reviewing"}, {"paused", "paused"}, {"submitting", "finalizing"},
-		{"complete", "complete"},
+		{"coding", "approved"}, {"review", "reviewing"}, {"repair", "coding"},
+		{"review", "reviewing"}, {"paused", "paused"}, {"submitting", "finalizing"},
+		{"complete", "ready"},
 	} {
 		plan.Stage = state.stage
 		if state.stage == "complete" {

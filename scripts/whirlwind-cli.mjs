@@ -23,6 +23,8 @@ const help = `Usage: whirlwind <command>
   stop      Stop the local supervisor
   restart   Restart the local supervisor
   doctor    Check local supervisor prerequisites
+  deps prepare PROJECT --commit SHA  Prepare locked npm dependencies
+  setup     Install the local MiniLM model for cosine screening
   state backup NEW_DIRECTORY
   state restore BACKUP_DIRECTORY NEW_DIRECTORY
   state storage Show disk usage and preview retention
@@ -38,6 +40,7 @@ const help = `Usage: whirlwind <command>
   memory disable PROJECT ROLE ATTEMPT VERSION
   memory rollback PROJECT ROLE ATTEMPT VERSION
   memory clear PROJECT ROLE
+  PLAN accepts a full plan ID or eight-digit idea CRC32.
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
   eval coding-efficiency FILE
@@ -55,6 +58,7 @@ export async function runCLI(args) {
   if (helpRequested) console.log(help);
   const policyRequested = args[0] === "policy";
   const onboardRequested = args[0] === "onboard";
+  const setupRequested = args[0] === "setup" && args.length === 1;
   const memoryRequested = args[0] === "memory";
   const codingEfficiencyRequested = args[0] === "eval" && args[1] === "coding-efficiency";
   const inspectRequested = args[0] === "inspect";
@@ -66,8 +70,10 @@ export async function runCLI(args) {
     new Set(logFlags).size === logFlags.length &&
     logFlags.every((flag) => flag === "--follow" || flag === "--raw");
   const valid =
+    args[0] === "deps" ||
     policyRequested ||
     onboardRequested ||
+    setupRequested ||
     memoryRequested ||
     traceRequested ||
     codingEfficiencyRequested ||
@@ -82,6 +88,14 @@ export async function runCLI(args) {
   if (!["darwin", "linux"].includes(process.platform))
     throw new Error("Whirlwind launcher supports macOS and Linux.");
   if (onboardRequested) return onboard(args.slice(1));
+  if (args[0] === "deps") {
+    const { root } = await launcherPaths();
+    return runLocalCommand(root, "whirlwind", args);
+  }
+  if (setupRequested) {
+    const { root } = await launcherPaths();
+    return runLocalCommand(root, "whirlwind", ["setup"]);
+  }
   if (policyRequested) return projectPolicy(args.slice(1));
   if (memoryRequested) return projectMemory(args.slice(1));
   if (codingEfficiencyRequested) {
@@ -299,8 +313,40 @@ async function inspectTask(args) {
   const { result } = await request(await localConfiguration(), "inspect.recovery", {
     plan_id: args[0],
   });
-  console.log(JSON.stringify(result, null, 2));
+  let finalization;
+  let finalizationError;
+  if (result.stage === "complete") {
+    try {
+      ({ result: finalization } = await request(
+        await localConfiguration(),
+        "finalization.inspect",
+        {
+          plan_id: args[0],
+        },
+      ));
+    } catch (error) {
+      finalizationError = error.message;
+    }
+  }
+  console.log(
+    JSON.stringify(inspectionWithPushPreview(result, finalization, finalizationError), null, 2),
+  );
   return 0;
+}
+
+export function inspectionWithPushPreview(recovery, finalization, error = "") {
+  if (recovery.stage !== "complete") return recovery;
+  if (finalization?.push_preview) return { ...recovery, push_preview: finalization.push_preview };
+  if (error) {
+    return {
+      ...recovery,
+      push_preview: {
+        supported: false,
+        reason: `Finalization inspection unavailable: ${error}`,
+      },
+    };
+  }
+  return recovery;
 }
 
 async function traceDelivery(args) {
@@ -365,7 +411,9 @@ async function portableEvidence(args) {
         payload: { commit },
       }),
     )
-    .catch(() => {
+    .catch((error) => {
+      if (/ambiguous idea CRC32|unknown idea CRC32|has no plan yet/.test(error.message))
+        throw error;
       throw new Error("Could not request portable evidence from the local supervisor");
     });
   console.log(serializePortableEvidence(result, Number(version), commit));

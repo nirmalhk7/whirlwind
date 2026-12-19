@@ -19,9 +19,12 @@ func TestBoundedContextReplayWithGrowingHistory(t *testing.T) {
 	project, err := engine.Project(ctx, task.ProjectID)
 	requireWorkflowSuccess(t, err)
 	project = setTestMemoryPolicy(t, engine, project, true)
+	taskRecord, err := engine.Store.Get(ctx, "execution_plans", task.ID)
+	requireWorkflowSuccess(t, err)
 	task.Issue.Title, task.Issue.Body = "Indexing regression", ""
 	task.PlanVersion = 4
 	task.Handoff = model.Handoff{CompletedCriteria: []string{"Verified fixture integrity ✓"}}
+	requireWorkflowSuccess(t, engine.Store.Put(ctx, "execution_plans", task.ID, task, taskRecord.Version))
 
 	const (
 		required    = "Policy: edit only result.txt. Approved acceptance: retain the full résumé fixture."
@@ -39,7 +42,6 @@ func TestBoundedContextReplayWithGrowingHistory(t *testing.T) {
 	version := 0
 	for _, evidence := range []struct{ id, note string }{
 		{"unmatched", "Preserve the report format"},
-		{"over-count", "Use the indexing sample"},
 		{"third", "Keep the indexing input"},
 		{"second", "Use the indexing harness"},
 		{"selected", lesson},
@@ -72,6 +74,11 @@ func TestBoundedContextReplayWithGrowingHistory(t *testing.T) {
 			Required: mandatory, Role: run.input.Role, PolicyHash: project.PolicyHash,
 		})
 		requireWorkflowSuccess(t, err)
+		memoryRecall, err := run.projectMemoryPrompt()
+		requireWorkflowSuccess(t, err)
+		if len(memoryRecall.Prompt) > 2048 {
+			t.Fatalf("memory block exceeded its independent UTF-8 byte cap: %d", len(memoryRecall.Prompt))
+		}
 		run.project.Policy.ContextInputTokens = limit
 		requireWorkflowSuccess(t, run.buildContextPack())
 		requireWorkflowSuccess(t, run.prepareAttemptResume(chosen))
@@ -99,12 +106,13 @@ func TestBoundedContextReplayWithGrowingHistory(t *testing.T) {
 	}
 
 	const allowance = 2048
+	const widerAllowance = 4096
 	// Seed persisted history without generating filesystem run logs for each old attempt.
 	historyStore := &store.Store{DB: engine.Store.DB}
-	var smallPrompt, smallKey, smallTightKey string
-	for _, span := range [][2]int{{0, 10}, {10, 1000}} {
-		changes := make([]store.Change, 0, 2*(span[1]-span[0]))
-		for n := span[0]; n < span[1]; n++ {
+	seedHistory := func(start, end int) {
+		t.Helper()
+		changes := make([]store.Change, 0, 2*(end-start))
+		for n := start; n < end; n++ {
 			id := fmt.Sprintf("old-%04d", n)
 			old := source
 			old.AttemptID, old.PlanVersion, old.Error = id, task.PlanVersion-1, history
@@ -115,26 +123,61 @@ func TestBoundedContextReplayWithGrowingHistory(t *testing.T) {
 				store.Change{Kind: "questions", ID: id, Value: oldQuestions})
 		}
 		requireWorkflowSuccess(t, historyStore.Write(ctx, changes, nil))
-		prompt, key, decisions, minimum := replay(t, allowance)
-		want := []memoryRecallDecision{
-			{"selected", recallIncluded}, {"second", recallIncluded}, {"third", recallIncluded},
-			{"over-count", "lesson_limit"}, {"unmatched", recallUnmatched},
+	}
+
+	seedHistory(0, 10)
+	smallPrompt, smallKey, smallDecisions, minimum := replay(t, allowance)
+	wantSmall := []memoryRecallDecision{
+		{"selected", recallIncluded}, {"second", recallIncluded}, {"third", recallIncluded},
+		{"unmatched", recallUnmatched},
+	}
+	if !strings.Contains(smallPrompt, lesson) || strings.Count(smallPrompt, `"note":`) != 3 ||
+		!slices.Equal(smallDecisions, wantSmall) {
+		t.Fatalf("2,048-byte total allowance did not preserve applicable lessons: %+v", smallDecisions)
+	}
+	tight, smallTightKey, decisions, _ := replay(t, minimum)
+	wantSmallTight := slices.Clone(wantSmall)
+	for i := range wantSmallTight {
+		if wantSmallTight[i].Reason == recallIncluded {
+			wantSmallTight[i].Reason = recallContextBudget
 		}
-		if !strings.Contains(prompt, lesson) || strings.Count(prompt, `"note":`) != maxRecallLessons ||
-			!slices.Equal(decisions, want) {
-			t.Fatalf("history %d: incomplete lesson or incorrect recall evidence: %+v", span[1], decisions)
-		}
-		tight, tightKey, decisions, _ := replay(t, minimum)
-		for i := range maxRecallLessons {
-			want[i].Reason = recallContextBudget
-		}
-		if len(tight) != minimum || strings.Contains(tight, `"note":`) || !slices.Equal(decisions, want) {
-			t.Fatalf("history %d: advisory was not omitted whole with reasons: %+v", span[1], decisions)
-		}
-		if span[0] == 0 {
-			smallPrompt, smallKey, smallTightKey = prompt, key, tightKey
-		} else if prompt != smallPrompt || key != smallKey || tightKey != smallTightKey {
-			t.Fatal("growing out-of-scope history changed the replayed pack or stored evidence key")
-		}
+	}
+	if len(tight) != minimum || strings.Contains(tight, `"note":`) || !slices.Equal(decisions, wantSmallTight) {
+		t.Fatalf("minimum total allowance did not omit advisory lessons whole: %+v", decisions)
+	}
+	seedHistory(10, 1000)
+	historyPrompt, historyKey, historyDecisions, historyMinimum := replay(t, allowance)
+	if historyPrompt != smallPrompt || historyKey != smallKey || !slices.Equal(historyDecisions, wantSmall) || historyMinimum != minimum {
+		t.Fatal("growing out-of-scope history changed the 2,048-byte replayed pack or stored evidence key")
+	}
+	historyTight, historyTightKey, historyTightDecisions, _ := replay(t, historyMinimum)
+	if historyTight != tight || historyTightKey != smallTightKey || !slices.Equal(historyTightDecisions, wantSmallTight) {
+		t.Fatal("growing out-of-scope history changed the minimum-budget replay or stored evidence key")
+	}
+
+	// Grow applicability beyond the five-lesson recall cap. The independent
+	// 2,048-byte memory block remains bounded while a larger total context leaves room.
+	memory, err := engine.ReadProjectMemory(ctx, project.ID, source.Role)
+	requireWorkflowSuccess(t, err)
+	version = memory.Version
+	for _, evidence := range []struct{ id, note string }{
+		{"over-count", "Use the indexing sample"},
+		{"fourth", "Use the indexing examples"},
+		{"fifth", "Keep the indexing controls"},
+	} {
+		extra := source
+		extra.AttemptID, extra.Task, extra.PlanVersion, extra.OperationID = evidence.id, "", 0, evidence.id
+		requireWorkflowSuccess(t, engine.Store.Put(ctx, "sessions", evidence.id, extra, 0))
+		version, err = engine.RememberProjectLesson(ctx, project.ID, source.Role, evidence.id, evidence.note, project.PolicyHash, version)
+		requireWorkflowSuccess(t, err)
+	}
+	widePrompt, _, wideDecisions, _ := replay(t, widerAllowance)
+	wantWide := []memoryRecallDecision{
+		{"fifth", recallIncluded}, {"fourth", recallIncluded}, {"over-count", recallIncluded},
+		{"selected", recallIncluded}, {"second", recallIncluded}, {"third", "lesson_limit"}, {"unmatched", recallUnmatched},
+	}
+	if !strings.Contains(widePrompt, lesson) || strings.Count(widePrompt, `"note":`) != 5 ||
+		!slices.Equal(wideDecisions, wantWide) || len(widePrompt) > widerAllowance {
+		t.Fatalf("larger allowance did not fit five complete lessons: %+v", wideDecisions)
 	}
 }

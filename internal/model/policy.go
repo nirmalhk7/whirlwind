@@ -1,6 +1,7 @@
 package model
 
 type Check struct {
+	Playwright           bool              `json:"playwright,omitempty" yaml:"playwright,omitempty"`
 	Mode                 string            `json:"mode,omitempty" yaml:"mode"`
 	DependsOn            []string          `json:"depends_on,omitempty" yaml:"depends_on"`
 	Required             *bool             `json:"required,omitempty" yaml:"required"`

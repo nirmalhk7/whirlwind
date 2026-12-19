@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -126,6 +127,7 @@ func testEngine(t *testing.T) (*Engine, model.ExecutionPlan, string) {
 	task, e := s.IngestIssue(ctx, project, model.Issue{Number: 1, Title: "file", Body: "add file", State: "OPEN", Labels: []string{"whirlwind:ready"}})
 	requireWorkflowSuccess(t, e)
 	engine := New(s, fakeGitHub{}, root)
+	engine.IdeaEmbedder = deterministicWorkflowTestEmbedder
 	engine.PlansRoot = filepath.Join(root, "plan_versions")
 	// Most workflow fixtures represent already selected work; intake gates have dedicated tests.
 	task.Selection = &model.SelectionAuthorization{CandidateID: "fixture-selection", CandidateVersion: 1, Objective: task.Issue.Title, PolicyHash: hash, SelectedAt: "2026-10-22T00:00:00Z"}
@@ -142,6 +144,21 @@ func testEngine(t *testing.T) (*Engine, model.ExecutionPlan, string) {
 	// prepareWorkspace supplies for a dispatched Coding task.
 	task.Base = submissionGit(t, repo, "rev-parse", "HEAD")
 	return engine, task, repo
+}
+
+func deterministicWorkflowTestEmbedder(_ context.Context, texts []string) ([][]float64, error) {
+	vectors := make([][]float64, len(texts))
+	for index, text := range texts {
+		vector := make([]float64, 384)
+		for block := 0; block < 12; block++ {
+			sum := sha256.Sum256([]byte(text + string(rune(block))))
+			for offset, value := range sum {
+				vector[block*32+offset] = float64(int(value) - 127)
+			}
+		}
+		vectors[index] = vector
+	}
+	return vectors, nil
 }
 
 func installFixtureAgentQueues(t *testing.T, s *store.Store) {

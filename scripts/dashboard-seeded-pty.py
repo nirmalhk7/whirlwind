@@ -141,6 +141,13 @@ def open_plan_review(session, objective):
 def initial_session(session, data):
     see(session, b"Terminal Fixture")
     see(session, b"Draft export idea")
+    see(session, b"Decline fixture proposal")
+    column, row = find_inbox_row(session, "Decline fixture proposal", "draft")
+    send(session, f"\x1b[<35;{column};{row}M".encode("ascii"))
+    click_text(session, "[Menu]")
+    see(session, b"Projects actions")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
     if "Changes requested" in session.screen_text():
         raise AssertionError("automatic reviewer handoff appeared in Inbox")
     (data / "block-snapshot").touch()
@@ -177,10 +184,12 @@ def initial_session(session, data):
     checked_wait(
         session,
         lambda: any(
-            "idea_draft_fixture" in line and "Draft export idea" in line
+            re.search(r"\b\d{2}/\d{2} \d{2}:\d{2} [o·] draft\b", line)
+            and "4324a08f" in line
+            and "Draft export idea" in line
             for line in session.screen_text().splitlines()
         ),
-        "idea ID displayed on its Inbox row",
+        "short date, time, and idea ID displayed on its Inbox row",
     )
     step(
         session,
@@ -206,11 +215,11 @@ def initial_session(session, data):
     decision(session, data, "idea.approve", 1, b"\t" * 5 + ENTER)
     checked_wait(
         session,
-        lambda: find_inbox_row(session, "Draft advanced elsewhere", "approved") is not None,
+        lambda: find_inbox_row(session, "Draft advanced elsewhere", "preapproved") is not None,
         "draft approval reflected in Inbox",
     )
     step(
-        session, inbox_row_click(session, "Active planning idea", "in_process"), b"Cancel planning"
+        session, inbox_row_click(session, "Active planning idea", "preapproved"), b"Cancel planning"
     )
     decision(session, data, "planner.cancel", 1, b"\t" + ENTER)
     checked_wait(
@@ -232,10 +241,10 @@ def initial_session(session, data):
         "archived idea removed from Inbox",
     )
 
-    see(session, b"Awaiting approval")
+    see(session, b"awaiting_approval")
     step(
         session,
-        inbox_row_click(session, "Verify fixture output", "Awaiting approval"),
+        inbox_row_click(session, "Verify fixture output", "awaiting_approval"),
         b"Plan review",
     )
     see(session, b"Request changes")
@@ -256,13 +265,13 @@ def initial_session(session, data):
     decision(session, data, "plan.review", 1, b"\t" + ENTER)
     checked_wait(
         session,
-        lambda: find_inbox_row(session, "Verify revised fixture output", "in_coding") is not None,
-        "approved plan still in Inbox with in_coding status",
+        lambda: find_inbox_row(session, "Verify revised fixture output", "approved") is not None,
+        "approved plan still in Inbox with approved status",
     )
     checked_wait(
         session,
-        lambda: find_inbox_row(session, "Inspect plan in review", "in_reviewing") is not None,
-        "reviewing plan in Inbox with in_reviewing status",
+        lambda: find_inbox_row(session, "Inspect plan in review", "reviewing") is not None,
+        "reviewing plan in Inbox with reviewing status",
     )
 
     # Open a saved clarification and leave without submitting a decision.
@@ -284,11 +293,13 @@ def answer_fixture_question(session, data):
 def reopened_session(session, data):
     see(session, b"Terminal Fixture")
     send(session, b"\t\t\t")
-    select_plan(session, 2, b"Which fixture encoding?")
+    select_plan(session, 2, b"Failing test: FAIL src/__tests__/seoPages.test.ts", keep_open=True)
+    see(session, b"TypeError: Cannot read properties of undefined")
+    close_modal(session)
     answer_fixture_question(session, data)
     step(
         session,
-        inbox_row_click(session, "Inspect completed fixture", "complete"),
+        inbox_row_click(session, "Inspect completed fixture", "ready"),
         b"Checkout command",
     )
     see(session, b"switch -- 'delivery/fixture'")
@@ -370,13 +381,154 @@ def marquee_session(session):
 
 def checkout_session(session):
     see(session, b"Terminal Fixture")
-    click = inbox_row_click(session, "Completed checkout fixture", "complete")
+    click = inbox_row_click(session, "Completed checkout fixture", "ready")
     step(session, click + ENTER, b"Approved document hash: approved-fixture-hash")
     step(session, b"G", b"git -C '/tmp/delivered-fixture' switch --detach 'delivered-fixture'")
     see(session, b"branch: delivery/fixture | commit: delivered-fixture")
     close_modal(session)
     quit_session(session)
     print("PASS: completed Inbox row opened the approved plan and its exact checkout command")
+
+
+def mouse_button(column, row, button=0):
+    return f"\x1b[<{button};{column};{row}M\x1b[<{button};{column};{row}m".encode("ascii")
+
+
+def click_text(session, marker, button=0):
+    see(session, marker.encode("ascii"))
+    for row, line in enumerate(session.screen_text().splitlines(), 1):
+        if marker in line:
+            send(session, mouse_button(line.index(marker) + 1, row, button))
+            return
+
+
+def hover_settings(enabled=None):
+    document = {"version": 1, "workers": {}, "providers": [], "agents": {}}
+    if enabled is not None:
+        document["dashboard"] = {"hover_select": enabled}
+    return json.dumps(document)
+
+
+def wait_for_preference_poll(session):
+    deadline = time.monotonic() + 2.1
+    while time.monotonic() < deadline:
+        if not session.read_available(0.1):
+            raise AssertionError("dashboard exited while reloading preferences")
+
+
+def assert_hover_focus(session, expected_menu):
+    for row, line in enumerate(session.screen_text().splitlines(), 1):
+        if "Terminal Fixture" in line[:26]:
+            send(session, mouse_button(line.index("Terminal Fixture") + 1, row, button=2))
+            break
+    see(session, b"Projects actions")
+    close_modal(session)
+    checked_wait(
+        session, lambda: find_inbox_row(session, "Decline fixture proposal"), "decline fixture row"
+    )
+    column, row = find_inbox_row(session, "Decline fixture proposal")
+    send(session, f"\x1b[<35;{column};{row}M".encode("ascii"))
+    click_text(session, "[Menu]")
+    see(session, expected_menu)
+    close_modal(session)
+
+
+def check_hover_reload(session, settings):
+    assert_hover_focus(session, b"Projects actions")
+    click_text(session, "[Menu]")
+    see(session, b"Projects actions")
+    replacement = settings.with_suffix(".tmp")
+    replacement.write_text(hover_settings(True), encoding="utf-8")
+    replacement.replace(settings)
+    wait_for_preference_poll(session)
+    see(session, b"Projects actions")
+    close_modal(session)
+    assert_hover_focus(session, b"Inbox actions")
+
+    settings.write_text("dashboard: [", encoding="utf-8")
+    wait_for_preference_poll(session)
+    assert_hover_focus(session, b"Inbox actions")
+    settings.unlink()
+    wait_for_preference_poll(session)
+    assert_hover_focus(session, b"Inbox actions")
+    settings.write_text(hover_settings(), encoding="utf-8")
+    wait_for_preference_poll(session)
+    assert_hover_focus(session, b"Projects actions")
+    settings.write_text(hover_settings(True), encoding="utf-8")
+    wait_for_preference_poll(session)
+    print("PASS: one open dashboard reloaded hover settings from its custom YAML.")
+
+
+def mouse_session(session, settings):
+    see(session, b"Draft export idea")
+    check_hover_reload(session, settings)
+    click_text(session, "[Menu]")
+    see(session, b"Projects actions")
+    click_text(session, "Keyboard and mouse help")
+    see(session, b"Keyboard instructions")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
+
+    click_text(session, "Terminal Fixture")
+    see(session, b"Project setup: fixture-project-setup")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
+
+    click_text(session, "fixture-fail")
+    see(session, b"Run error: fixture ideation failed")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
+
+    click_text(session, "Agents")
+    see(session, b"Agent queues and connections")
+    click_text(session, "[Close]")
+    checked_wait(
+        session,
+        lambda: find_inbox_row(session, "Decline fixture proposal", "draft"),
+        "draft row after closing agent inspection",
+    )
+    column, row = find_inbox_row(session, "Decline fixture proposal", "draft")
+    send(session, f"\x1b[<35;{column};{row}M".encode("ascii"))
+    # The next click opens the menu for the panel selected by pointer motion.
+    click_text(session, "[Menu]")
+    see(session, b"Inbox actions")
+    click_text(session, "Open selected Inbox item")
+    see(session, b"Saved idea and provenance")
+    see(session, b"Idea: rejected-idea")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
+
+    # The final Inbox row is the plan in review. One wheel step from the
+    # preceding row should select it without opening it.
+    checked_wait(
+        session, lambda: find_inbox_row(session, "Inspect plan in review"), "reviewing Inbox row"
+    )
+    column, row = find_inbox_row(session, "Inspect plan in review")
+    send(session, f"\x1b[<35;{column};{row - 1}M\x1b[<65;{column};{row - 1}M".encode("ascii"))
+    click_text(session, "[Menu]")
+    click_text(session, "Open selected Inbox item")
+    see(session, b"State: review")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
+
+    click_text(session, "Inspect plan in review", button=2)
+    see(session, b"Inbox actions")
+    click_text(session, "Open selected Inbox item")
+    see(session, b"State: review")
+    click_text(session, "[Close]")
+    see(session, b"Draft export idea")
+    click_text(session, "[Menu]")
+    click_text(session, "Quit dashboard")
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        status = session.child_status(os.WNOHANG)
+        if status is not None:
+            if status != 0:
+                raise AssertionError(f"mouse quit exited with wait status {status}")
+            return
+        if not session.read_available(0.05):
+            time.sleep(0.05)  # The PTY can close before the launcher is reaped.
+    raise AssertionError("mouse quit left the dashboard running")
 
 
 def main():
@@ -390,6 +542,13 @@ def main():
         finally:
             session.close()
         return
+    settings = data / "custom-dashboard.yaml"
+    settings.write_text(hover_settings(False), encoding="utf-8")
+    mouse = PTYSession({**env, "WHIRLWIND_SETTINGS_FILE": str(settings)}, columns=TERMINAL_COLUMNS)
+    try:
+        mouse_session(mouse, settings)
+    finally:
+        mouse.close()
     for drive in (initial_session, reopened_session):
         session = PTYSession(env, columns=TERMINAL_COLUMNS)
         try:

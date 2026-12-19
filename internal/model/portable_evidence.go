@@ -3,12 +3,13 @@ package model
 // PortableEvidence contains only fixed statuses, approved identity digests and
 // positional references. It is safe to serialize without walking source records.
 type PortableEvidence struct {
-	Version  int                 `json:"version"`
-	Status   string              `json:"status"`
-	Reason   string              `json:"reason,omitempty"`
-	Revision *EvidenceRevision   `json:"revision,omitempty"`
-	Criteria []EvidenceCriterion `json:"criteria,omitempty"`
-	Checks   []EvidenceCheck     `json:"checks,omitempty"`
+	IdeaCRC32 string              `json:"idea_crc32,omitempty"`
+	Version   int                 `json:"version"`
+	Status    string              `json:"status"`
+	Reason    string              `json:"reason,omitempty"`
+	Revision  *EvidenceRevision   `json:"revision,omitempty"`
+	Criteria  []EvidenceCriterion `json:"criteria,omitempty"`
+	Checks    []EvidenceCheck     `json:"checks,omitempty"`
 }
 
 type EvidenceRevision struct {

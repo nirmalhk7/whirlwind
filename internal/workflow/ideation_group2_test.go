@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -69,9 +71,14 @@ func TestOverlongIdeationRetriesWithoutSaving(t *testing.T) {
 	batch := ideaBatch(t)
 	const overlongMarker = "overlong-description-marker "
 	batch[0].Description = strings.Repeat(overlongMarker, 36)
-	fixture := &ideationFixture{batch: batch}
+	fixture := &ideationFixture{t: t, batch: batch}
 	e.Adapter = func(model.Provider) provider.Adapter { return fixture }
 	project, _ := e.Project(ctx, task.ProjectID)
+	if err := os.WriteFile(filepath.Join(project.Path, "fixture.go"), []byte("package fixture\nfunc existingMarker() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	submissionGit(t, project.Path, "add", "fixture.go")
+	submissionGit(t, project.Path, "commit", "-m", "Add ideation source fixture")
 	if err := e.Ideate(ctx, project, "2026-10-14"); err == nil || !strings.Contains(err.Error(), "no worthwhile new direction") {
 		t.Fatalf("overlong ideas accepted: %v", err)
 	}

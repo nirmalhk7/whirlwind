@@ -194,3 +194,43 @@ func TestPolicyApprovalReplacesFlatEntryForExistingCheckoutID(t *testing.T) {
 		t.Fatalf("approved policy did not apply to the existing project: %+v, %v", project, err)
 	}
 }
+
+func TestFlatProjectRetainsBrowserCheckInApprovedPolicy(t *testing.T) {
+	source := editorSource(t)
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf(projectFixtureInitFailure, out, err)
+	}
+	root := filepath.Join(t.TempDir(), "qlty")
+	raw := editorYAML + fmt.Sprintf(`projects:
+  - path: %q
+    id: browser-fixture
+    checks:
+      - npm run unit
+    playwright_checks:
+      - name: mobile
+        command: [npm, run, "test:browser"]
+        timeout_seconds: 90
+    allowed_paths: "**"
+    qlty_root: %q
+`, repo, root)
+	if err := os.WriteFile(source.path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	record, err := source.store.Get(t.Context(), "projects", "browser-fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.Decode[model.Project](record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := project.Policy.Checks
+	if !project.ManagedPolicy || len(checks) != 3 || checks[0].Name != "qlty" || checks[1].Playwright ||
+		!checks[2].Playwright || checks[2].Name != "mobile" || !reflect.DeepEqual(checks[2].Command, []string{"npm", "run", "test:browser"}) {
+		t.Fatalf("incorrect approved browser check alongside normal verification: %+v", checks)
+	}
+}

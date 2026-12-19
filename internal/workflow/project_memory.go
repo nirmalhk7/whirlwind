@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -199,6 +200,14 @@ func (e *Engine) saveMemoryLesson(ctx context.Context, view ProjectMemoryView, p
 	source := attempt.AttemptID
 	lesson := model.RoleLesson{AttemptID: source, PlanID: attempt.Task, PlanVersion: attempt.PlanVersion, OperationID: attempt.OperationID,
 		SourcePolicy: attempt.PolicyHash, SourceCommit: attempt.ContextCommit, RecordedAt: time.Now().UTC().Format(time.RFC3339Nano), Note: note}
+	preconditions := []store.Change{store.VersionPrecondition("sessions", source, provenance.version)}
+	if !quarantine {
+		evidencePreconditions, err := e.bindLessonEvidence(ctx, &lesson, attempt)
+		if err != nil {
+			return 0, err
+		}
+		preconditions = append(preconditions, evidencePreconditions...)
+	}
 	var added bool
 	var err error
 	if quarantine {
@@ -212,7 +221,98 @@ func (e *Engine) saveMemoryLesson(ctx context.Context, view ProjectMemoryView, p
 	if !added {
 		return view.Version, nil
 	}
-	return e.saveProjectMemoryView(ctx, view, project, attempt.Role, store.VersionPrecondition("sessions", source, provenance.version))
+	return e.saveProjectMemoryView(ctx, view, project, attempt.Role, preconditions...)
+}
+
+func (e *Engine) bindLessonEvidence(ctx context.Context, lesson *model.RoleLesson, attempt model.Attempt) ([]store.Change, error) {
+	lesson.SourceAttemptEvidence = memoryAttemptEvidence(attempt)
+	if attempt.Task == "" {
+		return nil, nil
+	}
+	record, err := e.Store.Get(ctx, "execution_plans", attempt.Task)
+	if err != nil {
+		return nil, err
+	}
+	task, err := store.Decode[model.ExecutionPlan](record)
+	if err != nil {
+		return nil, err
+	}
+	if task.ID != attempt.Task || task.ProjectID != attempt.ProjectID || task.PlanVersion != attempt.PlanVersion {
+		return nil, store.ErrConflict
+	}
+	preconditions := []store.Change{store.VersionPrecondition("execution_plans", attempt.Task, record.Version)}
+	lesson.SourcePlanEvidence = memoryPlanEvidence(task)
+	lesson.SourceVerificationID = task.VerificationID
+	if task.VerificationID == "" {
+		return preconditions, nil
+	}
+	verification, err := e.Store.Get(ctx, "verification", task.VerificationID)
+	if errors.Is(err, store.ErrNotFound) {
+		preconditions = append(preconditions, store.VersionPrecondition("verification", task.VerificationID, 0))
+		// Keep the reference so recall fails closed until evidence is restored.
+		return preconditions, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	preconditions = append(preconditions, store.VersionPrecondition("verification", task.VerificationID, verification.Version))
+	lesson.SourceVerificationEvidence, err = memoryVerificationEvidence(verification)
+	return preconditions, err
+}
+
+func memoryAttemptEvidence(attempt model.Attempt) string {
+	raw, _ := json.Marshal(struct {
+		AttemptID, ProjectID, Role, Task string
+		PlanVersion                      int
+		OperationID, PolicyHash, Commit  string
+		Finished                         bool
+		FinishedAt, Status               string
+		Success                          *bool
+	}{attempt.AttemptID, attempt.ProjectID, attempt.Role, attempt.Task, attempt.PlanVersion, attempt.OperationID,
+		attempt.PolicyHash, attempt.ContextCommit, attempt.Finished, attempt.FinishedAt, attempt.Status, attempt.Success})
+	return model.Fingerprint(raw)
+}
+
+func memoryPlanEvidence(task model.ExecutionPlan) string {
+	input := struct {
+		ID, ProjectID, IssueTitle, IssueBody string
+		PlanVersion                          int
+		Plan                                 *model.PlanSpecification
+		PlanDocument                         *model.PlanDocument
+		Approval                             *model.Provenance
+		Selection                            *model.SelectionAuthorization
+		Approved                             bool
+		VerificationID, ReviewID             string
+		Base, ReviewedCommit, Fingerprint    string
+	}{task.ID, task.ProjectID, task.Issue.Title, task.Issue.Body, task.PlanVersion, task.Plan, task.PlanDocument, task.Approval,
+		task.Selection, task.Approved, task.VerificationID, task.ReviewID, task.Base, task.ReviewedCommit, task.Fingerprint}
+	raw, _ := json.Marshal(input)
+	return model.Fingerprint(raw)
+}
+
+type memoryVerificationSnapshot struct {
+	Stage          string               `json:"stage"`
+	Provenance     model.Provenance     `json:"provenance"`
+	RunnerManifest json.RawMessage      `json:"runner_manifest"`
+	RunnerReport   memoryReportSnapshot `json:"runner_report"`
+	LegacyReport   memoryReportSnapshot `json:"report"`
+}
+
+type memoryReportSnapshot struct {
+	Passed  bool            `json:"passed"`
+	Results json.RawMessage `json:"results"`
+}
+
+func memoryVerificationEvidence(record model.Record) (string, error) {
+	evidence, err := store.Decode[memoryVerificationSnapshot](record)
+	if err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(evidence)
+	if err != nil {
+		return "", err
+	}
+	return model.Fingerprint(raw), nil
 }
 
 func (e *Engine) saveProjectMemoryView(ctx context.Context, view ProjectMemoryView, project model.Record, role string, preconditions ...store.Change) (int, error) {

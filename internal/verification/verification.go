@@ -5,36 +5,38 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"whirlwind/internal/execution"
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 )
 
 type Result struct {
-	Autofix          *AutofixProposal       `json:"autofix,omitempty"`
-	AutofixArtifact  string                 `json:"autofix_artifact,omitempty"`
-	Artifacts        []CommandArtifact      `json:"artifacts,omitempty"`
-	QualityIdentity  *model.QualityIdentity `json:"quality_identity,omitempty"`
-	Runtime          RuntimeIdentity        `json:"runtime,omitempty"`
-	ExecutionProfile string                 `json:"execution_profile,omitempty"`
-	ReusedFrom       string                 `json:"reused_from,omitempty"`
-	Command          []string               `json:"command"`
-	TimeoutSeconds   int                    `json:"timeout_seconds"`
-	StartedAt        string                 `json:"started_at"`
-	FinishedAt       string                 `json:"finished_at"`
-	ExitCode         *int                   `json:"exit_code"`
-	Truncated        bool                   `json:"truncated"`
-	OutputArtifact   string                 `json:"output_artifact,omitempty"`
-	Diagnostics      string                 `json:"diagnostics,omitempty"`
-	Name             string                 `json:"name"`
-	Passed           bool                   `json:"passed"`
-	Output           string                 `json:"output"`
-	Error            string                 `json:"error,omitempty"`
-	DurationMS       int64                  `json:"duration_ms"`
+	processCleanupFailed bool                   // Preserve process errors across independent runtime reconciliation.
+	Autofix              *AutofixProposal       `json:"autofix,omitempty"`
+	AutofixArtifact      string                 `json:"autofix_artifact,omitempty"`
+	Artifacts            []CommandArtifact      `json:"artifacts,omitempty"`
+	QualityIdentity      *model.QualityIdentity `json:"quality_identity,omitempty"`
+	Runtime              RuntimeIdentity        `json:"runtime,omitempty"`
+	ExecutionProfile     string                 `json:"execution_profile,omitempty"`
+	ReusedFrom           string                 `json:"reused_from,omitempty"`
+	Command              []string               `json:"command"`
+	TimeoutSeconds       int                    `json:"timeout_seconds"`
+	StartedAt            string                 `json:"started_at"`
+	FinishedAt           string                 `json:"finished_at"`
+	ExitCode             *int                   `json:"exit_code"`
+	Truncated            bool                   `json:"truncated"`
+	OutputArtifact       string                 `json:"output_artifact,omitempty"`
+	Diagnostics          string                 `json:"diagnostics,omitempty"`
+	Name                 string                 `json:"name"`
+	Passed               bool                   `json:"passed"`
+	Output               string                 `json:"output"`
+	Error                string                 `json:"error,omitempty"`
+	DurationMS           int64                  `json:"duration_ms"`
 }
 
 type RuntimeIdentity struct {
@@ -95,13 +97,36 @@ func RunObservedWithProfile(ctx context.Context, cwd string, checks []model.Chec
 }
 
 func runObservedCheck(ctx context.Context, cwd string, check model.Check, profile execution.Profile, index, count int) (Result, bool) {
+	var temporary *process.Temporary
+	if execution.IsManagedLauncher(profile.Launcher) && profile.SupervisorDir == "" {
+		allocate := process.NewTemporary
+		if execution.IsOpenShellLauncher(profile.Launcher) {
+			allocate = process.NewRecoveryTemporary
+		}
+		dir, err := allocate("whirlwind-check-runtime-")
+		if err != nil {
+			return failedCheck(check, err), true
+		}
+		temporary = dir
+		profile.SupervisorDir = filepath.Join(dir.Path, "executions")
+	}
 	checkProfile, err := checkRuntimeProfile(ctx, profile, index, count, check)
 	if err != nil {
+		if temporary != nil {
+			err = errors.Join(err, temporary.Remove())
+		}
 		return failedCheck(check, err), true
 	}
 	result := runCheckProfile(ctx, cwd, check, checkProfile)
 	if execution.IsManagedLauncher(checkProfile.Launcher) {
 		result = reconcileCheckRuntime(result, checkProfile)
+	}
+	if temporary != nil && result.Runtime.CleanupVerified {
+		if err := temporary.Remove(); err != nil {
+			result.Runtime.CleanupVerified = false
+			result.Passed = false
+			result.Error = strings.TrimSpace(errors.Join(errors.New(result.Error), err).Error())
+		}
 	}
 	return result, false
 }
@@ -112,6 +137,9 @@ func failedCheck(check model.Check, err error) Result {
 }
 
 func checkRuntimeProfile(ctx context.Context, profile execution.Profile, index, count int, check model.Check) (execution.Profile, error) {
+	if check.Playwright {
+		return profile, errors.New("Playwright checks require the independent project verifier")
+	}
 	if !execution.IsManagedLauncher(profile.Launcher) {
 		return profile, nil
 	}
@@ -129,10 +157,6 @@ func checkRuntimeProfile(ctx context.Context, profile execution.Profile, index, 
 
 func checkProfileIdentity(ctx context.Context, profile execution.Profile, index, count int, check model.Check) (execution.Profile, error) {
 	var err error
-	profile, err = ensureCheckSupervisorDir(profile)
-	if err != nil {
-		return profile, err
-	}
 	profile, err = assignCheckExecutionID(profile, index, count)
 	if err != nil {
 		return profile, err
@@ -142,17 +166,6 @@ func checkProfileIdentity(ctx context.Context, profile execution.Profile, index,
 	}
 	if profile.DeadlineAt == "" {
 		profile.DeadlineAt = checkDeadline(ctx, check)
-	}
-	return profile, nil
-}
-
-func ensureCheckSupervisorDir(profile execution.Profile) (execution.Profile, error) {
-	if profile.SupervisorDir == "" {
-		root, err := os.MkdirTemp("", "whirlwind-check-runtime-")
-		if err != nil {
-			return profile, err
-		}
-		profile.SupervisorDir = filepath.Join(root, "executions")
 	}
 	return profile, nil
 }
@@ -206,7 +219,7 @@ func reconcileCheckRuntime(result Result, profile execution.Profile) Result {
 	if execution.IsNonoLauncher(profile.Launcher) {
 		identity.Kind = "nono"
 	}
-	identity.CleanupVerified = cleanupErr == nil
+	identity.CleanupVerified = cleanupErr == nil && !result.processCleanupFailed
 	result.Runtime = identity
 	if cleanupErr != nil {
 		result.Passed = false

@@ -27,6 +27,8 @@ func (d *Dashboard) updateRunnerStatus(snapshot control.Snapshot) {
 	label, foreground, background := "[ DOWN ]", tcell.ColorWhite, tcell.ColorRed
 	if state, present := snapshotDispatchHealth(snapshot); online && state.BlockReason != "" {
 		label = "[BLOCK ]"
+	} else if ready && state.Warning != "" {
+		label, foreground, background = "[ WARN ]", tcell.ColorBlack, tcell.ColorYellow
 	} else if ready && present && !state.Checked {
 		label, foreground, background = "[ WAIT ]", tcell.ColorBlack, tcell.ColorYellow
 	} else if ready {

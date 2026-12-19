@@ -40,7 +40,8 @@ func Reap(root string) error {
 			return err
 		}
 	}
-	return nil
+	_, err = scanTemporary(root, true, true)
+	return err
 }
 
 func registryRecords(root string) (map[string]registration, error) {

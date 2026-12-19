@@ -268,6 +268,12 @@ func (r *jobRunner) prepareCommandRuntime(ctx context.Context, stage string, com
 	if err != nil {
 		return profile, err
 	}
+	if command.Playwright {
+		profile, err = execution.ForPlaywright(profile, r.manifest.PlaywrightBrowsersPath)
+		if err != nil {
+			return profile, err
+		}
+	}
 	if r.manifest.NpmDependencies != nil && isNpmJobCommand(command) {
 		if err := r.stageNpmDependencies(ctx, stage); err != nil {
 			return profile, err
@@ -535,6 +541,7 @@ func executeJobProcess(run context.Context, stage string, command JobCommand, pr
 
 func classifyJobCommand(result *JobResult, run context.Context, err error, profile execution.Profile, diagnostics capped) {
 	result.Passed = err == nil
+	result.processCleanupFailed = errors.Is(err, process.ErrCleanup)
 	setCheckExitCode(&result.Result, err)
 	result.ExecutionProfile = profile.Digest()
 	switch {

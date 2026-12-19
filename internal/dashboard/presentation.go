@@ -191,7 +191,7 @@ func (d *Dashboard) refreshPlans() {
 			selected = len(d.planRows)
 		}
 		d.planRows = append(d.planRows, plan)
-		d.plans.AddItem(tview.Escape(planTitle(plan)), "", 0, nil)
+		d.plans.AddItem(tview.Escape(taggedPlanTitle(plan)), "", 0, nil)
 	}
 	if len(d.planRows) == 0 {
 		d.plans.AddItem("No plans", "", 0, nil)
@@ -201,6 +201,13 @@ func (d *Dashboard) refreshPlans() {
 	}
 	d.updating = false
 	d.selectPlan(selected, "", "", 0)
+}
+
+func taggedPlanTitle(plan model.ExecutionPlan) string {
+	if plan.IdeaID != "" {
+		return model.IdeaCRC32(plan.IdeaID) + " · " + planTitle(plan)
+	}
+	return planTitle(plan)
 }
 
 func planTitle(plan model.ExecutionPlan) string {

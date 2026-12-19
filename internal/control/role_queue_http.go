@@ -21,6 +21,7 @@ type RoleQueueRequest struct {
 }
 
 type RoleQueueAdmission struct {
+	IdeaCRC32 string `json:"idea_crc32,omitempty"`
 	ProjectID string `json:"project_id,omitempty"`
 	PlanID    string `json:"plan_id,omitempty"`
 	Version   int    `json:"version,omitempty"`

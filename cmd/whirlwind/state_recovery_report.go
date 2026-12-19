@@ -39,7 +39,7 @@ func (r *taskRecoveryReferences) add(present bool, kind, id string) {
 	}
 }
 
-func writeRecoveryReport(ctx context.Context, stage, database string) (err error) {
+func writeRecoveryReportWithMembers(ctx context.Context, stage, database string, capturedPlans map[string]bool) (err error) {
 	state, err := store.OpenReadOnly(database)
 	if err != nil {
 		return fmt.Errorf("open SQLite snapshot: %w", err)
@@ -48,7 +48,7 @@ func writeRecoveryReport(ctx context.Context, stage, database string) (err error
 	if err := state.CheckSQLiteSnapshot(ctx); err != nil {
 		return err
 	}
-	tasks, err := auditRecoveryReferences(ctx, state)
+	tasks, err := auditRecoveryReferencesWithMembers(ctx, state, capturedPlans)
 	if err != nil {
 		return fmt.Errorf("audit SQLite recovery references: %w", err)
 	}
@@ -64,32 +64,27 @@ func writeRecoveryReport(ctx context.Context, stage, database string) (err error
 	return writeSnapshotFile(stage, recoveryReportName, string(body)+"\n")
 }
 
-// The v1 archive has no external members. Recorded paths and native session
-// IDs are used only as presence indicators. Never resolve them on this host.
-func auditRecoveryReferences(ctx context.Context, state *store.Store) ([]taskRecoveryReferences, error) {
+// Recorded external paths and native session IDs are used only as presence
+// indicators. Never resolve them on this host. Approved plan text is carried
+// separately only when its frozen SQLite bytes match the recorded approval hash.
+func auditRecoveryReferencesWithMembers(ctx context.Context, state *store.Store, capturedPlans map[string]bool) ([]taskRecoveryReferences, error) {
 	plans, err := state.List(ctx, "execution_plans")
 	if err != nil {
 		return nil, err
 	}
 	tasks := make([]taskRecoveryReferences, 0)
 	for _, record := range plans {
-		plan, err := store.Decode[model.ExecutionPlan](record)
+		references, plan, active, err := auditPlanRecoveryReferences(record, capturedPlans)
 		if err != nil {
 			return nil, err
 		}
-		if plan.Cancelled() || plan.Stage == "complete" || plan.Stage == "pr_created" {
+		if !active {
 			continue
 		}
-		refs := taskRecoveryReferences{PlanID: record.ID, PlanVersion: plan.PlanVersion, Stage: plan.Stage, Omitted: []omittedRecoveryReference{}}
-		refs.add(plan.ProjectID != "", "project_checkout", plan.ProjectID)
-		refs.add(plan.PlanDocument != nil && plan.PlanDocument.Path != "", "plan_document", "")
-		refs.add(plan.Worktree != "" || plan.Handoff.Worktree != "", "task_worktree", "")
-		refs.add(plan.Submission != nil && plan.Submission.OriginalWorktree != "", "submission_worktree", "")
-		refs.add(plan.Delivery != nil && (plan.Delivery.Worktree != "" || plan.Delivery.OriginalWorktree != ""), "delivery_worktree", "")
-		if err := auditUnitWorktrees(ctx, state, &refs, plan.Plan); err != nil {
+		if err := auditUnitWorktrees(ctx, state, &references, plan.Plan); err != nil {
 			return nil, err
 		}
-		tasks = append(tasks, refs)
+		tasks = append(tasks, references)
 	}
 	if len(tasks) > 0 {
 		if err := auditRecoveryEvidence(ctx, state, tasks); err != nil {
@@ -97,6 +92,23 @@ func auditRecoveryReferences(ctx context.Context, state *store.Store) ([]taskRec
 		}
 	}
 	return tasks, nil
+}
+
+func auditPlanRecoveryReferences(record model.Record, capturedPlans map[string]bool) (taskRecoveryReferences, model.ExecutionPlan, bool, error) {
+	plan, err := store.Decode[model.ExecutionPlan](record)
+	if err != nil {
+		return taskRecoveryReferences{}, model.ExecutionPlan{}, false, err
+	}
+	if plan.Cancelled() || plan.Stage == "complete" || plan.Stage == "pr_created" {
+		return taskRecoveryReferences{}, plan, false, nil
+	}
+	refs := taskRecoveryReferences{PlanID: record.ID, PlanVersion: plan.PlanVersion, Stage: plan.Stage, Omitted: []omittedRecoveryReference{}}
+	refs.add(plan.ProjectID != "", "project_checkout", plan.ProjectID)
+	refs.add(plan.PlanDocument != nil && plan.PlanDocument.Path != "" && !capturedPlans[record.ID], "plan_document", "")
+	refs.add(plan.Worktree != "" || plan.Handoff.Worktree != "", "task_worktree", "")
+	refs.add(plan.Submission != nil && plan.Submission.OriginalWorktree != "", "submission_worktree", "")
+	refs.add(plan.Delivery != nil && (plan.Delivery.Worktree != "" || plan.Delivery.OriginalWorktree != ""), "delivery_worktree", "")
+	return refs, plan, true, nil
 }
 
 func auditUnitWorktrees(ctx context.Context, state *store.Store, refs *taskRecoveryReferences, plan *model.PlanSpecification) error {
@@ -124,6 +136,13 @@ func auditRecoveryEvidence(ctx context.Context, state *store.Store, tasks []task
 	for i := range tasks {
 		byPlan[tasks[i].PlanID] = &tasks[i]
 	}
+	if err := auditVerificationJobs(ctx, state, byPlan); err != nil {
+		return err
+	}
+	return auditAttemptSessions(ctx, state, byPlan)
+}
+
+func auditVerificationJobs(ctx context.Context, state *store.Store, byPlan map[string]*taskRecoveryReferences) error {
 	jobs, err := state.List(ctx, "verification")
 	if err != nil {
 		return err
@@ -147,6 +166,10 @@ func auditRecoveryEvidence(ctx context.Context, state *store.Store, tasks []task
 			refs.add(m.Root != "", "verification_job_files", record.ID)
 		}
 	}
+	return nil
+}
+
+func auditAttemptSessions(ctx context.Context, state *store.Store, byPlan map[string]*taskRecoveryReferences) error {
 	sessions, err := state.List(ctx, "sessions")
 	if err != nil {
 		return err

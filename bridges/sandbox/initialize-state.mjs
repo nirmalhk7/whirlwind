@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { join, isAbsolute, relative, dirname } from "node:path";
 import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 function validNativeFile(file, homes, readRoots) {
   const base = homes[file.home];
@@ -23,9 +24,9 @@ function validNativeFile(file, homes, readRoots) {
   return (readRoots ?? []).includes(file.source);
 }
 
-let toolProxyFile;
+let toolProxyFile, closePlaywright;
 try {
-  const { homes, readRoots, nativeFiles = [] } = JSON.parse(process.argv[2]);
+  const { homes, readRoots, nativeFiles = [], playwright } = JSON.parse(process.argv[2]);
   const command = process.argv.slice(4);
   if (process.argv[3] !== "--" || !command.length) throw new Error("Bootstrap argv required");
   for (const path of Object.values(homes)) {
@@ -90,9 +91,17 @@ try {
       await chmod(target, 0o600);
     }
   }
+  if (playwright) {
+    const { connectPlaywrightLoopback } = await import(playwright.bridge);
+    closePlaywright = await connectPlaywrightLoopback(playwright);
+  }
   const child = spawn(command[0], command.slice(1), {
     stdio: "inherit",
-    env: { ...process.env, ...homes },
+    env: {
+      ...process.env,
+      ...homes,
+      ...(playwright ? { NODE_OPTIONS: "--import=" + pathToFileURL(playwright.preload).href } : {}),
+    },
   });
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
   process.exitCode = await new Promise((resolve, reject) => {
@@ -103,5 +112,6 @@ try {
   console.error(`Sandbox state initialization failed: ${error.message}`);
   process.exitCode = 1;
 } finally {
+  closePlaywright?.();
   if (toolProxyFile) await unlink(toolProxyFile).catch(() => {});
 }

@@ -25,7 +25,13 @@ func (e *Engine) generateAndSaveIdeation(ctx context.Context, p model.Project, d
 		return err
 	}
 	directions, err := e.generateDirections(ctx, p, prompt, previous, snapshot)
-	if err != nil && len(directions) == 0 {
+	if err == nil && len(directions) == 0 {
+		if err := e.Store.SaveEmptyIdeationSlot(ctx, p.ID, day, ideationScheduleSlot(ctx, day)); err != nil {
+			return err
+		}
+		return e.saveDiscoverySnapshot(ctx, p.ID, snapshot)
+	}
+	if err != nil && len(directions) == 0 && !errors.Is(err, errIncompleteIdeation) {
 		if errors.Is(err, store.ErrIdeationDraftLimit) {
 			return err
 		}
@@ -102,7 +108,7 @@ func (e *Engine) generateDirections(ctx context.Context, p model.Project, prompt
 	}
 	maxAttempts := e.settings(ctx).Ideation.NoveltyRepairAttempts
 	if operationID(ctx) != "" {
-		maxAttempts = e.settings(ctx).Ideation.MaxAttemptsPerDirection
+		maxAttempts = e.settings(ctx).Ideation.generationAttempts()
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = 5
@@ -152,14 +158,14 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 		request.accepted = accepted
 		request.attempt = attempt
 		if err := e.reserveRepairCandidates(ctx, &request); err != nil {
-			if exhaustedCandidateAllowance(err) {
-				return accepted, nil
+			if exhaustedCandidateAllowance(err) || repeated && errors.Is(err, errIdeationHistoryBudget) {
+				break
 			}
 			return accepted, err
 		}
 		directions, nextRejection, done, err := e.runDirectionRepairAttempt(ctx, request, rejected)
 		if errors.Is(err, errIdeationHistoryBudget) && repeated {
-			return accepted, nil
+			break
 		}
 		if err != nil {
 			return accepted, err
@@ -184,11 +190,33 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 		}
 		rejected = nextRejection
 	}
+	if errors.Is(rejected, ErrMalformedRoleOutput) {
+		return accepted, rejected
+	}
+	if len(accepted) == 0 {
+		return nil, fmt.Errorf("%w: no worthwhile new direction for categories: %s", errIncompleteIdeation, strings.Join(missingDirectionCategories(nil), ", "))
+	}
 	return accepted, nil
 }
 
 func (e *Engine) reserveRepairCandidates(ctx context.Context, request *directionGenerationRequest) error {
-	if operationID(ctx) == "" {
+	durable := operationID(ctx) != ""
+	if durable && request.attempt == 0 {
+		ids, err := e.Store.GeneratedCandidateIDs(ctx, request.runID)
+		if err != nil {
+			return err
+		}
+		if len(ids) > 0 {
+			request.candidateIDs = ids
+			return nil
+		}
+	}
+	if budget := historyBudgetFrom(ctx); budget != nil {
+		if err := budget.check(request.snapshot.HistoryContextBytes + request.snapshot.PlanContextBytes); err != nil {
+			return err
+		}
+	}
+	if !durable {
 		return nil
 	}
 	var err error
@@ -197,11 +225,6 @@ func (e *Engine) reserveRepairCandidates(ctx context.Context, request *direction
 }
 
 func (e *Engine) runDirectionRepairAttempt(ctx context.Context, request directionGenerationRequest, rejected error) ([]model.Direction, error, bool, error) {
-	if budget := historyBudgetFrom(ctx); budget != nil {
-		if err := budget.consume(request.snapshot.HistoryContextBytes + request.snapshot.PlanContextBytes); err != nil {
-			return nil, rejected, false, err
-		}
-	}
 	scratch, cleanup, err := e.ideationWorktree(ctx, request.project, request.snapshot.Commit, request.runID, "generator", request.attempt)
 	if err != nil {
 		return nil, rejected, false, err
@@ -233,18 +256,35 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	if durable && len(pending) == 0 {
 		return e.validateDirectionAttempt(ctx, request, recovered)
 	}
+	if budget := historyBudgetFrom(ctx); budget != nil {
+		if err := budget.consume(request.snapshot.HistoryContextBytes + request.snapshot.PlanContextBytes); err != nil {
+			return nil, rejected, false, err
+		}
+	}
 	history, err := e.writeCompleteIdeationHistory(ctx, request.project.ID, request.scratch)
 	if err != nil {
 		return nil, nil, false, err
+	}
+	var tags []string
+	for _, category := range directionCategories {
+		if id := pending[category]; id != "" {
+			tags = append(tags, model.IdeaCRC32(id))
+		}
 	}
 	run := &agentRun{
 		Engine:              e,
 		project:             request.project,
 		task:                model.ExecutionPlan{ID: request.budgetTaskID, ProjectID: request.project.ID, Stage: "discovery", Issue: model.Issue{Title: "innovation"}},
-		input:               provider.Input{Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: request.generationPrompt(durable, pending, rejected) + history, ReadOnly: true},
+		input:               provider.Input{IdeaCRC32s: tags, Role: "ideate", Purpose: "generation", CWD: request.scratch, Prompt: request.generationPrompt(durable, pending, rejected) + history, ReadOnly: true},
 		ideationMemoryQuery: request.snapshot.memoryQuery,
 	}
 	out, err := run.execute(ctx)
+	if errors.Is(err, ErrMalformedRoleOutput) && !terminalPersistenceFailure(err) {
+		if len(recovered) > 0 {
+			return e.validateDirectionAttempt(ctx, request, recovered)
+		}
+		return request.accepted, err, false, nil
+	}
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -254,6 +294,13 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 			return e.validateDirectionAttempt(ctx, request, recovered)
 		}
 		return nil, err, false, nil
+	}
+	if len(directions) == 0 {
+		if len(recovered) == 0 {
+			return request.accepted, nil, true, nil
+		}
+		accepted, _, _, err := e.validateDirectionAttempt(ctx, request, recovered)
+		return accepted, nil, true, err
 	}
 	if durable {
 		directions = reservedDirectionsOnly(directions, pending)
@@ -287,6 +334,7 @@ func (e *Engine) loadReservedDirectionCandidates(ctx context.Context, candidateI
 
 func (request directionGenerationRequest) generationPrompt(durable bool, pending map[string]string, rejected error) string {
 	input := request.prompt
+	input += "\nUse the pinned repository sources and complete project history to check whether behavior is already implemented, including implementations that are not registered or named the same way as a proposal. Do not suggest functionality already delivered by current source; retain the exact source evidence when rejecting an implemented duplicate."
 	if durable {
 		var allowed []string
 		for _, category := range directionCategories {

@@ -19,6 +19,7 @@ const (
 
 // Command never starts the target directly. Missing runtime or unsupported hosts fail closed.
 func Command(ctx context.Context, command []string, p Profile) (*exec.Cmd, error) {
+	p.PlaywrightRuntimeDir = ""
 	node, args, err := prepareSandboxCommand(command, p)
 	if err != nil {
 		return nil, err
@@ -40,6 +41,9 @@ func Command(ctx context.Context, command []string, p Profile) (*exec.Cmd, error
 	if err := attachNonoLifecycle(cmd, p); err != nil {
 		_ = process.Forget(cmd)
 		return nil, err
+	}
+	if IsManagedLauncher(p.Launcher) {
+		process.UsePrivateTemp(cmd)
 	}
 	return cmd, nil
 }

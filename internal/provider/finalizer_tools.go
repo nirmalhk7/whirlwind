@@ -11,7 +11,9 @@ import (
 func (s *providerSession) hasFinalizationTool() bool {
 	return s.input.Role == "finalizer" && s.input.Purpose == "local_finalization" && s.input.ReadOnly && s.hooks.FinalizeDelivery != nil
 }
-func (s *providerSession) hasScopedTool() bool { return s.hasCheckTool() || s.hasFinalizationTool() }
+func (s *providerSession) hasScopedTool() bool {
+	return s.hasCheckTool() || s.hasFinalizationTool() || s.hasBrowserPreview()
+}
 func (s *providerSession) finalizationTool() map[string]any {
 	description := "Finalize this attempt's exact accepted code version locally."
 	if len(s.input.AgentHooks.After) > 0 {
@@ -23,6 +25,8 @@ func (s *providerSession) callScopedTool(ctx context.Context, name string, raw j
 	switch name {
 	case "run_check":
 		return s.runCheckTool(ctx, raw)
+	case "browser_preview":
+		return s.runBrowserPreviewTool(ctx, raw)
 	case "finalize_delivery":
 		if !s.hasFinalizationTool() {
 			return nil, errors.New("scoped finalization operation unavailable for this role")

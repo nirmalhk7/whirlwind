@@ -50,3 +50,20 @@ func TestDashboardSurfacesDispatchBlockUntilRecoveryIsVerified(t *testing.T) {
 		t.Fatalf("verified recovery did not restore readiness: %q %q", d.runnerStatus.GetText(false), d.status.GetText(false))
 	}
 }
+
+func TestDiskWarningDetails(t *testing.T) {
+	d := New(t.TempDir())
+	screen := dashboardScreen(t, d)
+	screen.SetSize(80, 24)
+	snapshot := control.Snapshot{"supervisor": {record("local", map[string]bool{"online": true})}, "dispatch_health": {record("local", map[string]any{"checked": true, "warning": "6 GiB free at /state"})}}
+	d.status.SetText(d.supervisorStatus(snapshot))
+	d.Present(snapshot)
+	d.ForceDraw()
+	if !strings.Contains(screenText(screen), "6 GiB free") {
+		t.Fatal("disk warning hidden")
+	}
+	d.input(tcell.NewEventKey(tcell.KeyRune, '!', tcell.ModNone))
+	if d.modal == nil {
+		t.Fatal("warning details inaccessible")
+	}
+}

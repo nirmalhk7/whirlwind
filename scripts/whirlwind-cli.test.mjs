@@ -20,6 +20,34 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import * as cli from "./whirlwind-cli.mjs";
+
+test("inspect PLAN shows the exact stored push preview for completed delivery", () => {
+  assert.equal(typeof cli.inspectionWithPushPreview, "function");
+  const commit = "a".repeat(40);
+  const tree = "b".repeat(40);
+  const inspection = cli.inspectionWithPushPreview(
+    { plan_id: "plan-1", stage: "complete" },
+    {
+      push_preview: {
+        repository: "acme/widget",
+        branch: "codex/delivery/plan-1",
+        commit,
+        tree,
+        supported: false,
+        reason: "exact-SHA GitHub push adapter is unavailable; no remote write was attempted",
+      },
+    },
+  );
+  assert.deepEqual(inspection.push_preview, {
+    repository: "acme/widget",
+    branch: "codex/delivery/plan-1",
+    commit,
+    tree,
+    supported: false,
+    reason: "exact-SHA GitHub push adapter is unavailable; no remote write was attempted",
+  });
+});
 
 const exec = promisify(execFile);
 const repo = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -119,11 +147,33 @@ test("help and invalid commands describe the local terminal supervisor", async (
   const { run } = await fixture(t);
   const help = await run("--help");
   assert.equal(help.code, 0, help.output);
-  for (const command of ["dashboard", "start", "status", "stop", "restart", "doctor"])
+  for (const command of ["dashboard", "start", "status", "stop", "restart", "doctor", "setup"])
     assert.match(help.output, new RegExp(command));
   assert.match(help.output, /private local socket/i);
   assert.equal((await run("wat")).code, 1);
   assert.equal((await run("start", "--typo")).code, 1);
+});
+
+test("setup dispatches to the release installer only for the exact command", async (t) => {
+  const { runAt } = await fixture(t);
+  const release = await mkdtemp(join(tmpdir(), "ww-setup-release-"));
+  t.after(() => rm(release, { recursive: true, force: true }));
+  await writeFile(join(release, "WHIRLWIND_RELEASE"), "test release\n");
+  const installer = join(release, "whirlwind");
+  await writeFile(
+    installer,
+    '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = setup ] || exit 2\nprintf \'setup invoked\\n\'\nexit "${SETUP_EXIT:-0}"\n',
+  );
+  await chmod(installer, 0o755);
+  const env = { ...process.env, WHIRLWIND_ROOT: release };
+  const exact = await runAt(entry, env, "setup");
+  assert.equal(exact.code, 0, exact.output);
+  assert.match(exact.output, /setup invoked/);
+  const failed = await runAt(entry, { ...env, SETUP_EXIT: "7" }, "setup");
+  assert.equal(failed.code, 7, failed.output);
+  const extra = await runAt(entry, env, "setup", "extra");
+  assert.equal(extra.code, 1);
+  assert.doesNotMatch(extra.output, /setup invoked/);
 });
 
 test("doctor checks disposable state and selected YAML without starting the supervisor", async (t) => {
@@ -151,6 +201,16 @@ test("doctor checks disposable state and selected YAML without starting the supe
   assert.match(stdout, /OK Go toolchain/);
   assert.match(stdout, /OK State paths and parity identity check/);
   assert.ok(stdout.includes(`OK Selected settings ${settings}: YAML validated`));
+  assert.match(stdout, /(?:OK|WARN|SKIP) Local idea screening model all-MiniLM-L6-v2/);
+  if (stdout.includes("SKIP Local idea screening model")) {
+    assert.match(stdout, /cosine checks skipped/);
+    assert.match(stdout, /exact duplicate and repository checks remain active/);
+    assert.match(stdout, /whirlwind setup/);
+  }
+  if (stdout.includes("WARN Local idea screening model")) {
+    assert.match(stdout, /ideation blocked/);
+    assert.match(stdout, /Install .*all-MiniLM-L6-v2/);
+  }
   assert.match(stdout, /UNCHECKED Supervisor readiness.*private socket/);
   assert.match(stdout, /UNCHECKED Native execution readiness/);
   assert.deepEqual(await readdir(data), []);
@@ -764,4 +824,77 @@ test("stop waits for the owned process to finish after its control socket closes
   );
   assert.equal(await readFile(marker, "utf8"), "complete");
   await assert.rejects(access(statePath), { code: "ENOENT" });
+});
+
+test("deps prepare publishes only committed npm inputs after successful installation", async (t) => {
+  const { data, env, run } = await fixture(t);
+  const project = join(data, "repo"),
+    cache = join(data, "cache");
+  await mkdir(project);
+  const git = async (...args) => (await exec("git", ["-C", project, ...args])).stdout.trim();
+  await git("init", "-q");
+  const pkg = JSON.stringify({
+    name: "fixture",
+    version: "1.0.0",
+    scripts: { postinstall: "exit 9" },
+  });
+  await writeFile(join(project, "package.json"), pkg);
+  await writeFile(
+    join(project, "package-lock.json"),
+    JSON.stringify({
+      name: "fixture",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: { "": { name: "fixture", version: "1.0.0" } },
+    }),
+  );
+  const commit = async () => {
+    await git("add", ".");
+    await git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.org",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      "packages",
+    );
+    return git("rev-parse", "HEAD");
+  };
+  const sha = await commit();
+  await writeFile(join(project, "package.json"), "{}");
+  await writeFile(
+    env.WHIRLWIND_SETTINGS_FILE,
+    `version: 1\nproviders: []\nagents: {}\nworkers:\n  npm_dependencies:\n    ${project}: ${cache}\nprojects:\n  - id: fixture\n    base_branch: main\n    path: ${project}\n`,
+  );
+  const prepare = (id) => run("deps", "prepare", "fixture", "--commit", id);
+  const result = await prepare(sha);
+  assert.equal(result.code, 0, result.output);
+  const path = result.output.trim();
+  assert.equal(await readFile(join(path, "package.json"), "utf8"), pkg);
+  await access(join(path, "node_modules"));
+  assert.equal((await prepare(sha)).output.trim(), path);
+  await writeFile(
+    join(project, "package.json"),
+    JSON.stringify({ dependencies: { missing: "file:missing.tgz" } }),
+  );
+  env.npm_config_offline = "true";
+  const failed = await prepare(await commit());
+  assert.notEqual(failed.code, 0);
+  assert.match(failed.output, /npm ci/);
+  assert.deepEqual(await readdir(cache), [path.split("/").at(-1)]);
+});
+
+test("deps prepare respects a persistent low-disk hold", async (t) => {
+  const { data, env, run } = await fixture(t);
+  await writeFile(join(data, ".disk-pressure"), "");
+  await writeFile(
+    env.WHIRLWIND_SETTINGS_FILE,
+    `version: 1\nproviders: []\nagents: {}\nworkers:\n  disk_resume_gib: 100000\n  npm_dependencies:\n    ${repo}: ${data}/cache\nprojects:\n  - id: example\n    base_branch: main\n    path: ${repo}\n`,
+  );
+  const result = await run("deps", "prepare", "example", "--commit", "a".repeat(40));
+  assert.notEqual(result.code, 0);
+  assert.match(result.output, /GiB free/);
 });

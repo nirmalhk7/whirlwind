@@ -32,7 +32,7 @@ func (f onboardingFixture) verifyIdeation(t *testing.T, project model.Project, c
 		Finished  bool   `json:"finished"`
 	}
 	if err := json.Unmarshal(sessions[0].Data, &result); err != nil || result.Provider != chosen || result.SessionID != onboardingSessionID || !result.Finished ||
-		result.Purpose != "generation" || result.Summary != onboardingReply {
+		result.Purpose != "generation" || result.Summary != onboardingReply(onboardingRepositoryRevision(t, f.repo)) {
 		t.Fatalf("final generation reply or session lost: %+v, %v", result, err)
 	}
 }

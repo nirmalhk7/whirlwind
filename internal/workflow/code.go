@@ -32,6 +32,9 @@ func (e *Engine) executeUnits(ctx context.Context, p model.Project, t *model.Exe
 	if err := e.prepareWorkspace(ctx, p, t); err != nil {
 		return err
 	}
+	if err := e.checkCodingBundle(ctx, p, *t); err != nil {
+		return err
+	}
 	if err := e.validateIntegratedUnitCheckpoints(ctx, p, *t); err != nil {
 		return err
 	}

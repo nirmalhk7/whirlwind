@@ -66,6 +66,77 @@ func TestCodingNativeACPDeliversExactVerifiedTree(t *testing.T) {
 	t.Fatalf("candidate did not reach local delivery: stage=%s error=%q", task.Stage, task.Error)
 }
 
+func TestCodingNativeACPHostRunsConfiguredBrowserGateWithoutAgentRequest(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("native Nono browser verification requires macOS")
+	}
+	bundle := os.Getenv("WHIRLWIND_TEST_PLAYWRIGHT_BUNDLE")
+	if bundle == "" {
+		t.Skip("set WHIRLWIND_TEST_PLAYWRIGHT_BUNDLE to a pinned npm bundle with a matching browsers directory")
+	}
+	files := map[string]string{
+		".gitignore":            "/node_modules\n/test-results\n/playwright-report\n",
+		"playwright.config.cjs": `module.exports = { workers: 1, use: { baseURL: "http://127.0.0.1:" + process.env.PORT, viewport: { width: 390, height: 844 } }, webServer: { command: "node web.cjs", url: "http://127.0.0.1:" + process.env.PORT } };`,
+		"web.cjs":               `require("node:http").createServer((_req, res) => res.end("<h1>Browser gate</h1>")).listen(Number(process.env.PORT), process.env.HOST);`,
+		"browser.spec.cjs": `const { test } = require("@playwright/test");
+test("mobile width assertion", async ({ page }) => {
+  await page.goto("/");
+  const width = await page.evaluate(() => innerWidth);
+  if (width !== 500) throw new Error("Browser gate at " + width + "; mobile width assertion failed");
+});`,
+	}
+	for _, name := range []string{"package.json", "package-lock.json"} {
+		data, err := os.ReadFile(filepath.Join(bundle, name))
+		requireWorkflowSuccess(t, err)
+		files[name] = string(data)
+	}
+	browserCheck := model.Check{Name: "browser", Playwright: true, Command: []string{"npm", "exec", "--offline", "--", "playwright", "test", "--reporter=line"}, TimeoutSeconds: 45}
+	e, idea := approvedIdeaPlannerFixture(t)
+	e, plan, project := nativeCodingPlanWithChecks(t, e, idea, nil, nil, false, cleanQltyFixtureCheck(t), []model.Check{browserCheck}, files, nativeCodingSource)
+	settingsRecord, err := e.Store.Get(t.Context(), "settings", "global")
+	requireWorkflowSuccess(t, err)
+	settings := e.settings(t.Context())
+	settings.Playwright = &PlaywrightSettings{BrowsersPath: filepath.Join(bundle, "browsers")}
+	settings.NpmDependencies = map[string]string{project.Path: bundle}
+	requireWorkflowSuccess(t, e.Store.Put(t.Context(), "settings", "global", settings, settingsRecord.Version))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e.dispatch(ctx)
+	e.background.Wait()
+	task, _ := localStoredTask(t, e, plan.ID)
+	if task.Stage == "review" || task.ChecksPassed {
+		t.Fatalf("host verification advanced after the failing browser gate: stage=%s checks=%t error=%q", task.Stage, task.ChecksPassed, task.Error)
+	}
+	if task.VerificationID == "" {
+		t.Fatalf("host verification did not retain the failed browser gate: %+v", task)
+	}
+	row, err := e.Store.Get(t.Context(), "verification", task.VerificationID)
+	requireWorkflowSuccess(t, err)
+	report, err := store.Decode[savedReviewRunnerReport](row)
+	requireWorkflowSuccess(t, err)
+	if report.Report.Passed {
+		t.Fatalf("host verification ignored the configured browser assertion failure: %+v", report.Report.Results)
+	}
+	browserResult := slices.IndexFunc(report.Report.Results, func(result verification.JobResult) bool { return result.Name == "browser" })
+	if browserResult < 0 || report.Report.Results[browserResult].Passed || report.Report.Results[browserResult].Status != "fail" {
+		t.Fatalf("configured browser assertion failure is missing from host evidence: %+v", report.Report.Results)
+	}
+	evidence, err := verification.ReadJobResultEvidence(report.Manifest, browserResult, report.Report.Results[browserResult])
+	requireWorkflowSuccess(t, err)
+	if !strings.Contains(evidence.Output, "Browser gate at 390") || !strings.Contains(evidence.Output, "mobile width assertion failed") {
+		t.Fatalf("browser evidence does not show the executed width assertion: %+v", evidence)
+	}
+	checks, err := e.Store.List(t.Context(), "tdd_checks")
+	requireWorkflowSuccess(t, err)
+	for _, row := range checks {
+		check, err := store.Decode[tddCheck](row)
+		requireWorkflowSuccess(t, err)
+		if check.Task == task.ID && check.CheckID == "browser" {
+			t.Fatalf("fixture Coding agent explicitly requested the browser check: %+v", check)
+		}
+	}
+}
+
 func TestReviewBlocksUnjustifiedAdditionalCodingFiles(t *testing.T) {
 	for _, variant := range []string{"omit-extra-file-review", "unnecessary-extra-file"} {
 		t.Run(variant, func(t *testing.T) {
@@ -216,13 +287,17 @@ func nativeCodingPlanForIdea(t *testing.T, e *Engine, idea model.Idea, live *mod
 }
 
 func nativeCodingPlanWithScanner(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool, scanner model.Check, plannedPaths ...string) (*Engine, model.ExecutionPlan, model.Project) {
+	return nativeCodingPlanWithChecks(t, e, idea, live, choice, fallback, scanner, nil, nil, plannedPaths...)
+}
+
+func nativeCodingPlanWithChecks(t *testing.T, e *Engine, idea model.Idea, live *model.Provider, choice *model.AgentChoice, fallback bool, scanner model.Check, checks []model.Check, files map[string]string, plannedPaths ...string) (*Engine, model.ExecutionPlan, model.Project) {
 	t.Helper()
 	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
 	ctx := context.Background()
 	project, err := e.Project(ctx, draft.ProjectID)
 	requireWorkflowSuccess(t, err)
-	configureNativeCodingRepositoryWithScanner(t, e, &project, scanner)
+	configureNativeCodingRepositoryWithChecks(t, e, &project, scanner, checks, files)
 	configureNativeCodingPeers(t, e, project, live, choice, fallback)
 
 	view, err := e.ReadLocalPlan(ctx, draft.ID)
@@ -260,6 +335,10 @@ func configureNativeCodingRepository(t *testing.T, e *Engine, project *model.Pro
 }
 
 func configureNativeCodingRepositoryWithScanner(t *testing.T, e *Engine, project *model.Project, scanner model.Check) {
+	configureNativeCodingRepositoryWithChecks(t, e, project, scanner, nil, nil)
+}
+
+func configureNativeCodingRepositoryWithChecks(t *testing.T, e *Engine, project *model.Project, scanner model.Check, extraChecks []model.Check, extraFiles map[string]string) {
 	t.Helper()
 	root := project.Path
 	requireWorkflowSuccess(t, os.Mkdir(filepath.Join(root, "src"), 0700))
@@ -280,10 +359,14 @@ fi
 	} {
 		requireWorkflowSuccess(t, os.WriteFile(filepath.Join(root, path), []byte(content), 0600))
 	}
+	for path, content := range extraFiles {
+		requireWorkflowSuccess(t, os.WriteFile(filepath.Join(root, path), []byte(content), 0600))
+	}
 	checks := []model.Check{
 		{Name: nativeCodingCheck, Command: []string{"/bin/sh", "fixture-check.sh"}, ReportFormat: "go-test-json", TimeoutSeconds: 10},
 		scanner,
 	}
+	checks = append(checks, extraChecks...)
 	optionalFixtureQuality(t, project, checks)
 	project.Policy.Checks = append(project.Policy.Checks, checks...)
 	project.Policy.AllowedPaths = []string{"src/**"}

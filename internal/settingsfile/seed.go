@@ -44,7 +44,11 @@ func (s *Source) seedWorkers(ctx context.Context, doc *Document) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(record.Data, &doc.Workers)
+	if err := json.Unmarshal(record.Data, &doc.Workers); err != nil {
+		return err
+	}
+	doc.Workers.ProjectCodingSkills = nil
+	return nil
 }
 
 func (s *Source) seedProviders(ctx context.Context, doc *Document) error {

@@ -14,15 +14,27 @@ import (
 )
 
 func (p projectSetting) hasFlatPolicy() bool {
-	return p.Root != "" || p.Allow != "" || p.Block != "" || p.Checks != nil || p.PreCoding != nil || p.PostCoding != nil || len(p.VerificationAllowedDomains) > 0
+	return p.Root != "" || p.Allow != "" || p.Block != "" || p.Checks != nil || p.PlaywrightChecks != nil || p.PreCoding != nil || p.PostCoding != nil || len(p.VerificationAllowedDomains) > 0
+}
+
+func (p projectSetting) validateCodingSkills() error {
+	for name, directory := range p.CodingSkills {
+		if !validCodingSkill(name, directory) {
+			return fmt.Errorf("projects[%q].coding_skills entry %q needs a skill name and an absolute skill directory", p.Path, name)
+		}
+	}
+	return nil
 }
 
 func (p projectSetting) validateMapping() error {
+	if err := p.validateCodingSkills(); err != nil {
+		return err
+	}
 	if !filepath.IsAbs(p.Path) || p.ID == "" {
 		return errors.New("projects mapping requires an absolute path and id")
 	}
 	if !p.hasFlatPolicy() {
-		if p.Policy == nil && p.BaseBranch == "" {
+		if p.Policy == nil && p.BaseBranch == "" && len(p.CodingSkills) == 0 {
 			return errors.New("projects mapping requires project policy")
 		}
 		if !model.ValidProjectID(p.ID) {
@@ -56,6 +68,10 @@ func (p projectSetting) flatApproval(id string) (projectPolicySetting, error) {
 	rules.Checks, err = p.flatCommands("check", p.Checks)
 	if err != nil {
 		return projectPolicySetting{}, err
+	}
+	for _, check := range p.PlaywrightChecks {
+		check.Playwright = true
+		rules.Checks = append(rules.Checks, check)
 	}
 	if len(p.PreCoding)+len(p.PostCoding) > 0 {
 		before, err := p.flatCommands("pre_coding", p.PreCoding)

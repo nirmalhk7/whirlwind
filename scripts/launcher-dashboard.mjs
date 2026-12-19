@@ -27,8 +27,11 @@ function foreground(command, args, options) {
 }
 
 export async function dashboard() {
-  const { root, data } = await launcherPaths();
-  const options = { cwd: root, env: { ...process.env, WHIRLWIND_DATA_DIR: data } };
+  const { root, data, settings } = await launcherPaths();
+  const options = {
+    cwd: root,
+    env: { ...process.env, WHIRLWIND_DATA_DIR: data, WHIRLWIND_SETTINGS_FILE: settings },
+  };
   const bundled = await releaseCommand(root, "whirlwind-dashboard");
   if (bundled) return foreground(bundled, [], options);
   const temporary = await mkdtemp(join(tmpdir(), "whirlwind-dashboard-"));

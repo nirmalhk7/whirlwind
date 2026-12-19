@@ -2,6 +2,7 @@ package model
 
 // TaskRecovery explains the saved state of one execution plan.
 type TaskRecovery struct {
+	IdeaCRC32     string         `json:"idea_crc32,omitempty"`
 	PlanID        string         `json:"plan_id"`
 	RecordVersion int            `json:"record_version"`
 	PlanVersion   int            `json:"plan_version"`

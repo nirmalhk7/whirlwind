@@ -47,6 +47,8 @@ function runDetails(details) {
     ["role", run.role],
     ["provider", run.provider],
     ["model", run.resolved_model || run.model],
+    ["idea_crc32", details?.idea_crc32 || task.idea_crc32],
+    ["idea_crc32s", Array.isArray(details?.idea_crc32s) ? details.idea_crc32s.join(",") : ""],
     ["plan_id", run.plan_id],
     ["plan_version", task.plan_version > 0 ? task.plan_version : undefined],
     ["plan_stage", task.stage],

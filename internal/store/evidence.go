@@ -52,6 +52,11 @@ func (s *Store) CaptureResource(ctx context.Context, owner ArtifactOwner, kind, 
 	hash := sha256.Sum256(content)
 	a.SHA256 = hex.EncodeToString(hash[:])
 	err := s.Transaction(ctx, func(tx *sql.Tx) error {
+		var err error
+		a.IdeaCRC32, err = artifactIdeaTag(ctx, tx, a)
+		if err != nil {
+			return err
+		}
 		stream := streamKey(kind, content, options.Replay)
 		retainedLimit, err := retainedPayloadLimit(ctx, tx, owner, stream, options.Limit)
 		if err != nil {
@@ -116,6 +121,9 @@ func (s *Store) ArtifactMetadata(ctx context.Context, id string) (model.Artifact
 	err := s.DB.QueryRowContext(ctx, "SELECT id,attempt_id,attempt_kind,kind,content_type,bytes,stored_bytes,sha256,truncated,created_at FROM artifacts WHERE id=?", id).Scan(&a.ID, &a.AttemptID, &a.OwnerKind, &a.Kind, &a.ContentType, &a.Bytes, &a.StoredBytes, &a.SHA256, &a.Truncated, &a.CreatedAt)
 	if err == sql.ErrNoRows {
 		err = ErrNotFound
+	}
+	if err == nil {
+		a.IdeaCRC32, err = artifactIdeaTag(ctx, s.DB, a)
 	}
 	return a, err
 }

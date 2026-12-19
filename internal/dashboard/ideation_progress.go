@@ -13,7 +13,7 @@ func ideationRunDetails(id string, run ideationRunView) string {
 	if run.RegistrationIdeation() {
 		text.WriteString("Trigger: project registration (automatic)\n")
 	}
-	if len(run.Directions) > 0 || ideationHadNoQualifyingDirection(run) {
+	if run.Stage == "complete" || len(run.Directions) > 0 || ideationHadNoQualifyingDirection(run) {
 		accepted := make(map[string]bool)
 		for _, direction := range run.Directions {
 			if direction.IdeaID != "" {
@@ -25,7 +25,7 @@ func ideationRunDetails(id string, run ideationRunView) string {
 	for _, direction := range run.Directions {
 		fmt.Fprintf(&text, "\n%s: %d/5 · %s\n", direction.Direction, direction.CandidateCount, direction.Status)
 		if direction.IdeaID != "" {
-			fmt.Fprintf(&text, "Accepted idea: %s\n", direction.IdeaID)
+			fmt.Fprintf(&text, "Accepted idea: %s · %s\n", direction.IdeaID, model.IdeaCRC32(direction.IdeaID))
 		}
 		if direction.ErrorReason != "" {
 			fmt.Fprintf(&text, "Reason: %s\n", direction.ErrorReason)

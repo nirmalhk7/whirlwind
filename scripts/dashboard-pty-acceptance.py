@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from dashboard_pty_support import dashboard_pty
+from dashboard_pty_support import PTYSession, dashboard_pty
 
 
 REPO = Path(__file__).resolve().parent.parent
@@ -37,6 +37,62 @@ def run_cli(env, command, timeout=300, expected_code=0):
             f"{result.stdout}{result.stderr}" + "\n".join(diagnostics)
         )
     return result.stdout + result.stderr
+
+
+def check_live_settings(env, settings):
+    def save(stopped, model, **limits):
+        document = {
+            "version": 1,
+            "workers": {"stopped": stopped, **limits},
+            "providers": [
+                {
+                    "id": "fixture",
+                    "name": "Settings fixture",
+                    "kind": "acp",
+                    "command": [str(settings.parent / "uninstalled-fixture-provider")],
+                    "capabilities": ["code"],
+                }
+            ],
+            "agents": {"code": [{"provider": "fixture", "model": model}]},
+        }
+        replacement = settings.with_suffix(".tmp")
+        replacement.write_text(json.dumps(document), encoding="utf-8")
+        replacement.replace(settings)
+
+    save(False, "before-edit")
+    session = PTYSession(env)
+    try:
+        session.wait_for_render("Agents", "[  OK  ]")
+        for row, line in enumerate(session.screen_text().splitlines(), 1):
+            if "Agents" in line:
+                column = line.index("Agents") + 1
+                os.write(
+                    session.master,
+                    f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m".encode("ascii"),
+                )
+                break
+        session.wait_for_render("Agent queues and connections", "before-edit")
+        save(True, "after-edit")
+        session.wait_for_render("Agent queues and connections", "after-edit")
+        os.write(session.master, b"\x1b")
+        session.wait_for_render("Projects", "[ DOWN ]")
+        save(False, "after-edit")
+        session.wait_for_render("Projects", "[  OK  ]")
+        save(False, "after-edit", disk_resume_gib=100001)
+        session.wait_for_render("[ WARN ]", "GiB free")
+        save(False, "after-edit", disk_stop_gib=100000, disk_resume_gib=100001)
+        session.wait_for_render("[BLOCK ]", "GiB free")
+        os.write(session.master, b"!")
+        session.wait_for_render("Dispatch block details", "Free space above 100001 GiB")
+        os.write(session.master, b"\x1b")
+        save(False, "after-edit")
+        session.wait_for_render("Projects", "[  OK  ]")
+        print("PASS: disk warning, dispatch hold, details and recovery", flush=True)
+        if code := session.quit_and_wait():
+            raise AssertionError(f"settings acceptance dashboard exited with status {code}")
+    finally:
+        session.close()
+    print("PASS: external settings edits refreshed an open agent queue and the runner status.")
 
 
 def main(project=None):
@@ -116,6 +172,8 @@ def main(project=None):
                 raise AssertionError("restart retained the same launcher identity")
             dashboard_pty(env, project_marker=project_marker)
             print(f"PASS: {project.name} rendered before and after supervisor restart.", flush=True)
+        else:
+            check_live_settings(env, settings)
         run_cli(env, "stop")
         started = False
         start_attempted = False

@@ -27,16 +27,24 @@ func TestInboxRendersIdeaAndPlanStatuses(t *testing.T) {
 	d.SetFocus(d.inbox)
 	d.inbox.SetCurrentItem(0)
 	d.ForceDraw()
+	assertInboxStageStyles(t, screen, tcell.ColorBlack)
+	d.inbox.SetCurrentItem(1)
+	d.ForceDraw()
+	assertInboxStageStyles(t, screen, tcell.ColorWhite)
+}
+
+func assertInboxStageStyles(t *testing.T, screen tcell.SimulationScreen, draftColor tcell.Color) {
+	t.Helper()
 	for _, want := range []struct {
 		label string
 		color tcell.Color
 		bold  bool
 	}{
-		{"draft", tcell.NewHexColor(0x666666), false},
-		{"approved", tcell.ColorGreen, true},
-		{"in_process", tcell.ColorYellow, true},
-		{"error", tcell.ColorRed, true},
-		{"Awaiting approval", tcell.ColorYellow, true},
+		{"draft", draftColor, true},
+		{"preapproved", tcell.ColorGreen, false},
+
+		{"error", tcell.NewHexColor(0xff3333), true},
+		{"awaiting_approval", tcell.ColorYellow, true},
 	} {
 		cells, width, _ := screen.GetContents()
 		for start := 0; start < len(cells); start += width {
@@ -53,7 +61,11 @@ func TestInboxRendersIdeaAndPlanStatuses(t *testing.T) {
 			}
 			first := start + len([]rune(prefix)) + 3
 			for _, cell := range cells[first : first+len(want.label)] {
-				foreground, _, attrs := cell.Style.Decompose()
+				foreground, background, attrs := cell.Style.Decompose()
+				if foreground == background {
+					t.Errorf("%q invisible on %v", want.label, background)
+					break
+				}
 				if foreground != want.color || (attrs&tcell.AttrBold != 0) != want.bold {
 					t.Errorf("%q style = %v, %v, want %v, bold=%t", want.label, foreground, attrs, want.color, want.bold)
 					break
@@ -100,17 +112,8 @@ func TestInboxShowsIdeaIDOnProposalAndAgentNotice(t *testing.T) {
 	})
 	d.ForceDraw()
 	frame := screenText(screen)
-	for _, title := range []string{"Native sharing", "Reviewer needs permission"} {
-		found := false
-		for _, line := range strings.Split(frame, "\n") {
-			if strings.Contains(line, title) && strings.Contains(line, ideaID) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Inbox row for %q does not display %s", title, ideaID)
-		}
+	if len(d.inboxRows) != 1 || strings.Contains(frame, ideaID) || !strings.Contains(frame, "404b5bde") || !strings.Contains(d.inboxRows[0].message, "Reviewer needs permission") {
+		t.Fatalf("expected one short ID with notice details: %+v", d.inboxRows)
 	}
 }
 
@@ -140,8 +143,8 @@ func TestInboxOrdersAcrossProjectsAndKeepsTheSelectedPlan(t *testing.T) {
 	d.Present(snapshot)
 	d.ForceDraw()
 	frame := screenText(screen)
-	planLine := "Long Project · " + time.Date(2026, 12, 5, 13, 3, 10, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · Awaiting approval · PL · Newest plan"
-	ideaLine := "A            · " + time.Date(2026, 12, 5, 13, 2, 0, 0, time.UTC).Local().Format("2006-01-02 15:04") + " · draft · ID (expand) · Old idea"
+	planLine := "Long Project · " + time.Date(2026, 12, 5, 13, 3, 10, 0, time.UTC).Local().Format("01/02 15:04") + " · awaiting_approval · PL · Newest plan"
+	ideaLine := "A            · " + time.Date(2026, 12, 5, 13, 2, 0, 0, time.UTC).Local().Format("01/02 15:04") + " · draft · ID (expand) · Old idea"
 	if p, i := strings.Index(frame, planLine), strings.Index(frame, ideaLine); p < 0 || i < p {
 		t.Errorf("Inbox rows not ordered or aligned: %q", inboxLabels(d))
 	}
@@ -178,13 +181,16 @@ func TestIdeaPlanKeepsOneInboxRowThroughCodingAndDelivery(t *testing.T) {
 	project := model.Project{ID: "repo", Name: "Fixture"}
 	plan := model.ExecutionPlan{ID: "stable", IdeaID: "accepted", ProjectID: project.ID, PlanVersion: 3}
 	for _, tc := range []struct{ stage, phase, status string }{
-		{"coding", "verifying", "Verifying"},
-		{"coding", "coding", "in_coding"},
-		{"coding", "post_coding", "Post-coding"},
-		{"review", "", "in_reviewing"},
-		{"repair", "", "in_coding"},
+		{"coding", "", "approved"},
+		{"paused", "", "paused"},
+		{"waiting_quota", "", "waiting"},
+		{"coding", "verifying", "pre_coding"},
+		{"coding", "coding", "coding"},
+		{"coding", "post_coding", "post_coding"},
+		{"review", "", "reviewing"},
+		{"repair", "", "coding"},
 		{"submitting", "", "finalizing"},
-		{"complete", "", "complete"},
+		{"complete", "", "finalizing"},
 		{"error", "", "error"},
 	} {
 		plan.Stage = tc.stage
@@ -202,5 +208,23 @@ func TestIdeaPlanKeepsOneInboxRowThroughCodingAndDelivery(t *testing.T) {
 		if len(d.inboxRows) != 1 || d.inboxRows[0].id != "plan:"+plan.ID || d.inboxRows[0].status != tc.status {
 			t.Fatalf("%s/%s: rows = %+v", tc.stage, tc.phase, d.inboxRows)
 		}
+	}
+}
+
+func TestInboxOnlyShowsLatestPlanForIdea(t *testing.T) {
+	dashboard := New()
+	old := record("old", model.ExecutionPlan{ID: "old", IdeaID: "idea_x", Stage: "paused"})
+	old.UpdatedAt = "2026-12-01T00:00:00Z"
+	latest := record("latest", model.ExecutionPlan{ID: "latest", IdeaID: "idea_x", Stage: "plan_approval", PlanDocument: &model.PlanDocument{Hash: "hash"}})
+	latest.UpdatedAt = "2026-12-02T00:00:00Z"
+	dashboard.Present(control.Snapshot{"execution_plans": {latest, old}})
+	if len(dashboard.inboxRows) != 1 || dashboard.inboxRows[0].taskID != "latest" {
+		t.Fatalf("rows = %+v", dashboard.inboxRows)
+	}
+	dashboard.verifyingPlan = "latest"
+	dashboard.renderInboxRows("", 0)
+	label, _ := dashboard.inbox.GetItemText(0)
+	if !strings.Contains(label, "[#666666]verifying[-::-]") {
+		t.Fatal(label)
 	}
 }

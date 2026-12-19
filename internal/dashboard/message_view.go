@@ -62,7 +62,7 @@ func (d *Dashboard) viewSavedMessage(index int) {
 }
 
 func (d *Dashboard) showKeyboardHelp() {
-	view := tview.NewTextView().SetScrollable(true).SetText(strings.ReplaceAll(keyboardShortcuts, " | ", "\n") + "\n\nVim: :wq keeps edits; :cq cancels. Review decisions use separate controls.\nRun logs: Esc or Ctrl-C returns to dashboard.")
+	view := tview.NewTextView().SetScrollable(true).SetText(strings.ReplaceAll(keyboardShortcuts, " | ", "\n") + "\n\nMouse: click to open, right-click for actions, scroll to browse. [Menu] opens actions for the focused pane.\nSet dashboard.hover_select in settings.yaml to select rows on hover. Changes apply while the dashboard is open.\n\nVim: :wq keeps edits; :cq cancels. Review decisions use separate controls.\nRun logs: Esc or Ctrl-C returns to dashboard.")
 	view.SetBorder(true).SetTitle(" Keyboard instructions · Esc to close ")
 	d.modal = view
 	d.SetRoot(view, true).SetFocus(view)

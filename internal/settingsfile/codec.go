@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"go.yaml.in/yaml/v3"
 
@@ -13,6 +14,7 @@ import (
 )
 
 func encode(doc Document) ([]byte, error) {
+	doc.Workers.ProjectCodingSkills = nil
 	b, err := json.Marshal(doc)
 	if err != nil {
 		return nil, err
@@ -78,4 +80,19 @@ func validateShape(fields map[string]any) error {
 		return errors.New("agents must be a mapping")
 	}
 	return nil
+}
+
+// ReadDashboardPreferences reads the operator's preferences from the selected settings file.
+func ReadDashboardPreferences(path string) (DashboardPreferences, error) {
+	doc, err := ReadDocument(path)
+	return doc.Dashboard, err
+}
+
+// ReadDocument validates launcher settings without opening operator state.
+func ReadDocument(path string) (Document, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Document{}, err
+	}
+	return decode(data)
 }

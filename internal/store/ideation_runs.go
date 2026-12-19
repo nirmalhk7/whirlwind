@@ -59,14 +59,20 @@ func syncIdeationRunTx(ctx context.Context, tx *sql.Tx, id string, data []byte) 
 		}
 	}
 
-	if status == "completed" || status == "partial" || status == "error" {
-		reason := op.Error
-		if reason == "" {
-			reason = "run ended without a qualifying idea for this direction"
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE ideation_directions SET status='error',error_reason=? WHERE run_id=? AND status<>'completed'", reason, id); err != nil {
-			return err
-		}
+	if status != "completed" && status != "partial" && status != "error" {
+		return nil
 	}
-	return nil
+	reason := op.Error
+	if reason == "" {
+		reason = "run ended without a qualifying idea for this direction"
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE idea_candidates SET status='rejected',reason=? WHERE run_id=? AND status IN ('generating','generated')", reason, id); err != nil {
+		return err
+	}
+	if status == "completed" && op.Error == "" {
+		_, err := tx.ExecContext(ctx, "UPDATE ideation_directions SET status='completed',error_reason='' WHERE run_id=? AND status<>'completed'", id)
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE ideation_directions SET status='error',error_reason=? WHERE run_id=? AND status<>'completed'", reason, id)
+	return err
 }

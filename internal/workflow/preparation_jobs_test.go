@@ -12,7 +12,7 @@ import (
 	"whirlwind/internal/provider"
 )
 
-func TestEmptyIdeationPersistsIncompleteWithoutBudgetSetup(t *testing.T) {
+func TestEmptyIdeationPersistsCompletionWithoutBudgetSetup(t *testing.T) {
 	h := preparationHarness(t, false)
 	ctx := context.Background()
 	putFixtureAgent(t, h.engine.Store, "ideate", model.AgentConfig{Role: "ideate", Chain: []model.AgentChoice{{Provider: "fake", Model: "fixture"}}})
@@ -22,19 +22,22 @@ func TestEmptyIdeationPersistsIncompleteWithoutBudgetSetup(t *testing.T) {
 			return provider.Output{Text: "[]"}, nil
 		})
 	}
-	if err := h.engine.Ideate(ctx, h.project, "2026-10-29"); err == nil {
-		t.Fatal("empty proposal set was marked successful")
+	if err := h.engine.Ideate(ctx, h.project, "2026-10-29"); err != nil {
+		t.Fatal(err)
 	}
 	record, err := h.engine.Store.Get(ctx, "schedules", h.project.ID+":2026-10-29")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var schedule struct{ Stage string }
+	var schedule struct {
+		Stage   string
+		Missing []string `json:"missing_categories"`
+	}
 	if err := json.Unmarshal(record.Data, &schedule); err != nil {
 		t.Fatal(err)
 	}
-	if schedule.Stage != "incomplete" {
-		t.Fatalf("empty ideation not marked incomplete: %s", record.Data)
+	if schedule.Stage != "complete" || len(schedule.Missing) > 0 {
+		t.Fatalf("empty ideation not marked complete: %s", record.Data)
 	}
 }
 

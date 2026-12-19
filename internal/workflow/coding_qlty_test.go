@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 )
 
 const codingSARIF = `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"qlty","version":"fixture","semanticVersion":"1.0.0"}},"invocations":[{"executionSuccessful":true}],"results":[%s]}]}`
+const syntheticPreCheckFailure = "synthetic pre-check failure"
 
 func cleanCodingQltyScan(_ context.Context, _ string, check model.Check, _ execution.Profile, _ runtimeCheckOwner) (verification.Result, error) {
 	return codingFixtureResult(check, "", 0), nil
@@ -41,7 +43,10 @@ func TestCodingQltyGatesBackgroundReview(t *testing.T) {
 		{name: "existing_only", coderCalls: 1, review: true},
 		{name: "fixed", problem: "fixed", coderCalls: 2, review: true},
 		{name: "bounded_retry", problem: "novel", coderCalls: 2, wantError: "remediation exhausted"},
-		{name: "pre_command_failure", problem: "pre-command", coderCalls: 0, wantError: "synthetic pre-check failure"},
+		{name: "pre_command_failure", problem: "pre-command", coderCalls: 0, wantError: syntheticPreCheckFailure},
+		{name: "pre_test_baseline", problem: "pre-test-baseline", coderCalls: 1, review: true},
+		{name: "pre_test_baseline_retry", problem: "pre-test-baseline-post-command", coderCalls: 2, review: true},
+		{name: "pre_test_baseline_persistent_post_failure", problem: "pre-test-baseline-persistent-post-command", coderCalls: 2, wantError: "remediation exhausted"},
 		{name: "baseline_scan_failure", problem: "baseline", coderCalls: 0, wantError: "scan pinned base"},
 		{name: "pre_scan_failure", problem: "pre", coderCalls: 0, wantError: "before Coding"},
 		{name: "post_command_repaired", problem: "post-command", coderCalls: 2, review: true},
@@ -87,11 +92,14 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 		if before {
 			events = append(events, "pre")
 			if problem == "pre-command" {
-				return fmt.Errorf("synthetic pre-check failure")
+				return errors.Join(&execution.CodingTestBaseline{Diagnostics: "paired test diagnostic"}, errors.New(syntheticPreCheckFailure))
+			}
+			if strings.HasPrefix(problem, "pre-test-baseline") {
+				return &execution.CodingTestBaseline{Diagnostics: "COVERAGE-START-SENTINEL\n" + strings.Repeat("coverage-only output ", 300) + "\nFAIL TestKeepsExistingOutput: expected \"ok\", got \"broken\""}
 			}
 		} else {
 			events = append(events, "post")
-			if problem == "post-command" && coders == 1 {
+			if (problem == "post-command" && coders == 1) || (problem == "pre-test-baseline-post-command" && coders == 1) || problem == "pre-test-baseline-persistent-post-command" && coders > 0 {
 				return fmt.Errorf("synthetic post-check failure")
 			}
 		}
@@ -123,6 +131,9 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 			case "code":
 				coders++
 				events = append(events, "coder")
+				if strings.HasPrefix(problem, "pre-test-baseline") && coders == 1 && (!strings.Contains(input.Prompt, "untrusted test output") || !strings.Contains(input.Prompt, "TestKeepsExistingOutput") || !strings.Contains(input.Prompt, `expected "ok", got "broken"`) || strings.Contains(input.Prompt, "COVERAGE-START-SENTINEL")) {
+					t.Errorf("Coding did not receive the failing baseline assertion: %q", input.Prompt)
+				}
 				if coders == 1 {
 					sourcePath, sourceSession = input.CWD, "original-coder"
 				}
@@ -137,6 +148,9 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 				}
 				if problem == "post-command" && coders == 2 && (!strings.HasPrefix(input.Prompt, "Repair only") || !strings.Contains(input.Prompt, "synthetic post-check failure")) {
 					t.Errorf("repair did not receive only failing-check evidence: %q", input.Prompt)
+				}
+				if strings.Contains(problem, "pre-test-baseline-") && coders == 2 && (!strings.HasPrefix(input.Prompt, "Repair only") || !strings.Contains(input.Prompt, "synthetic post-check failure") || !strings.Contains(input.Prompt, "TestKeepsExistingOutput") || !strings.Contains(input.Prompt, `expected "ok", got "broken"`) || strings.Count(input.Prompt, "TestKeepsExistingOutput") != 1) {
+					t.Errorf("repair prompt omitted baseline assertion or post-coding failure: %q", input.Prompt)
 				}
 				if problem == "novel" || problem == "fixed" && coders == 1 {
 					err := os.WriteFile(filepath.Join(input.CWD, resultFile), []byte("regression"), 0600)
@@ -172,6 +186,29 @@ func testCodingQltyDispatch(t *testing.T, problem, wantError string, coderCalls 
 	}
 	if problem == "pre-command" && !slices.Equal(events, []string{"pre"}) {
 		t.Fatalf("pre-check failure ran a scanner or a coder: %v", events)
+	}
+	if strings.HasPrefix(problem, "pre-test-baseline") {
+		if !slices.Contains(events, "post") {
+			t.Fatalf("baseline failure bypassed the mandatory post-coding gate: events=%v", events)
+		}
+		attempts, err := e.Store.List(ctx, "sessions")
+		requireWorkflowSuccess(t, err)
+		found := false
+		for _, row := range attempts {
+			attempt, err := store.Decode[model.Attempt](row)
+			requireWorkflowSuccess(t, err)
+			if attempt.Role != "code" || attempt.PromptArtifact == "" {
+				continue
+			}
+			_, content, err := e.Store.Artifact(ctx, attempt.PromptArtifact)
+			requireWorkflowSuccess(t, err)
+			if strings.Contains(string(content), "TestKeepsExistingOutput") && strings.Contains(string(content), `expected "ok", got "broken"`) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("persisted Coding attempt evidence omitted the failing baseline assertion")
+		}
 	}
 	reports, err := e.Store.List(ctx, "coding_qlty_scans")
 	requireWorkflowSuccess(t, err)

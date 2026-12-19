@@ -82,6 +82,10 @@ func (q *codingQlty) scan(ctx context.Context, phase string, compare bool) (scan
 			scanErr = errors.Join(scanErr, fmt.Errorf("remove owned Qlty scratch: %w", err))
 		}
 	}()
+	return q.scanScratch(ctx, phase, compare, scratch)
+}
+
+func (q *codingQlty) scanScratch(ctx context.Context, phase string, compare bool, scratch string) error {
 	source := filepath.Join(scratch, "source")
 	fingerprint, _, _, files, err := codingSnapshotManifest(ctx, q.cwd)
 	if err != nil {
@@ -310,6 +314,9 @@ func (a *agentRun) afterCoding() error {
 
 func qltyRepairPrompt(issue error) string {
 	diagnostic := []rune(store.RedactText(issue.Error()))
+	if len(diagnostic) > 4000 {
+		diagnostic = diagnostic[len(diagnostic)-4000:]
+	}
 	return "Repair only the following host check failures in the existing candidate. Preserve its other changes and the approved scope. Return the completion response expected for this coding task. Whirlwind will rerun the checks.\n\n" +
-		string(diagnostic[:min(1200, len(diagnostic))])
+		string(diagnostic)
 }

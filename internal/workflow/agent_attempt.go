@@ -17,15 +17,16 @@ var errAttemptDeadline = errors.New("provider attempt reached its wall-clock dea
 
 type agentAttempt struct {
 	*agentRun
-	chosen         model.Provider
-	id             string
-	state          model.Attempt
-	mu             sync.Mutex
-	checkMu        sync.Mutex
-	eventErr       error
-	cancel         context.CancelFunc
-	budgetClock    *runtimeBudget
-	adapterInvoked bool
+	chosen             model.Provider
+	id                 string
+	state              model.Attempt
+	mu                 sync.Mutex
+	checkMu            sync.Mutex
+	eventErr           error
+	codingTestBaseline string
+	cancel             context.CancelFunc
+	budgetClock        *runtimeBudget
+	adapterInvoked     bool
 }
 
 func (a *agentAttempt) execute() (provider.Output, error) {
@@ -55,6 +56,10 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	}
 	hooks := a.executionHooks()
 	input := a.input
+	input.Prompt += a.codingSkillPrompt
+	if a.codingTestBaseline != "" {
+		input.Prompt += "\n\n" + a.codingTestBaseline
+	}
 	input.SelectedIntegrationScopes = nil
 	if input.DiscoverConnected {
 		input.Prompt += "\nScope overrides for this provider only (unlisted connected sources remain discoverable):\n" + jsonText(input.IntegrationScopes)
@@ -99,6 +104,9 @@ func (a *agentAttempt) executionHooks() provider.Hooks {
 	hooks := provider.Hooks{Questions: a.questions, Event: a.event, Permission: a.permission, RunCheck: a.runCheck}
 	if a.input.Role == "code" {
 		hooks.SaveCodingQlty = a.saveCodingQlty
+		if a.browserPreview != nil {
+			hooks.BrowserPreview = a.runBrowserPreview
+		}
 	}
 	if a.input.Role == "finalizer" && a.input.Purpose == "local_finalization" {
 		hooks.FinalizeDelivery = a.finalizeDelivery
@@ -229,7 +237,7 @@ func (a *agentAttempt) finishedAttemptRecovery(ctx context.Context, runErr error
 	if runErr != nil {
 		recoveryStatus = "failed"
 		kind := provider.ClassifyFailure(runErr)
-		if errors.Is(runErr, ErrRuntimeHealthLost) && a.ctx.Err() == nil {
+		if (errors.Is(runErr, ErrRuntimeHealthLost) || errors.Is(runErr, ErrMalformedRoleOutput) && a.input.Role == "ideate" && a.input.Purpose == "generation") && a.ctx.Err() == nil {
 			classified, classificationErr := a.failureKind(runErr)
 			if classificationErr != nil {
 				return store.Change{}, classificationErr

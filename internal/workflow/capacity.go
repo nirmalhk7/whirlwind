@@ -9,15 +9,20 @@ import (
 )
 
 type Settings struct {
-	Admission                  model.AdmissionSettings `json:"admission,omitempty"`
-	QltyTools                  string                  `json:"qlty_tools,omitempty"`
-	NpmDependencies            map[string]string       `json:"npm_dependencies,omitempty"`
-	Stopped                    bool                    `json:"stopped"`
-	GlobalSlots                int                     `json:"global_slots"`
-	ProjectSlots               int                     `json:"project_slots"`
-	ReconciliationSeconds      int                     `json:"reconciliation_seconds"`
-	ProviderStatusCheckSeconds int                     `json:"provider_status_check_seconds"`
-	Ideation                   IdeationSchedule        `json:"ideation"`
+	DiskStopGiB                int                          `json:"disk_stop_gib,omitempty"`
+	DiskResumeGiB              int                          `json:"disk_resume_gib,omitempty"`
+	Admission                  model.AdmissionSettings      `json:"admission,omitempty"`
+	QltyTools                  string                       `json:"qlty_tools,omitempty"`
+	NpmDependencies            map[string]string            `json:"npm_dependencies,omitempty"`
+	CodingSkills               map[string]string            `json:"coding_skills,omitempty"`
+	ProjectCodingSkills        map[string]map[string]string `json:"project_coding_skills,omitempty"`
+	Playwright                 *PlaywrightSettings          `json:"playwright,omitempty"`
+	Stopped                    bool                         `json:"stopped"`
+	GlobalSlots                int                          `json:"global_slots"`
+	ProjectSlots               int                          `json:"project_slots"`
+	ReconciliationSeconds      int                          `json:"reconciliation_seconds"`
+	ProviderStatusCheckSeconds int                          `json:"provider_status_check_seconds"`
+	Ideation                   IdeationSchedule             `json:"ideation"`
 }
 
 // settings loads global worker settings over the default four global slots, two project slots, and five-minute reconciliation interval.

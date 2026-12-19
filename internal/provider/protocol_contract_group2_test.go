@@ -172,10 +172,11 @@ func TestProtocolFailures(t *testing.T) {
 			name = "acp"
 		}
 		t.Run(name+"/"+tc.scenario, func(t *testing.T) {
+			adapter := contractAdapter(t, protocolFixture{Kind: "acp", ACPProfile: tc.profile, Scenario: tc.scenario})
+			cwd := t.TempDir()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_, err := contractAdapter(t, protocolFixture{Kind: "acp", ACPProfile: tc.profile, Scenario: tc.scenario}).Run(ctx,
-				Input{CWD: t.TempDir(), Prompt: contractPrompt}, Hooks{})
+			_, err := adapter.Run(ctx, Input{CWD: cwd, Prompt: contractPrompt}, Hooks{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}

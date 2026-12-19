@@ -79,6 +79,13 @@ func (e *Engine) runProjectSetup(ctx context.Context, id string) error {
 		evidence.Onboarding = true
 	}
 	manifest, failure := e.projectSetupManifest(ctx, project, id, evidence)
+	if errors.Is(failure, errNpmBundle) {
+		return nil
+	}
+	if isDiskFull(failure) {
+		e.diskFailure(failure)
+		return nil
+	}
 	if failure == nil {
 		if manifest.OfflineDockerImage != "" {
 			evidence.Onboarding = false
@@ -135,10 +142,33 @@ func projectSetupReportError(evidence projectSetupEvidence, err error) error {
 	if err != nil || evidence.Report.Passed {
 		return err
 	}
-	if evidence.Onboarding && evidence.Phase == "qualify" && projectSetupAllowsExistingQltyFindings(evidence.Manifest, evidence.Report) {
+	if evidence.Onboarding && evidence.Phase == "qualify" &&
+		(onboardingBaseline(evidence.Manifest, evidence.Report) || projectSetupAllowsExistingQltyFindings(evidence.Manifest, evidence.Report)) {
 		return nil
 	}
 	return errors.New("required project verification command failed; inspect retained setup report")
+}
+
+// Project checks describe the starting revision. Keep their original results
+// for comparison without making a clean checkout a prerequisite for onboarding.
+func onboardingBaseline(manifest verification.JobManifest, report verification.JobReport) bool {
+	if manifest.Purpose != verification.ProjectSetupPurpose || manifest.OfflineDockerImage != "" || report.Validate(manifest) != nil {
+		return false
+	}
+	for index, command := range manifest.Commands {
+		result := report.Results[index]
+		if result.FrozenSourceChanged() {
+			return false
+		}
+		if result.Status == "pass" {
+			continue
+		}
+		// Qlty provisioning belongs to the supervisor, not the project's baseline.
+		if len(command.Command) == 0 || filepath.Base(command.Command[0]) == "qlty" {
+			return false
+		}
+	}
+	return true
 }
 
 func (evidence *projectSetupEvidence) applyProgress(event verification.JobEvent) error {
@@ -207,7 +237,9 @@ func (e *Engine) dispatchProjectSetup(ctx context.Context) {
 		if err != nil || project.Paused || project.Status == "complete" {
 			continue
 		}
-		e.launchProjectSetup(ctx, record.ID)
+		if !e.awaitingBundle("setup:" + operation.Subject) {
+			e.launchProjectSetup(ctx, record.ID)
+		}
 	}
 }
 
@@ -227,6 +259,10 @@ func (e *Engine) launchProjectSetup(ctx context.Context, operationID string) {
 			e.mu.Unlock()
 		}()
 		if err := e.runProjectSetup(runCtx, operationID); err != nil && !errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrLeased) {
+			if isDiskFull(err) {
+				e.diskFailure(err)
+				return
+			}
 			log.Printf("project setup %s: %v", operationID, err)
 		}
 	})
@@ -312,6 +348,16 @@ func offlineProjectSetupManifest(manifest verification.JobManifest, project mode
 
 func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verification.JobManifest, project model.Project, rules model.Policy, evidence projectSetupEvidence) (verification.JobManifest, error) {
 	manifest.Commands = projectDirectoryChecks(rules.Checks)
+	if err := e.settings(ctx).Playwright.bind(&manifest); err != nil {
+		return verification.JobManifest{}, err
+	}
+	if bundle := e.settings(ctx).NpmDependencies[project.Path]; bundle != "" && verification.NeedsNpm(manifest.Commands) && (!evidence.Onboarding || evidence.Phase == "qualify") {
+		dep, err := e.requiredBundle(ctx, "setup:"+project.ID, project, bundle, manifest.Repository, manifest.CandidateCommit)
+		if err != nil {
+			return verification.JobManifest{}, err
+		}
+		manifest.NpmDependencies = dep
+	}
 	if !slices.ContainsFunc(manifest.Commands, func(command verification.JobCommand) bool { return !command.ProjectDirectory }) {
 		if evidence.Onboarding {
 			return e.onboardingSetupManifest(ctx, manifest, project, rules.Checks, evidence)
@@ -325,12 +371,6 @@ func (e *Engine) nativeProjectSetupManifest(ctx context.Context, manifest verifi
 	}
 	if !execution.IsNonoLauncher(profile.Launcher) {
 		return verification.JobManifest{}, errors.New("sandboxed setup commands require native nono")
-	}
-	if bundle := e.settings(ctx).NpmDependencies[project.Path]; bundle != "" {
-		manifest.NpmDependencies, err = verification.FreezeNpmDependencies(bundle)
-		if err != nil {
-			return verification.JobManifest{}, err
-		}
 	}
 	manifest.Launcher = profile.Launcher
 	if evidence.Onboarding {
@@ -356,7 +396,7 @@ func projectDirectoryChecks(checks []model.Check) []verification.JobCommand {
 		return true
 	})
 	for index := range commands {
-		commands[index].ProjectDirectory = commands[index].Mode != "autofix"
+		commands[index].ProjectDirectory = commands[index].Mode != "autofix" && !commands[index].Playwright
 		commands[index].DependsOn = slices.DeleteFunc(commands[index].DependsOn, func(name string) bool {
 			return scans[name]
 		})

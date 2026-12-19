@@ -119,6 +119,36 @@ func TestIdeationRepositoryContextSkipsOversizedFileAndKeepsLaterSource(t *testi
 	}
 }
 
+func TestDirtyCapturedSourceKeepsCodeAndSkipsCommitBlame(t *testing.T) {
+	e, task, repository := testEngine(t)
+	ctx := context.Background()
+	path := "cache.go"
+	committed := "package cache\nfunc old() {}\n"
+	writeDiscoveryFile(t, repository, path, committed)
+	submissionGit(t, repository, "add", path)
+	submissionGit(t, repository, "commit", "-m", "Add cache source")
+	commit := strings.TrimSpace(submissionGit(t, repository, "rev-parse", "HEAD"))
+	dirty := "package cache\nfunc currentDirtyBehavior() {}\n"
+	writeDiscoveryFile(t, repository, path, dirty)
+	project, err := e.Project(ctx, task.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := discoverySnapshot{
+		Commit: commit, Files: map[string]string{path: model.Fingerprint([]byte(dirty))},
+		repositorySourceText: map[string]string{path: dirty},
+		Evidence:             []model.EvidenceRef{{Kind: "code", Ref: path, Revision: "worktree:" + commit + ":dirty"}},
+	}
+	index := ctxengine.Index{Commit: commit, Files: map[string]ctxengine.Entry{path: {Path: path, Text: dirty}}}
+	result := buildIdeationRepositoryContextAt(ctx, project.Path, &snapshot, index, ideationRepositoryContextLimit)
+	if len(result.Sources) != 1 || result.Sources[0].Content != dirty || result.Sources[0].Revision != "worktree:"+commit+":dirty" {
+		t.Fatalf("dirty captured source was lost or rewritten: %+v", result.Sources)
+	}
+	if len(result.Commits) != 0 {
+		t.Fatalf("dirty source was incorrectly attributed to pinned commit history: %+v", result.Commits)
+	}
+}
+
 func TestRepeatDiscoveryUsesLeastExploredRepositoryFiles(t *testing.T) {
 	const unexploredSource = "quiet.go"
 	index := ctxengine.Index{Commit: "revision", Files: map[string]ctxengine.Entry{}}

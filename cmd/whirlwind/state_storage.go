@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"whirlwind/internal/process"
 	"whirlwind/internal/store"
 )
 
@@ -26,10 +27,11 @@ type stateRetentionEntry struct {
 }
 
 type stateStorageReport struct {
-	DataDirectory string                `json:"data_directory"`
-	Usage         stateUsage            `json:"usage"`
-	Retain        []stateRetentionEntry `json:"retain"`
-	CleanupStatus string                `json:"cleanup_status"`
+	Temporary     process.TemporaryReport `json:"temporary"`
+	DataDirectory string                  `json:"data_directory"`
+	Usage         stateUsage              `json:"usage"`
+	Retain        []stateRetentionEntry   `json:"retain"`
+	CleanupStatus string                  `json:"cleanup_status"`
 }
 
 func previewStateStorage(ctx context.Context, source string) (stateStorageReport, error) {
@@ -65,7 +67,8 @@ func previewStateStorage(ctx context.Context, source string) (stateStorageReport
 		report.Usage.ExcludedEntries += entry.ExcludedEntries
 		report.Retain = append(report.Retain, entry)
 	}
-	return report, nil
+	report.Temporary, err = process.TemporaryStorage(filepath.Join(source, "processes"))
+	return report, err
 }
 
 func measureStateEntry(ctx context.Context, parent *os.File, name string, usage *stateUsage) error {

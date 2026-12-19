@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -19,7 +21,7 @@ const (
 	discoveryPolicyFile = ".whirlwind.yaml"
 )
 
-func TestZeroCandidatesAreIncompleteAfterBoundedGenerationRepairs(t *testing.T) {
+func TestZeroCandidatesCompleteWithoutGenerationRepairs(t *testing.T) {
 	openshell.Install(t)
 	e, task, _ := testEngine(t)
 	ctx := context.Background()
@@ -30,7 +32,7 @@ func TestZeroCandidatesAreIncompleteAfterBoundedGenerationRepairs(t *testing.T) 
 		t.Fatal(err)
 	}
 	putFixtureAgent(t, e.Store, "ideate", model.AgentConfig{Role: "ideate", Chain: []model.AgentChoice{{Provider: "fake", Model: "fixture"}}})
-	fixture := &ideationFixture{batch: []model.Direction{}}
+	fixture := &ideationFixture{t: t, batch: []model.Direction{}}
 	e.Adapter = func(model.Provider) provider.Adapter { return fixture }
 	const attempts = 3
 	settings, err := e.Store.Get(ctx, "settings", "global")
@@ -47,11 +49,9 @@ func TestZeroCandidatesAreIncompleteAfterBoundedGenerationRepairs(t *testing.T) 
 	}
 	project, _ := e.Project(ctx, task.ProjectID)
 	err = e.Ideate(ctx, project, "2026-10-22")
-	if err == nil || !strings.Contains(err.Error(), "expand, optimize, harden, simplify") {
-		t.Fatalf("empty result was treated as a completed ideation run: %v", err)
-	}
-	if fixture.generations != attempts || fixture.calls != attempts {
-		t.Fatalf("expected %d generation repairs, got %d generation calls out of %d", attempts, fixture.generations, fixture.calls)
+	requireWorkflowSuccess(t, err)
+	if fixture.generations != 1 || fixture.calls != 1 {
+		t.Fatalf("empty result needed %d generations and %d calls", fixture.generations, fixture.calls)
 	}
 	rows, err := e.Store.List(ctx, "inbox")
 	if err != nil {
@@ -141,8 +141,8 @@ func TestDefaultHistoryAllocationFitsLongMatchAndBoundsTotalRun(t *testing.T) {
 	settings := DefaultSettings().Ideation
 	history, plans := discoveryHistoryBudgets(settings)
 	perCall := history + plans
-	attempts := settings.NoveltyRepairAttempts
-	if history < 1000 || plans == 0 || perCall*attempts > settings.HistoryRunTokenBudget {
+	attempts := settings.MaxAttemptsPerDirection
+	if perCall != 2400 || history < 1000 || plans == 0 || perCall*attempts > settings.HistoryRunTokenBudget {
 		t.Fatalf("default allocation starves candidate matches or exceeds total run cap: history=%d plans=%d calls=%d run=%d", history, plans, attempts, settings.HistoryRunTokenBudget)
 	}
 	if settings.HistoryTokenBudget != 4000 || settings.HistoryRunTokenBudget != 12000 {
@@ -260,21 +260,41 @@ func TestChangedEvidenceCanReopenPreviouslyDismissedProblem(t *testing.T) {
 	previous := batch[0]
 	previous.Status = "dismissed"
 	previous.Evidence = []model.EvidenceRef{{Kind: "code", Ref: discoveryPolicyFile, Revision: "old"}}
-	fixture := &ideationFixture{batch: batch}
+	fixture := &ideationFixture{t: t, batch: batch}
 	e.Adapter = func(model.Provider) provider.Adapter { return fixture }
 	project, _ := e.Project(ctx, task.ProjectID)
+	const sourcePath = "fixture.go"
+	const sourceText = "package fixture\nfunc existingMarker() {}\n"
+	if err := os.WriteFile(filepath.Join(project.Path, sourcePath), []byte(sourceText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	submissionGit(t, project.Path, "add", sourcePath)
+	submissionGit(t, project.Path, "commit", "-m", "Add current ideation source fixture")
 	commit, err := exec.Command("git", "-C", project.Path, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := discoverySnapshot{Commit: strings.TrimSpace(string(commit)), Evidence: []model.EvidenceRef{{Kind: "code", Ref: discoveryPolicyFile, Revision: "new"}}}
+	revision := strings.TrimSpace(string(commit))
+	snapshot := discoverySnapshot{
+		Commit: revision,
+		Files:  map[string]string{sourcePath: model.Fingerprint([]byte(sourceText))},
+		Evidence: []model.EvidenceRef{
+			{Kind: "code", Ref: discoveryPolicyFile, Revision: "new"},
+			{Kind: "code", Ref: sourcePath, Revision: revision},
+		},
+		implementationContext: ideationRepositoryContext{
+			IndexedPaths: []string{sourcePath}, IndexedPathsComplete: true,
+			SourceCoverageComplete: true,
+			Sources:                []ideationRepositorySource{{Path: sourcePath, Revision: revision, Content: sourceText, Complete: true}},
+		},
+	}
 	candidates, err := e.generateDirections(ctx, project, "Find useful evidence-backed work", []model.Direction{previous}, snapshot)
 	if err != nil || len(candidates) != len(batch) {
 		t.Fatalf("changed evidence suppressed: %+v %v", candidates, err)
 	}
 	for _, candidate := range candidates {
 		if candidate.Category == previous.Category {
-			if candidate.Evidence[0].Revision != "new" || candidate.RepositoryRevision != strings.TrimSpace(string(commit)) || candidate.Fingerprint == "" || candidate.Status != "proposed" {
+			if candidate.Evidence[0].Revision != "new" || candidate.RepositoryRevision != revision || candidate.Fingerprint == "" || candidate.Status != "proposed" {
 				t.Fatalf("reopened candidate was not canonicalized to the pinned snapshot: %+v", candidate)
 			}
 			return

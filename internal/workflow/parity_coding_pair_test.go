@@ -66,6 +66,9 @@ func TestParityApprovalStartsOnlyCoding(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done })
 	select {
 	case input := <-started:
+		if plan.IdeaID == "" || !strings.Contains(input.Prompt, model.IdeaCRC32(plan.IdeaID)) {
+			t.Fatal("coding prompt missing idea CRC32")
+		}
 		if input.Role != "code" {
 			t.Fatalf("first agent after approval = %s, want code", input.Role)
 		}
@@ -79,6 +82,9 @@ func TestParityApprovalStartsOnlyCoding(t *testing.T) {
 		attempt, err := store.Decode[model.Attempt](row)
 		requireWorkflowSuccess(t, err)
 		if attempt.Task == plan.ID && (attempt.Role == "code" || attempt.Role == "review") {
+			if attempt.IdeaCRC32 != model.IdeaCRC32(plan.IdeaID) {
+				t.Fatal("wrong coding tag")
+			}
 			roles = append(roles, attempt.Role)
 		}
 	}

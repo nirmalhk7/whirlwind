@@ -78,6 +78,42 @@ jobs:
       - name: Verify Linux refuses native execution
         if: runner.os == 'Linux'
         run: node --test --test-name-pattern='^Linux inspection cannot launch execution' bridges/nono/launch.test.mjs
+      - name: Set up pinned rootless Docker
+        id: rootless-docker
+        if: runner.os == 'Linux'
+        uses: docker/setup-docker-action@3f1ab1ab0e29231562e4db4ca600c1a49653bac6 # v5.7.0
+        with:
+          version: v28.0.4
+          rootless: true
+          set-host: true
+      - name: Provision immutable offline verifier image
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          DOCKER_SOCKET: ${{ steps.rootless-docker.outputs.sock }}
+          OFFLINE_DOCKER_IMAGE: golang@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696
+        run: |
+          set -euo pipefail
+          case "$DOCKER_SOCKET" in
+            unix://*) socket_path="${DOCKER_SOCKET#unix://}" ;;
+            /*) socket_path="$DOCKER_SOCKET" ;;
+            *) echo "rootless Docker action returned an unsupported socket: $DOCKER_SOCKET" >&2; exit 1 ;;
+          esac
+          test -S "$socket_path"
+          sudo ln -sfn "$socket_path" /var/run/docker.sock
+          security="$(docker --host=unix:///var/run/docker.sock info --format '{{json .SecurityOptions}}')"
+          case "$security" in
+            *name=rootless*) ;;
+            *) echo "Docker daemon is not rootless: $security" >&2; exit 1 ;;
+          esac
+          docker --host=unix:///var/run/docker.sock pull "$OFFLINE_DOCKER_IMAGE"
+          docker --host=unix:///var/run/docker.sock image inspect "$OFFLINE_DOCKER_IMAGE" --format '{{.Os}} {{.Id}}'
+      - name: Run shipped Linux rootless Docker acceptance
+        if: runner.os == 'Linux'
+        env:
+          WHIRLWIND_TEST_OFFLINE_DOCKER_REQUIRED: '1'
+          WHIRLWIND_TEST_OFFLINE_DOCKER_IMAGE: golang@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696
+        run: go test -mod=readonly ./internal/verification -run '^TestOfflineDockerShippedVerifier$' -count=1
       - name: Race-test Linux dashboard and control packages
         if: runner.os == 'Linux'
         run: go test -mod=readonly -race -count=1 -timeout=25m ./cmd/whirlwind-dashboard ./internal/control ./internal/dashboard

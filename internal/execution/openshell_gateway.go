@@ -131,7 +131,7 @@ func ReadOpenShellLifecycle(profile Profile) (SandboxLifecycle, bool, error) {
 		return SandboxLifecycle{}, false, nil
 	}
 	if err != nil {
-		return SandboxLifecycle{}, false, fmt.Errorf("%w: cannot read lifecycle proof", ErrIsolationUnverified)
+		return SandboxLifecycle{}, false, fmt.Errorf("%w: cannot read lifecycle proof: %w", ErrIsolationUnverified, err)
 	}
 	var lifecycle SandboxLifecycle
 	if err := json.Unmarshal(data, &lifecycle); err != nil || !lifecycleMatchesProfile(lifecycle, profile) {

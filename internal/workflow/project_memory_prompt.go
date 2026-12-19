@@ -12,7 +12,7 @@ import (
 )
 
 const maxMemoryPromptBytes = 2048
-const maxRecallLessons = 3
+const maxRecallLessons = 5
 
 type memoryRecallDecision struct {
 	AttemptID string `json:"attempt_id"`
@@ -22,6 +22,17 @@ type memoryRecallDecision struct {
 type projectMemoryRecall struct {
 	Prompt    string
 	Decisions []memoryRecallDecision
+}
+
+type projectMemoryPromptLesson struct {
+	AttemptID    string `json:"attempt_id"`
+	PlanID       string `json:"plan_id,omitempty"`
+	PlanVersion  int    `json:"plan_version,omitempty"`
+	OperationID  string `json:"operation_id,omitempty"`
+	SourcePolicy string `json:"source_policy,omitempty"`
+	SourceCommit string `json:"source_commit,omitempty"`
+	RecordedAt   string `json:"recorded_at"`
+	Note         string `json:"note"`
 }
 
 const (
@@ -75,7 +86,58 @@ func (a *agentRun) validateMemoryLessonSource(lesson model.RoleLesson) (bool, er
 	if err != nil {
 		return false, err
 	}
-	return lessonProvenanceMatches(source.attempt, lesson), nil
+	if !lessonProvenanceMatches(source.attempt, lesson) {
+		return false, nil
+	}
+	if lesson.SourceAttemptEvidence != "" && lesson.SourceAttemptEvidence != memoryAttemptEvidence(source.attempt) {
+		return false, nil
+	}
+	return a.validateMemoryLessonPlan(lesson)
+}
+
+func (a *agentRun) validateMemoryLessonPlan(lesson model.RoleLesson) (bool, error) {
+	if lesson.PlanID == "" {
+		return lesson.SourcePlanEvidence == "" && lesson.SourceVerificationID == "", nil
+	}
+	if lesson.SourcePlanEvidence == "" && lesson.SourceVerificationID == "" {
+		return true, nil // Legacy lesson without evidence fingerprints.
+	}
+	taskRecord, err := a.Store.Get(a.ctx, "execution_plans", lesson.PlanID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	task, err := store.Decode[model.ExecutionPlan](taskRecord)
+	if err != nil {
+		return false, err
+	}
+	if lesson.SourcePlanEvidence != "" && lesson.SourcePlanEvidence != memoryPlanEvidence(task) {
+		return false, nil
+	}
+	return a.validateMemoryLessonVerification(lesson, task)
+}
+
+func (a *agentRun) validateMemoryLessonVerification(lesson model.RoleLesson, task model.ExecutionPlan) (bool, error) {
+	if lesson.SourceVerificationID == "" {
+		return true, nil
+	}
+	if task.VerificationID != lesson.SourceVerificationID {
+		return false, nil
+	}
+	verification, err := a.Store.Get(a.ctx, "verification", lesson.SourceVerificationID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	evidence, err := memoryVerificationEvidence(verification)
+	if err != nil {
+		return false, err
+	}
+	return evidence == lesson.SourceVerificationEvidence && evidence != "", nil
 }
 
 func (r *projectMemoryRecall) recordContextBudget(included bool) {
@@ -118,7 +180,7 @@ func renderProjectMemory(lessons []model.RoleLesson, text string) (projectMemory
 			reason = "lesson_limit"
 		default:
 			next := append(selected, lesson)
-			raw, err := json.Marshal(next)
+			raw, err := marshalProjectMemoryPromptLessons(next)
 			if err != nil {
 				return projectMemoryRecall{}, err
 			}
@@ -131,6 +193,16 @@ func renderProjectMemory(lessons []model.RoleLesson, text string) (projectMemory
 		recall.Decisions = append(recall.Decisions, memoryRecallDecision{AttemptID: lesson.AttemptID, Reason: reason})
 	}
 	return recall, nil
+}
+
+func marshalProjectMemoryPromptLessons(lessons []model.RoleLesson) ([]byte, error) {
+	compact := make([]projectMemoryPromptLesson, len(lessons))
+	for index, lesson := range lessons {
+		compact[index] = projectMemoryPromptLesson{AttemptID: lesson.AttemptID, PlanID: lesson.PlanID,
+			PlanVersion: lesson.PlanVersion, OperationID: lesson.OperationID, SourcePolicy: lesson.SourcePolicy,
+			SourceCommit: lesson.SourceCommit, RecordedAt: lesson.RecordedAt, Note: lesson.Note}
+	}
+	return json.Marshal(compact)
 }
 
 func memoryTerms(text string) []string {

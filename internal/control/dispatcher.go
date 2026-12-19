@@ -37,7 +37,11 @@ func (d SupervisorDispatcher) Handle(ctx context.Context, request Request) (Resp
 		} else if strings.TrimSpace(request.PlanID) == "" {
 			err = errors.New("plan_id is required for task recovery inspection")
 		} else {
-			result, err = store.ReadTaskRecovery(ctx, d.DB, request.PlanID)
+			var id string
+			id, err = d.resolveIdeaTag(ctx, request.PlanID)
+			if err == nil {
+				result, err = store.ReadTaskRecovery(ctx, d.DB, id)
+			}
 		}
 	case DispatchHealthOperation:
 		if d.DispatchHealth == nil {
@@ -52,7 +56,19 @@ func (d SupervisorDispatcher) Handle(ctx context.Context, request Request) (Resp
 		if d.Commands == nil {
 			return Response{}, errors.New("supervisor command adapter unavailable")
 		}
-		result, err = d.Commands.Execute(ctx, request)
+		if d.DB != nil {
+			request.IdeaCRC32 = store.LinkedIdeaTag(ctx, d.DB, request.ResourceID, request.PlanID)
+		}
+		switch request.Operation {
+		case "inspect.flight", "inspect.scope", "inspect.evidence", "finalization.inspect":
+			if d.DB != nil {
+				result, err = d.inspectTagged(ctx, request)
+				break
+			}
+			fallthrough
+		default:
+			result, err = d.Commands.Execute(ctx, request)
+		}
 	}
 	return Response{RequestID: request.RequestID, Result: result}, err
 }

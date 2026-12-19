@@ -13,15 +13,18 @@ import (
 )
 
 type Engine struct {
-	candidatePilot           candidatePilotVerifier
-	codingCheckRunner        codingCheckRunner
-	codingHookRunner         codingHookRunner
-	dispatchHealth           atomic.Pointer[model.DispatchHealth]
-	Store                    *store.Store
-	GitHub                   github.Client
-	Root                     string
-	PlansRoot                string
-	Adapter                  func(model.Provider) provider.Adapter
+	guard             dispatchGuard
+	candidatePilot    candidatePilotVerifier
+	codingCheckRunner codingCheckRunner
+	codingHookRunner  codingHookRunner
+	dispatchHealth    atomic.Pointer[model.DispatchHealth]
+	Store             *store.Store
+	GitHub            github.Client
+	Root              string
+	PlansRoot         string
+	Adapter           func(model.Provider) provider.Adapter
+	// IdeaEmbedder is an injectable local-only embedding dependency. Nil uses MiniLM.
+	IdeaEmbedder             func(context.Context, []string) ([][]float64, error)
 	owner                    string
 	mu                       sync.Mutex
 	runners                  map[string]context.CancelFunc

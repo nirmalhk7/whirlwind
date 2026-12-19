@@ -30,11 +30,17 @@ func dispatchBlockSummary(reason string) string {
 
 func (d *Dashboard) showDispatchBlock() bool {
 	state, _ := snapshotDispatchHealth(d.snapshot)
-	if state.BlockReason == "" || !supervisorOnline(d.snapshot) {
+	if (state.BlockReason == "" && state.Warning == "") || !supervisorOnline(d.snapshot) {
 		return false
 	}
 	text := "Last observed dispatch block:\n\n" + state.BlockReason +
-		"\n\nNew dispatch is held until sandbox recovery is verified."
+		"\n\nNew dispatch is held until recovery is verified."
+	if state.Warning != "" {
+		text += "\n\n" + state.Warning
+		if state.BlockReason == "" {
+			text = state.Warning
+		}
+	}
 	view := tview.NewTextView().SetScrollable(true).SetText(text)
 	view.SetBorder(true).SetTitle(" Dispatch block details · Esc to close ")
 	d.modal = view

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, readFile, mkdir, rm, lstat } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, mkdir, rm, lstat, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -606,6 +606,80 @@ test("nono injects scoped credentials outside child and enforces endpoint method
     assert.ok(!stdout.includes(secret) && !stderr.includes(secret));
   } finally {
     await new Promise((ok) => server.close(ok));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Browser jobs need one loopback port without exposing other host services.
+test("only a Playwright profile receives a private browser cache and one loopback port", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS native browser sandbox");
+  const root = await mkdtemp(join(tmpdir(), "ww-nono-browser-"));
+  const net = await import("node:net");
+  const unrelated = net.createServer((connection) => connection.end("unrelated"));
+  try {
+    await new Promise((ok, bad) => unrelated.listen(0, "127.0.0.1", ok).once("error", bad));
+    const cwd = join(root, "repo");
+    const browsers = join(root, "browsers");
+    await mkdir(cwd);
+    await mkdir(browsers);
+    await writeFile(join(browsers, "browser.txt"), "installed");
+    const profile = { cwd, read_only: true, playwright_browsers_path: await realpath(browsers) };
+    const code = `
+      const assert = require("node:assert/strict");
+      const fs = require("node:fs");
+      const net = require("node:net");
+      const denied = {code: /^(EPERM|EACCES)$/};
+      const host = process.env.HOST;
+      const port = Number(process.env.PORT);
+      const cache = process.env.PLAYWRIGHT_BROWSERS_PATH;
+      function listen(p, h) {
+        const server = net.createServer(socket => socket.end("private"));
+        return new Promise((ok, bad) => server.listen(p,h, () => ok(server)).once("error",bad));
+      }
+      function read(p) {
+        return new Promise((ok,bad) => {
+          const socket = net.connect({host:"127.0.0.1",port:p});
+          socket.once("data", buf => ok(String(buf))).once("error",bad);
+        });
+      }
+      (async () => {
+        assert.equal(host, "127.0.0.1");
+        assert.ok(port > 1024);
+        assert.equal(fs.readFileSync(cache + "/browser.txt","utf8"),"installed");
+        assert.throws(() => fs.writeFileSync(cache + "/browser.txt", "tampered"), denied);
+        await assert.rejects(listen(port,"0.0.0.0"),denied);
+        await assert.rejects(listen(0,host),denied);
+        await assert.rejects(read(${unrelated.address().port}),denied);
+        const server = await listen(port,host);
+        try { assert.equal(await read(port),"private"); } finally { server.close(); }
+        console.log("browser isolated");
+      })().catch(err => {console.error(err); process.exitCode=1;});
+    `;
+    const child = spawn(
+      process.execPath,
+      [
+        resolve("bridges/nono/launch.mjs"),
+        JSON.stringify(profile),
+        "--",
+        process.execPath,
+        "-e",
+        code,
+      ],
+      { timeout: 20000 },
+    );
+    let output = "";
+    let diagnostics = "";
+    child.stdout.on("data", (data) => {
+      output += data;
+    });
+    child.stderr.on("data", (data) => {
+      diagnostics += data;
+    });
+    const status = await new Promise((ok, bad) => child.once("close", ok).once("error", bad));
+    assert.equal(status, 0, diagnostics);
+    assert.equal(output.trim(), "browser isolated");
+  } finally {
+    unrelated.close();
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -2,11 +2,11 @@ package workflow
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"time"
 
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 	"whirlwind/internal/provider"
 )
 
@@ -21,10 +21,11 @@ func (e *Engine) ProviderModels(ctx context.Context, p model.Provider, models ..
 		return provider.ModelCatalog{}, err
 	}
 	defer e.release(capacity.ID)
-	workspace, err := os.MkdirTemp("", "whirlwind-models-")
+	temporary, err := process.NewTemporary("whirlwind-models-")
 	if err != nil {
 		return provider.ModelCatalog{}, err
 	}
-	defer func() { _ = os.RemoveAll(workspace) }()
+	workspace := temporary.Path
+	defer temporary.Remove()
 	return provider.ModelsWithSupervisorDir(ctx, p, workspace, filepath.Join(e.Root, "supervisor", "standalone"), models...)
 }

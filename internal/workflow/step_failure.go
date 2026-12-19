@@ -14,7 +14,7 @@ func (step *taskStep) finishStep(failure error, onFailure func(*taskStep, error)
 		return failure
 	}
 	if onFailure == nil {
-		if errors.Is(failure, errCodingQlty) {
+		if errors.Is(failure, errCodingQlty) || errors.Is(failure, errRepairTDDEvidence) {
 			return errors.Join(failure, step.pauseOwnedFailure(step.ctx, failure))
 		}
 		return failure

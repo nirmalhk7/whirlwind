@@ -13,12 +13,25 @@ import (
 )
 
 func validateWorkers(s workflow.Settings) error {
+	if err := s.ValidateDiskLimits(); err != nil {
+		return err
+	}
 	if s.QltyTools != "" && (!filepath.IsAbs(s.QltyTools) || filepath.Base(s.QltyTools) != "tools") {
 		return errors.New("workers.qlty_tools must be an absolute path to a Qlty tools directory")
 	}
 	for project, bundle := range s.NpmDependencies {
 		if !filepath.IsAbs(project) || !filepath.IsAbs(bundle) {
 			return errors.New("workers.npm_dependencies requires absolute project and bundle paths")
+		}
+	}
+	for name, directory := range s.CodingSkills {
+		if !validCodingSkill(name, directory) {
+			return fmt.Errorf("workers.coding_skills entry %q needs a skill name and an absolute skill directory", name)
+		}
+	}
+	if s.Playwright != nil {
+		if err := s.Playwright.Validate(); err != nil {
+			return err
 		}
 	}
 	capacity := s.GlobalSlots >= 1 && s.GlobalSlots <= 32 && s.ProjectSlots >= 1 && s.ProjectSlots <= 32
@@ -33,6 +46,10 @@ func validateWorkers(s workflow.Settings) error {
 		return err
 	}
 	return s.Ideation.Validate()
+}
+
+func validCodingSkill(name, directory string) bool {
+	return model.ValidProjectID(name) && filepath.IsAbs(directory) && filepath.Clean(directory) != "/" && !strings.ContainsAny(directory, "*?[]{}\x00\r\n")
 }
 
 func validateProviders(values []Provider) (map[string]Provider, error) {

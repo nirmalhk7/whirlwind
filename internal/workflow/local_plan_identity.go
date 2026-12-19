@@ -38,7 +38,7 @@ func (e *Engine) restoreLocalPlanIdentity(ctx context.Context, project model.Pro
 	if draft.TaskID != task.ID || draft.ProjectID != task.ProjectID || draft.PlanVersion != task.PlanVersion || draft.CreatedAt == "" || draft.RepoName == "" {
 		return errors.New("persisted local plan draft identity does not match this plan")
 	}
-	identity := model.PlanDocument{CreatedAt: draft.CreatedAt, RepoName: draft.RepoName, PlanVersion: draft.PlanVersion}
+	identity := model.PlanDocument{IdeaCRC32: model.IdeaCRC32(task.IdeaID), CreatedAt: draft.CreatedAt, RepoName: draft.RepoName, PlanVersion: draft.PlanVersion}
 	probe := *task
 	probe.PlanDocument = &identity
 	root, relative, err := e.localPlanLocation(probe)

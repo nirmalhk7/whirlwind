@@ -9,6 +9,7 @@ import (
 )
 
 type Input struct {
+	IdeaCRC32s []string
 	// SelectedIntegrationScopes is supervisor-only evidence for a prepared broker.
 	SelectedIntegrationScopes []model.IntegrationSource `json:"-"`
 
@@ -72,6 +73,7 @@ type Hooks struct {
 	SaveCodingQlty   func(context.Context, string, string, []byte) error
 	FinalizeDelivery func(context.Context) (FinalizationResult, error)
 	RunCheck         func(context.Context, string) (CheckResult, error)
+	BrowserPreview   func(context.Context, model.BrowserPreviewRequest) (model.BrowserPreviewResult, error)
 	Questions        func(context.Context, []model.Question) (map[string]string, error)
 	Event            func(string, any)
 	Permission       func(context.Context, Permission) (bool, error)

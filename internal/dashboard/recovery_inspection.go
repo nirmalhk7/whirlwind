@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,7 +50,7 @@ func (d *Dashboard) readTaskRecovery(ctx context.Context, id string, online bool
 		err = json.Unmarshal(data, &result)
 		return result, err
 	}
-	db, err := store.OpenReadOnly(filepath.Join(d.dataDirectory, "whirlwind.db"))
+	db, err := store.OpenReadOnly(store.StateDatabasePath(d.dataDirectory))
 	if err != nil {
 		return result, err
 	}

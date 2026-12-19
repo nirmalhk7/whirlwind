@@ -157,6 +157,47 @@ func TestIdeationRepairsOnlyMissingCategoriesAndPreservesAcceptedCandidates(t *t
 	}
 }
 
+func TestIdeationRepairsUnresolvedImplementationAssessmentBeforePublishing(t *testing.T) {
+	prepared := prepareNoveltyTest(t, nil)
+	unresolved := ideaBatch(t)
+	unresolved[0].ImplementationState = "fixture_missing"
+	for n := range unresolved {
+		if n > 0 {
+			unresolved[n].ImplementationState = "uncertain"
+			unresolved[n].ImplementationExplanation = "The available evidence does not settle whether this behavior exists."
+			unresolved[n].ImplementationCitations = nil
+		}
+	}
+	prepared.fixture.batches = [][]model.Direction{unresolved, ideaBatch(t)}
+	if err := prepared.engine.Ideate(context.Background(), prepared.project, "2026-11-02"); err != nil {
+		history, _ := prepared.engine.Store.CompleteProposalHistory(context.Background(), prepared.project.ID)
+		t.Fatalf("valid bounded repair did not complete: %v; history=%+v; prompts=%v", err, history, prepared.fixture.generationPrompts)
+	}
+	if prepared.fixture.generations != 2 {
+		t.Fatalf("unresolved implementation state did not trigger one repair call: %d", prepared.fixture.generations)
+	}
+	ideas, err := prepared.engine.Store.List(context.Background(), "ideas")
+	if err != nil || len(ideas) != 4 {
+		t.Fatalf("repair did not publish four inspected directions: ideas=%d err=%v", len(ideas), err)
+	}
+	history, err := prepared.engine.Store.CompleteProposalHistory(context.Background(), prepared.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unresolvedHistory := 0
+	for _, proposal := range history {
+		if strings.Contains(proposal.RejectionReason, "implementation assessment is missing") {
+			unresolvedHistory++
+			if proposal.Fingerprint != "" {
+				t.Fatalf("unresolved assessment poisoned the repair fingerprint: %+v", proposal)
+			}
+		}
+	}
+	if unresolvedHistory != 4 {
+		t.Fatalf("unresolved attempts were not retained as retryable history: %d entries in %+v", unresolvedHistory, history)
+	}
+}
+
 func TestIdeationPromptsWithDraftTitlesAndCompleteScopedHistory(t *testing.T) {
 	f := prepareNoveltyTest(t, nil)
 	ctx := t.Context()
@@ -250,6 +291,8 @@ func TestIdeationPromptsWithDraftTitlesAndCompleteScopedHistory(t *testing.T) {
 }
 
 type ideationFixture struct {
+	responses         []string
+	t                 *testing.T
 	batch             []model.Direction
 	batches           [][]model.Direction
 	generations       int
@@ -271,9 +314,73 @@ func (f *ideationFixture) Run(_ context.Context, in provider.Input, _ provider.H
 	if f.generations < len(f.batches) {
 		batch = f.batches[f.generations]
 	}
+	batch = append([]model.Direction(nil), batch...)
+	for n := range batch {
+		if batch[n].ImplementationState == "fixture_missing" {
+			batch[n].ImplementationState = ""
+			batch[n].ImplementationExplanation = ""
+			batch[n].ImplementationCitations = nil
+		} else if batch[n].ImplementationState == "" {
+			setFixtureImplementationAssessment(f.t, in.CWD, &batch[n])
+		}
+	}
 	f.generations++
-	raw, _ := json.Marshal(batch)
+	if f.generations <= len(f.responses) {
+		return provider.Output{Text: f.responses[f.generations-1], SessionID: "generator-session"}, nil
+	}
+	raw := fixtureGeneratedIdeasJSON(f.t, batch)
 	return provider.Output{Text: string(raw), SessionID: "generator-session"}, nil
+}
+
+func setFixtureImplementationAssessment(t *testing.T, cwd string, candidate *model.Direction) {
+	t.Helper()
+	source, err := os.ReadFile(filepath.Join(cwd, "fixture.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quote := strings.TrimSuffix(string(source), "\n")
+	revision := submissionGit(t, cwd, "rev-parse", "HEAD")
+	candidate.ImplementationState = "not_established"
+	candidate.Evidence = append(candidate.Evidence, model.EvidenceRef{Kind: "code", Ref: "fixture.go"})
+	candidate.ImplementationExplanation = "The complete captured fixture source contains no proposed behavior or mechanism."
+	candidate.ImplementationCitations = []model.ImplementationCitation{
+		{Kind: "code", Ref: "fixture.go", Revision: revision, StartLine: 1, EndLine: 2, Quote: quote},
+	}
+}
+
+func fixtureGeneratedIdeasJSON(t *testing.T, batch []model.Direction) []byte {
+	t.Helper()
+	if len(batch) == 0 {
+		return []byte("[]")
+	}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		t.Fatal(err)
+	}
+	for n, candidate := range batch {
+		citations := make([]map[string]any, 0, len(candidate.ImplementationCitations))
+		for _, citation := range candidate.ImplementationCitations {
+			item := map[string]any{"kind": citation.Kind, "ref": citation.Ref}
+			if citation.Kind == "code" {
+				item["revision"], item["start_line"], item["end_line"], item["quote"] = citation.Revision, citation.StartLine, citation.EndLine, citation.Quote
+			}
+			citations = append(citations, item)
+		}
+		encoded, err := json.Marshal(citations)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[n]["implementation_citations"] = encoded
+	}
+	raw, err = json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func TestGenerationUsesOnePinnedGitWorktreeWithoutNoveltyJudge(t *testing.T) {
@@ -398,11 +505,16 @@ func prepareNoveltyTest(t *testing.T, reviews []string) noveltyTestFixture {
 		t.Fatal(err)
 	}
 	_ = reviews // Retained as a fixture signature for tests sharing older setup helpers.
-	fixture := &ideationFixture{batch: ideaBatch(t)}
+	fixture := &ideationFixture{t: t, batch: ideaBatch(t)}
 	e.Adapter = func(model.Provider) provider.Adapter { return fixture }
 	project, err := e.Project(ctx, task.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(project.Path, "fixture.go"), []byte("package fixture\nfunc existingMarker() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	submissionGit(t, project.Path, "add", "fixture.go")
+	submissionGit(t, project.Path, "commit", "-m", "Add current source fixture")
 	return noveltyTestFixture{engine: e, project: project, fixture: fixture, historical: historical, other: other}
 }

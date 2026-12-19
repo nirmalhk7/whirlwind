@@ -144,6 +144,16 @@ func (s *Store) SaveDirections(ctx context.Context, project, day string, directi
 // SaveDirectionsForSlot saves directions with their display date and deduplicates
 // automatic scheduling by its occurrence rather than by the whole date.
 func (s *Store) SaveDirectionsForSlot(ctx context.Context, project, day, slot string, directions []model.Direction) error {
+	stage, missing := summarizeDirectionSlot(directions)
+	return s.saveDirectionSlot(ctx, project, day, slot, directions, stage, missing)
+}
+
+// SaveEmptyIdeationSlot records an explicit [] separately from a failed generation.
+func (s *Store) SaveEmptyIdeationSlot(ctx context.Context, project, day, slot string) error {
+	return s.saveDirectionSlot(ctx, project, day, slot, nil, "complete", []string{})
+}
+
+func (s *Store) saveDirectionSlot(ctx context.Context, project, day, slot string, directions []model.Direction, stage string, missing []string) error {
 	groupID := ID()
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
 		for _, d := range directions {
@@ -157,7 +167,6 @@ func (s *Store) SaveDirectionsForSlot(ctx context.Context, project, day, slot st
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		stage, missing := summarizeDirectionSlot(directions)
 		state := map[string]any{"stage": stage, "day": day, "project": project, "missing_categories": missing}
 		return put(ctx, tx, "schedules", key, state, version)
 	})

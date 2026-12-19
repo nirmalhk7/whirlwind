@@ -34,7 +34,7 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	plan := d.planRows[index]
 	d.planID = plan.ID
 	var text strings.Builder
-	fmt.Fprintf(&text, "%s\n\nState: %s | Plan version: %d\nDelivery branch: %s\nWorktree: %s\nReviewed commit: %s\nStored plan score (raw; not acceptance evidence): %g\n\n", planTitle(plan), plan.Stage, plan.PlanVersion, plan.Branch, plan.Worktree, plan.ReviewedCommit, plan.Score)
+	fmt.Fprintf(&text, "%s\n\nState: %s | Plan version: %d\nDelivery branch: %s\nWorktree: %s\nReviewed commit: %s\nStored plan score (raw; not acceptance evidence): %g\n\n", taggedPlanTitle(plan), plan.Stage, plan.PlanVersion, plan.Branch, plan.Worktree, plan.ReviewedCommit, plan.Score)
 	if project := d.projectIndex(plan.ProjectID); hasCompletedDelivery(plan) && project >= 0 {
 		if command := plan.Delivery.CheckoutCommand(d.projectRows[project].Path); command != "" {
 			fmt.Fprintf(&text, "Checkout command\n%s\n\n", command)
@@ -44,7 +44,7 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 		fmt.Fprintf(&text, "Plan document: %s\nApproved document hash: %s\n", plan.PlanDocument.Path, plan.PlanDocument.ApprovedHash)
 	}
 	if plan.Error != "" {
-		fmt.Fprintf(&text, "Error: %s\n\n", plan.Error)
+		writeTaskError(&text, "Error", plan.Error)
 	}
 	d.writeTaskRecovery(&text, plan.ID)
 	d.writeQuestions(&text, plan.ID)
@@ -152,7 +152,7 @@ func (d *Dashboard) writeAttempts(text *strings.Builder, planID string) {
 		fmt.Fprintf(text, "%s | %s | ACP agent: %s | model: %s | thinking: %s | queue entry: %s | restarts: %d | remaining: %s | heartbeat: %s | process: %s | sandbox: %s (%s) | previous attempt: %s\n", attempt.Role, attempt.Status, attempt.Provider, attemptModelDisplay(attempt), attemptThinkingDisplay(attempt), queueEntryDisplay(attempt), attempt.RestartCount, remaining, heartbeat, recordedRuntimeValue(attempt.ProcessState), recordedRuntimeValue(attempt.SandboxHealth), recordedRuntimeValue(attempt.SandboxPhase), previous)
 		fmt.Fprintf(text, "  ACP activity: %s\n", providerActivity(attempt, now))
 		if attempt.Error != "" {
-			fmt.Fprintf(text, "  %s\n", attempt.Error)
+			writeTaskError(text, "  Error", attempt.Error)
 		}
 	}
 	text.WriteByte('\n')

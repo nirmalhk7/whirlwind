@@ -14,6 +14,11 @@ func (a *agentRun) prepare() error {
 	if err := a.prepareAutofixHandoff(); err != nil {
 		return err
 	}
+	if tag := model.IdeaCRC32(a.task.IdeaID); tag != "" {
+		a.input.Prompt += "\nIdea CRC32: " + tag
+	} else if len(a.input.IdeaCRC32s) > 0 {
+		a.input.Prompt += "\nCandidate CRC32s: " + jsonText(a.input.IdeaCRC32s)
+	}
 	a.prepareHandoff()
 	return a.prepareContextPack()
 }

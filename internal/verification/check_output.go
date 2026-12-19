@@ -59,6 +59,7 @@ func runCheckProfile(ctx context.Context, cwd string, c model.Check, profile exe
 	output, err := executeCheck(run, cwd, c, profile, profileErr)
 	cancel()
 	r.Passed = err == nil
+	r.processCleanupFailed = errors.Is(err, process.ErrCleanup)
 	r.Output = output.stdout.String()
 	if isQltyCheck(c) {
 		r.Diagnostics = output.stderr.String()

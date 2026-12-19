@@ -12,6 +12,54 @@ import (
 	"whirlwind/internal/store"
 )
 
+func TestStartupReleasesProviderSlotReservedBeforeSessionWasSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      string
+		runtime     bool
+		wantBlocked bool
+	}{
+		{name: "interrupted before session", status: "active"},
+		{name: "reservation left by an earlier startup", status: "uncertain"},
+		{name: "runtime evidence without a session", status: "uncertain", runtime: true, wantBlocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, data, db := openBackupFixture(t)
+			ctx := t.Context()
+			reservation := model.BudgetReservation{
+				AttemptID: "orphaned-attempt", TaskID: "previous-plan", ProjectID: "previous-project",
+				Provider: "codex", Role: "code", Owner: "previous-supervisor", Pool: "codex",
+				PoolConcurrency: 1, Status: tc.status, Tokens: 200, RuntimeSeconds: 60,
+			}
+			requireSnapshotSuccess(t, db.Put(ctx, "budget_reservations", reservation.AttemptID, reservation, 0))
+			if tc.runtime {
+				path := filepath.Join(data, "supervisor", "executions", reservation.AttemptID, "nono.json")
+				requireSnapshotSuccess(t, os.MkdirAll(filepath.Dir(path), 0700))
+				requireSnapshotSuccess(t, os.WriteFile(path, []byte("{}"), 0600))
+			}
+			for range 2 {
+				requireSnapshotSuccess(t, (config{data: data}).initialize(ctx, db))
+			}
+
+			err := db.ReserveBudget(ctx, model.BudgetReservation{AttemptID: "new-attempt", TaskID: "new-plan",
+				Owner: "new-supervisor", Pool: "codex", PoolConcurrency: 1}, model.BudgetPolicy{MaxAttempts: 3, MaxRuntimeSeconds: 60})
+			if tc.wantBlocked {
+				if !errors.Is(err, store.ErrPoolBusy) {
+					t.Fatalf("runtime evidence should keep the slot held, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unlaunched reservation blocked an unrelated plan: %v", err)
+			}
+			held := readSnapshotRecord[model.BudgetReservation](t, db, "budget_reservations", reservation.AttemptID)
+			if held.Status != "uncertain_released" || held.Tokens != reservation.Tokens || held.RuntimeSeconds != reservation.RuntimeSeconds {
+				t.Fatalf("released reservation should retain accounting: %+v", held)
+			}
+		})
+	}
+}
+
 func TestStartupReleasesCodexSlotOnlyForVerifiedStoppedAttempt(t *testing.T) {
 	for _, tc := range []struct {
 		name, status, phase, health, want string

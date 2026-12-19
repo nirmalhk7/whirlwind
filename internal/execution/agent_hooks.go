@@ -5,8 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"os"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -24,11 +23,20 @@ type lifecycleHook struct {
 // ErrAgentHookBlocked prevents provider fallback from restarting a blocked hook run.
 var ErrAgentHookBlocked = errors.New("agent lifecycle hook blocked completion")
 
-type hookFailure struct{ event, diagnostics string }
+type hookFailure struct {
+	event, diagnostics, checkName, output string
+	ordinaryExit                          bool
+}
 
 func (e *hookFailure) Error() string {
 	return fmt.Sprintf("sandbox %s hook failed: %s", e.event, e.diagnostics)
 }
+
+// CodingTestBaseline marks a failed pre-coding npm test that is also required
+// after coding. The workflow may use its diagnostics to guide the repair.
+type CodingTestBaseline struct{ Diagnostics string }
+
+func (e *CodingTestBaseline) Error() string { return e.Diagnostics }
 
 // RunAgentHooks owns the completion gate and the repair budget. A round must
 // close the agent and its tools before returning; commit releases a staged
@@ -101,10 +109,38 @@ func RunCodingHookPhase(ctx context.Context, profile Profile, policy model.Polic
 		if err := run.run(ctx, "before", hooks.Before); err != nil {
 			return err
 		}
-		return run.runCoding(ctx, "pre_coding", coding.Before)
+		err := run.runCoding(ctx, "pre_coding", coding.Before)
+		if err == nil || !pairedFinalNpmTestFailed(err, coding.Before, coding.After) {
+			return err
+		}
+		return &CodingTestBaseline{Diagnostics: err.Error()}
 	}
 	codingErr := run.runCoding(ctx, "post_coding", coding.After)
 	return errors.Join(codingErr, run.run(ctx, "after", hooks.After))
+}
+
+func pairedFinalNpmTestFailed(err error, before, after []model.Check) bool {
+	var failure *hookFailure
+	if !errors.As(err, &failure) || failure.event != "pre_coding" || !failure.ordinaryExit || isNpmMissingScript(failure.output) || len(before) == 0 {
+		return false
+	}
+	last := before[len(before)-1]
+	if !isNpmTestCommand(last.Command) || failure.checkName != last.Name {
+		return false
+	}
+	for _, check := range after {
+		if slices.Equal(last.Command, check.Command) && maps.Equal(last.Environment, check.Environment) {
+			return true
+		}
+	}
+	return false
+}
+
+func isNpmTestCommand(command []string) bool {
+	if len(command) >= 2 && filepath.Base(command[0]) == "npm" && command[1] == "test" {
+		return true
+	}
+	return len(command) >= 3 && filepath.Base(command[0]) == "npm" && command[1] == "run" && command[2] == "test"
 }
 
 type agentHookExecution struct {
@@ -140,11 +176,12 @@ func commitHookRound(ctx context.Context, commit func(context.Context) error) er
 }
 
 func runAgentHook(ctx context.Context, agent Profile, p model.Policy, event string, checks []model.Check) error {
-	root, err := os.MkdirTemp("", "whirlwind-hook-snapshot-")
+	temporary, err := process.NewTemporary("whirlwind-hook-snapshot-")
 	if err != nil {
 		return err
 	}
-	defer removeHookSnapshot(root)
+	defer temporary.Remove()
+	root := temporary.Path
 	snapshot := filepath.Join(root, "source")
 	identity, err := freezeHookSnapshot(ctx, agent.CWD, snapshot)
 	if err != nil {
@@ -162,12 +199,6 @@ func runAgentHook(ctx context.Context, agent Profile, p model.Policy, event stri
 		return errors.Join(fmt.Errorf("worktree changed while sandbox %s hooks ran", event), err)
 	}
 	return nil
-}
-
-func removeHookSnapshot(root string) {
-	if err := os.RemoveAll(root); err != nil {
-		log.Printf("remove private hook snapshot: %v", err)
-	}
 }
 
 func agentHookProfile(snapshot string, agent Profile, p model.Policy, event string, checks []model.Check) (Profile, error) {

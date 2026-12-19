@@ -3,14 +3,17 @@ package settingsfile
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
+	"whirlwind/internal/workflow"
 )
 
 const (
@@ -115,6 +118,108 @@ func TestDuplicateProjectPathsOnboardOnce(t *testing.T) {
 	projects, err := source.store.List(context.Background(), "projects")
 	if err != nil || len(projects) != 1 {
 		t.Fatalf("expected single registered project: %+v %v", projects, err)
+	}
+}
+
+func TestProjectCodingSkillsAreLoadedFromSelectedSettings(t *testing.T) {
+	ctx := t.Context()
+	source := editorSource(t)
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf(projectFixtureInitFailure, out, err)
+	}
+	canonical, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(t.TempDir(), "global-skill")
+	projectSkill := filepath.Join(t.TempDir(), "project-skill")
+	for _, directory := range []string{global, projectSkill} {
+		if err := os.Mkdir(directory, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := fmt.Sprintf(`version: 1
+workers:
+  global_slots: 4
+  project_slots: 2
+  coding_skills:
+    shared: %q
+providers: []
+agents: {}
+projects:
+  - path: %q
+    id: example.project
+    coding_skills:
+      browser-testing: %q
+`, global, repo, projectSkill)
+	if err := os.WriteFile(source.path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := projectHealthBindings(ctx, source.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectID := status[repo].ProjectID
+	if projectID == "" {
+		projectID = status[canonical].ProjectID
+	}
+	if projectID == "" {
+		t.Fatalf("project mapping did not register: %+v", status)
+	}
+	settings, err := source.store.Get(ctx, "settings", "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workers struct {
+		ProjectCodingSkills map[string]map[string]string `json:"project_coding_skills"`
+	}
+	if err := json.Unmarshal(settings.Data, &workers); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]map[string]string{canonical: {"browser-testing": projectSkill}}; !reflect.DeepEqual(workers.ProjectCodingSkills, want) {
+		t.Fatalf("canonical project skills = %#v, want %#v", workers.ProjectCodingSkills, want)
+	}
+	if err := os.WriteFile(source.path, []byte(editorYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = source.store.Get(ctx, "settings", "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workers = struct {
+		ProjectCodingSkills map[string]map[string]string `json:"project_coding_skills"`
+	}{}
+	if err := json.Unmarshal(settings.Data, &workers); err != nil {
+		t.Fatal(err)
+	}
+	if len(workers.ProjectCodingSkills) != 0 {
+		t.Fatalf("removed YAML project skills remained configured: %#v", workers.ProjectCodingSkills)
+	}
+	if err := ValidateFile(editorYAML + fmt.Sprintf("projects:\n  - %q\n", repo)); err != nil {
+		t.Fatalf("legacy project mapping no longer validates: %v", err)
+	}
+}
+
+func TestEncodingDoesNotExposeDerivedProjectCodingSkillsInOperatorYAML(t *testing.T) {
+	doc := Document{
+		Version:   1,
+		Workers:   workflow.Settings{ProjectCodingSkills: map[string]map[string]string{"/repo": {"browser": "/skills/browser"}}},
+		Providers: []Provider{},
+		Agents:    map[string][]model.AgentChoice{},
+	}
+	raw, err := encode(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "project_coding_skills") {
+		t.Fatalf("derived per-project skill index escaped into operator YAML: %s", raw)
 	}
 }
 

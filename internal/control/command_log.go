@@ -43,6 +43,9 @@ func LogCommandEvent(logger *log.Logger, event string, request Request, err erro
 	if err != nil {
 		detail = store.RedactText(err.Error())
 	}
+	if request.IdeaCRC32 != "" {
+		event += " idea_crc32=" + request.IdeaCRC32
+	}
 	logger.Printf("command %s operation=%q request=%q project=%q plan=%q resource=%q version=%d action=%q error=%q",
 		event, request.Operation, request.RequestID, request.ProjectID, request.PlanID, request.ResourceID, request.ExpectedVersion, action, detail)
 }
