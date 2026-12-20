@@ -115,11 +115,13 @@ func (s *Store) List(ctx context.Context, kind string) ([]model.Record, error) {
 	return s.listRecords(ctx, "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? ORDER BY updated_at,id", kind)
 }
 
+const listTDDChecksSQL = `SELECT rowid,id,version,data,updated_at FROM resources
+WHERE kind='tdd_checks' AND json_valid(data) AND json_extract(data,'$.plan_id')=? AND json_extract(data,'$.plan_version')=?
+ORDER BY updated_at,id`
+
 // ListTDDChecks retrieves one plan revision's receipts in the same order as List.
 func (s *Store) ListTDDChecks(ctx context.Context, planID string, version int) ([]model.Record, error) {
-	return s.listRecords(ctx, `SELECT rowid,id,version,data,updated_at FROM resources
-WHERE kind='tdd_checks' AND json_extract(data,'$.plan_id')=? AND json_extract(data,'$.plan_version')=?
-ORDER BY updated_at,id`, planID, version)
+	return s.listRecords(ctx, listTDDChecksSQL, planID, version)
 }
 
 func (s *Store) listRecords(ctx context.Context, query string, args ...any) ([]model.Record, error) {

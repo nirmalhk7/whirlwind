@@ -1,8 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"whirlwind/internal/model"
@@ -52,6 +54,47 @@ func TestListTDDChecksPreservesSamePlanVersionAndOrder(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) || len(got) != 2 || got[0].ID != "a-red" {
 		t.Fatalf("scoped rows don't match legacy lookup: got %v, want %v", got, want)
+	}
+}
+
+func TestTDDLookupUpgradeSkipsMalformedHistoricalReceipt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fixtures may have the accepted legacy columns without the modern JSON constraint.
+	legacy := strings.ReplaceAll(currentSchema, " CHECK(json_valid(data))", "")
+	if start := strings.Index(legacy, "CREATE INDEX IF NOT EXISTS tdd_checks_plan_version"); start >= 0 {
+		legacy = legacy[:start] + legacy[start+strings.IndexByte(legacy[start:], ';')+1:]
+	}
+	_, err = raw.Exec(legacy + `
+		INSERT INTO resources VALUES
+			('tdd_checks','b-green',1,'{"plan_id":"target","plan_version":2}','same'),
+			('tdd_checks','bad-old',1,'{invalid','same'),
+			('tdd_checks','a-red',1,'{"plan_id":"target","plan_version":2}','same'),
+			('tdd_checks','other-version',1,'{"plan_id":"target","plan_version":3}','same');`)
+	closeErr := raw.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("prepare legacy fixture: %v / %v", err, closeErr)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	got, err := db.ListTDDChecks(t.Context(), "target", 2)
+	if err != nil || len(got) != 2 || got[0].ID != "a-red" || got[1].ID != "b-green" {
+		t.Fatalf("valid historical receipts changed: %+v / %v", got, err)
+	}
+	if _, err := db.Get(t.Context(), "tdd_checks", "bad-old"); err != nil {
+		t.Fatalf("historical data was removed: %v", err)
+	}
+	var id, parent, unused int
+	var queryPlan string
+	err = db.DB.QueryRowContext(t.Context(), "EXPLAIN QUERY PLAN "+listTDDChecksSQL, "target", 2).Scan(&id, &parent, &unused, &queryPlan)
+	if err != nil || !strings.Contains(queryPlan, "tdd_checks_plan_version") {
+		t.Fatalf("scoped reads must still use the receipt index: %q / %v", queryPlan, err)
 	}
 }
 
