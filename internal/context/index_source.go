@@ -59,15 +59,25 @@ func (entry *Entry) indexGo(path string, source []byte) {
 	})
 }
 
+const maxSourceBlobBytes = 256 * 1024
+
+func sourcePathAllowed(p string) bool {
+	return !strings.HasPrefix(p, ".git/") && !strings.Contains(p, "node_modules/")
+}
+
 func readSourceEntry(ctx context.Context, cwd, head, p string) (Entry, bool) {
-	if strings.HasPrefix(p, ".git/") || strings.Contains(p, "node_modules/") {
+	if !sourcePathAllowed(p) {
 		return Entry{}, false
 	}
 	b, e := exec.CommandContext(ctx, "git", "-C", cwd, "show", head+":"+p).Output()
 	if e != nil {
 		return Entry{}, false
 	}
-	if len(b) > 256*1024 || bytes.IndexByte(b, 0) >= 0 {
+	return parseSourceBlob(p, b)
+}
+
+func parseSourceBlob(p string, b []byte) (Entry, bool) {
+	if len(b) > maxSourceBlobBytes || bytes.IndexByte(b, 0) >= 0 {
 		return Entry{}, false
 	}
 	return sourceEntry(p, b), true
