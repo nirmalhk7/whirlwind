@@ -26,6 +26,11 @@ func newFinalizationInterruption(t *testing.T) finalizationInterruption {
 	t.Helper()
 	ctx := t.Context()
 	e, plan, project, _ := acceptedDeliveryFixture(t)
+	settings, err := e.Store.Get(ctx, "settings", "global")
+	requireWorkflowSuccess(t, err)
+	config := e.settings(ctx)
+	config.DiskStopGiB, config.DiskResumeGiB = 1, 2
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "settings", "global", config, settings.Version))
 	requireWorkflowSuccess(t, e.Step(ctx, plan.ID))
 	plan, version := localStoredTask(t, e, plan.ID)
 	requireWorkflowSuccess(t, prepareScopedDeliveryWorktree(ctx, plan.Delivery))
@@ -84,16 +89,12 @@ func (f finalizationInterruption) assertNoReceipt(t *testing.T) {
 }
 
 func TestLocalFinalizationRecoveryAfterReceiptWriteFailure(t *testing.T) {
-	for _, movedRef := range []bool{false, true} {
-		name := "exact ref"
-		if movedRef {
-			name = "same tree at different commit"
-		}
-		t.Run(name, func(t *testing.T) { assertLocalFinalizationRecovery(t, movedRef) })
+	for _, scenario := range []string{"exact ref", "same tree at different commit", "revised plan"} {
+		t.Run(scenario, func(t *testing.T) { assertLocalFinalizationRecovery(t, scenario) })
 	}
 }
 
-func assertLocalFinalizationRecovery(t *testing.T, movedRef bool) {
+func assertLocalFinalizationRecovery(t *testing.T, scenario string) {
 	t.Helper()
 	ctx := t.Context()
 	f := newFinalizationInterruption(t)
@@ -115,18 +116,35 @@ func assertLocalFinalizationRecovery(t *testing.T, movedRef bool) {
 	_, err = database.DB.ExecContext(ctx, "DROP TRIGGER interrupt_finalization_receipt")
 	requireWorkflowSuccess(t, err)
 	f.engine = reopenPortableDeliveryEngine(t, ctx, f.engine)
-	if movedRef {
+	if scenario == "same tree at different commit" {
 		submissionGit(t, f.source, "update-ref", f.ref, f.intent.ReviewedCommit, f.intent.Commit)
 	}
+	if scenario == "revised plan" {
+		revised, version := localStoredTask(t, f.engine, f.plan.ID)
+		revised.PlanVersion++
+		requireWorkflowSuccess(t, f.engine.Store.Put(ctx, "execution_plans", revised.ID, revised, version))
+	}
+	refs := submissionGit(t, f.source, "for-each-ref", "--format=%(refname) %(objectname)", submissionHeads)
 	future = time.Now().Add(time.Minute)
 	err = f.publish(t, ctx, "replacement-finalizer", 2, future, future)
-	if movedRef {
+	if scenario == "same tree at different commit" {
 		if err == nil || !strings.Contains(err.Error(), "already points to a different commit") {
 			t.Fatalf("expected retry to refuse changed ref, got %v", err)
 		}
 		f.assertNoReceipt(t)
 		if got := submissionGit(t, f.source, gitRevParseCommand, f.ref); got != f.intent.ReviewedCommit {
 			t.Fatalf("retry overwrote moved ref: %s", got)
+		}
+		return
+	}
+
+	if scenario == "revised plan" {
+		if !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("expected stale revision to be rejected on retry, got %v", err)
+		}
+		f.assertNoReceipt(t)
+		if got := submissionGit(t, f.source, "for-each-ref", "--format=%(refname) %(objectname)", submissionHeads); got != refs {
+			t.Fatalf("stale retry changed local refs: %s", got)
 		}
 		return
 	}
@@ -140,7 +158,12 @@ func assertLocalFinalizationRecovery(t *testing.T, movedRef bool) {
 	}
 	receipt, err := f.engine.Store.Get(ctx, "finalizations", f.key)
 	requireWorkflowSuccess(t, err)
-	if receipt.Version != 1 || submissionGit(t, f.intent.Worktree, gitRevParseCommand, "HEAD") != f.intent.ReviewedCommit {
+	receipts, err := f.engine.Store.List(ctx, "finalizations")
+	requireWorkflowSuccess(t, err)
+	if got := submissionGit(t, f.source, "for-each-ref", "--format=%(refname) %(objectname)", submissionHeads); got != refs {
+		t.Fatalf("retry changed local refs: %s", got)
+	}
+	if len(receipts) != 1 || receipt.Version != 1 || submissionGit(t, f.intent.Worktree, gitRevParseCommand, "HEAD") != f.intent.ReviewedCommit {
 		t.Fatal("retry duplicated receipt or changed the reviewed worktree")
 	}
 }
