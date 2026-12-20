@@ -9,14 +9,15 @@ type FindingRegression struct {
 }
 
 type Finding struct {
-	RegressionOrigin string             `json:"regression_origin,omitempty"`
-	Regression       *FindingRegression `json:"regression,omitempty"`
-	ID               string             `json:"id"`
-	File             string             `json:"file"`
-	Line             int                `json:"line"`
-	Message          string             `json:"message"`
-	Blocking         bool               `json:"blocking"`
-	Resolved         bool               `json:"resolved"`
+	RegressionTestSource string             `json:"regression_test_source,omitempty"`
+	RegressionOrigin     string             `json:"regression_origin,omitempty"`
+	Regression           *FindingRegression `json:"regression,omitempty"`
+	ID                   string             `json:"id"`
+	File                 string             `json:"file"`
+	Line                 int                `json:"line"`
+	Message              string             `json:"message"`
+	Blocking             bool               `json:"blocking"`
+	Resolved             bool               `json:"resolved"`
 }
 
 type AdditionalFileReview struct {

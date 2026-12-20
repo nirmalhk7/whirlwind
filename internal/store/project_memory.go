@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"whirlwind/internal/model"
 )
@@ -122,9 +123,22 @@ func writeProjectRoleMemory(ctx context.Context, tx *sql.Tx, project, role strin
 	return requireOneRow(result)
 }
 
+const reviewRegressionLessonLimit = 64
+
+func pruneReviewRegressionLessons(ctx context.Context, tx *sql.Tx, id string) error {
+	project, _, ok := strings.Cut(id, ":")
+	if !ok || project == "" {
+		return ErrConflict
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM resources WHERE kind='review_regression_lessons' AND id IN
+		(SELECT id FROM resources WHERE kind='review_regression_lessons' AND id >= ? AND id < ?
+		 ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET ?)`, project+":", project+";", reviewRegressionLessonLimit)
+	return err
+}
+
 // ListReviewRegressionLessons bounds recall to this project's newest records.
 func (s *Store) ListReviewRegressionLessons(ctx context.Context, project string) ([]model.Record, error) {
 	return s.listRecords(ctx, `SELECT rowid,id,version,data,updated_at FROM resources
 WHERE kind='review_regression_lessons' AND id >= ? AND id < ?
-ORDER BY updated_at DESC,id DESC LIMIT 64`, project+":", project+";")
+ORDER BY updated_at DESC,id DESC LIMIT ?`, project+":", project+";", reviewRegressionLessonLimit)
 }

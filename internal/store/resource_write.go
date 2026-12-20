@@ -93,6 +93,8 @@ func notifyResourceChange(ctx context.Context, tx *sql.Tx, kind, id string, valu
 		return syncPlanVersionTx(ctx, tx, id, data)
 	case "directions":
 		return syncDirectionOwnership(ctx, tx, id, value)
+	case "review_regression_lessons":
+		return pruneReviewRegressionLessons(ctx, tx, id)
 	default:
 		return nil
 	}

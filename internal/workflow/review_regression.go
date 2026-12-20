@@ -21,6 +21,7 @@ import (
 	"whirlwind/internal/policy"
 	"whirlwind/internal/process"
 	"whirlwind/internal/store"
+	"whirlwind/internal/verification"
 )
 
 const reviewRegressionKind = "review_regression_lessons"
@@ -104,6 +105,9 @@ func safeRegressionPath(s string) bool {
 // A model resolution is advisory. Once a blocker has a supported regression
 // reference, keep its original identity until the current repair proves it.
 func (step *taskStep) checkReviewRegressions(review *model.Review, head string) error {
+	for i := range review.Findings {
+		review.Findings[i].RegressionTestSource = ""
+	}
 	if step.task.IdeaID == "" || !reviewRegressionEnabled(step.project) {
 		for i := range review.Findings {
 			review.Findings[i].Regression, review.Findings[i].RegressionOrigin = nil, ""
@@ -120,7 +124,7 @@ func (step *taskStep) checkReviewRegressions(review *model.Review, head string) 
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(previous.Findings, func(f model.Finding) bool { return f.Regression != nil && f.Blocking && !f.Resolved }) &&
+		if slices.ContainsFunc(previous.Findings, trackedReviewRegression) &&
 			(previous.Provenance == nil || !provenanceMatchesTask(previous.Provenance, step.task) ||
 				previous.Provenance.ReviewID != step.task.ReviewID || previous.Provenance.Head != step.task.ReviewedCommit) {
 			return errors.New("previous review does not match the active repair")
@@ -128,21 +132,34 @@ func (step *taskStep) checkReviewRegressions(review *model.Review, head string) 
 	}
 	prior := map[string]model.Finding{}
 	for _, f := range previous.Findings {
-		if f.Regression != nil && f.Blocking && !f.Resolved {
+		if trackedReviewRegression(f) {
 			prior[f.ID] = f
+			if !slices.ContainsFunc(review.Findings, func(current model.Finding) bool { return current.ID == f.ID }) {
+				review.Findings = append(review.Findings, f)
+			}
 		}
+	}
+	var verify []verification.Result
+	if slices.ContainsFunc(previous.Findings, func(f model.Finding) bool { return f.RegressionTestSource != "" }) {
+		verify = step.regressionVerification(head)
 	}
 	for i, f := range review.Findings {
 		if original, exists := prior[f.ID]; exists {
+			wantsResolved := f.Resolved
 			f = original
-			if review.Findings[i].Resolved && previous.Provenance.PolicyHash == step.project.PolicyHash {
-				if source := step.proveReviewRegression(f, f.RegressionOrigin, head); source != "" {
+			f.Resolved = false
+			if wantsResolved && previous.Provenance.PolicyHash == step.project.PolicyHash {
+				if original.RegressionTestSource != "" && step.recheckReviewRegression(f, head, verify) {
 					f.Resolved = true
-					step.verifiedRegressions = append(step.verifiedRegressions, reviewRegressionLesson{
-						Project: step.task.ProjectID, Policy: step.project.PolicyHash, Plan: step.task.ID,
-						Head: head, TestSource: source, Finding: regressionFindingReference(f),
-					})
+				} else if source := step.proveReviewRegression(f, f.RegressionOrigin, head); source != "" {
+					f.Resolved, f.RegressionTestSource = true, source
 				}
+			}
+			if f.Resolved {
+				step.verifiedRegressions = append(step.verifiedRegressions, reviewRegressionLesson{
+					Project: step.task.ProjectID, Policy: step.project.PolicyHash, Plan: step.task.ID,
+					Head: head, TestSource: f.RegressionTestSource, Finding: regressionFindingReference(f),
+				})
 			}
 		} else {
 			f.RegressionOrigin = ""
@@ -156,6 +173,60 @@ func (step *taskStep) checkReviewRegressions(review *model.Review, head string) 
 		review.Findings[i] = f
 	}
 	return nil
+}
+
+func trackedReviewRegression(f model.Finding) bool {
+	return f.Blocking && f.Regression != nil && (!f.Resolved || f.RegressionTestSource != "")
+}
+
+// Only the host report for this exact candidate can carry a green witness
+// forward. An earlier round's passing result is not evidence for this round.
+func (step *taskStep) regressionVerification(head string) []verification.Result {
+	if !step.task.ChecksPassed || step.task.VerificationID == "" {
+		return nil
+	}
+	row, err := step.Store.Get(step.ctx, "verification", step.task.VerificationID)
+	if err != nil {
+		return nil
+	}
+	var saved struct {
+		Stage      string
+		Provenance model.Provenance
+		Report     verification.Report
+	}
+	if json.Unmarshal(row.Data, &saved) != nil || saved.Stage != "complete" || !saved.Report.Passed ||
+		saved.Provenance.VerificationID != row.ID || saved.Provenance.Head != head ||
+		!provenanceMatchesTask(&saved.Provenance, step.task) || !provenanceMatchesProject(&saved.Provenance, step.project) {
+		return nil
+	}
+	return saved.Report.Results
+}
+
+func (step *taskStep) recheckReviewRegression(f model.Finding, head string, checks []verification.Result) bool {
+	if !supportedReviewRegression(step.project, f) {
+		return false
+	}
+	r := *f.Regression
+	approved, err := committedCheck(step.project.Policy, r.CheckID)
+	if err != nil {
+		return false
+	}
+	for _, result := range checks {
+		if result.Name != r.CheckID || !result.Passed || result.Truncated || result.ReusedFrom != "" ||
+			result.Error != "" || result.ExitCode == nil || *result.ExitCode != 0 ||
+			!slices.Equal(result.Command, approved.Command) {
+			continue
+		}
+		artifact, output, err := step.Store.Artifact(step.ctx, result.OutputArtifact)
+		if err != nil || artifact.Truncated || artifact.Kind != "check:"+r.CheckID ||
+			artifact.OwnerKind != "sessions" || artifact.AttemptID != step.task.LastAttemptID ||
+			step.task.LastAttemptID == "" || !namedRegressionResult(output, r, "pass") {
+			continue
+		}
+		source, _ := regressionRevisionFile(step.ctx, step.task.Worktree, head, r.TestFile)
+		return source == f.RegressionTestSource && regressionPackage(step.ctx, step.task.Worktree, head, path.Dir(r.TestFile)) == r.Package
+	}
+	return false
 }
 
 // The source review keeps the message; the memory record is a reference only.
@@ -311,7 +382,7 @@ func (step *taskStep) rememberReviewRegressions(review model.Review) error {
 	return nil
 }
 
-func (a *agentRun) reviewRegressionPrompt() string {
+func (a *agentRun) reviewRegressionPrompt(budget int) string {
 	if a.input.Role != "code" || a.input.Purpose != "" || a.task.Stage != "coding" || a.task.Plan == nil ||
 		!reviewRegressionEnabled(a.project) || !validRegressionCommit(a.index.Commit) {
 		return ""
@@ -330,9 +401,14 @@ func (a *agentRun) reviewRegressionPrompt() string {
 	if len(paths) == 0 {
 		return ""
 	}
-	var selected []string
+	const heading = "\nVerified past regressions (advisory; preserve these tests):\n"
+	if budget <= len(heading) {
+		return ""
+	}
+	prompt := heading
+	selected := 0
 	for _, row := range rows {
-		if len(selected) == maxRegressionRecall {
+		if selected == maxRegressionRecall {
 			break
 		}
 		lesson, err := store.Decode[reviewRegressionLesson](row)
@@ -355,15 +431,20 @@ func (a *agentRun) reviewRegressionPrompt() string {
 		if !ok {
 			continue
 		}
-		selected = append(selected, jsonText(map[string]string{
+		line := jsonText(map[string]string{
 			"path": lesson.Finding.File, "test_file": r.TestFile, "test": r.Test, "check_id": r.CheckID,
-			"lesson": store.RedactText(string(store.Prefix([]byte(note), 200))),
-		}))
+			"lesson": string(store.Prefix([]byte(store.RedactText(note)), 200)),
+		}) + "\n"
+		if len(prompt)+len(line) > budget {
+			continue
+		}
+		prompt += line
+		selected++
 	}
-	if len(selected) == 0 {
+	if selected == 0 {
 		return ""
 	}
-	return "\nVerified past regressions for this worktree (advisory; preserve these tests; the supervisor runs the committed check):\n" + strings.Join(selected, "\n") + "\n"
+	return prompt
 }
 
 func (a *agentRun) reviewRegressionSourceNote(lesson reviewRegressionLesson) (string, bool) {

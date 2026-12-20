@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,7 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 	}
 	write("go.mod", "module example.org/workout\n\ngo 1.26\n")
 	write("counter.go", "package workout\nfunc Logs() int { return 2 }\n")
+	write("units.go", "package workout\nfunc Units() int { return 0 }\n")
 	broken := commit("Broken retry")
 	f := model.Finding{ID: "workout-retry", File: "counter.go", Line: 2,
 		Message: "Retry logs the same set twice.", Blocking: true, Regression: &model.FindingRegression{
@@ -175,36 +177,115 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 	if step.task.Stage != "submitting" || len(step.task.Handoff.CompletedCriteria) != 1 {
 		t.Fatalf("proved repair with passing checks did not become accepted: %s %+v", step.task.Stage, step.task.Handoff.CompletedCriteria)
 	}
+
+	second := model.Finding{ID: "workout-units", File: "units.go", Message: "Record one unit.", Blocking: true,
+		Regression: &model.FindingRegression{CheckID: check.Name, Package: f.Regression.Package, Test: "TestUnits", TestFile: "units_test.go"}}
+	firstRound := makeReview(task.ID+":1:3", fixed, claim)
+	firstRound.Findings = append(firstRound.Findings, second)
+	step.verifiedRegressions = nil
+	requireWorkflowSuccess(t, step.checkReviewRegressions(&firstRound, fixed))
+	if Accepted(firstRound, true) || !firstRound.Findings[0].Resolved || firstRound.Findings[0].RegressionTestSource == "" {
+		t.Fatalf("first round did not retain a verified A while B remained open: %+v", firstRound.Findings)
+	}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", firstRound.Provenance.ReviewID, firstRound, 0))
+	requireWorkflowSuccess(t, step.rememberReviewRegressions(firstRound))
+	for _, change := range step.pending {
+		if change.Kind == reviewRegressionKind {
+			t.Fatal("a partially accepted round taught future tasks")
+		}
+	}
+	step = taskStep{Engine: e, ctx: ctx, project: project, task: task}
+	step.task.ReviewedCommit, step.task.ReviewID = fixed, firstRound.Provenance.ReviewID
+	step.task.LastAttemptID, step.task.VerificationID = "second-repair", "current-verification"
+	step.task.ImplementationAttempts = append(step.task.ImplementationAttempts, step.task.LastAttemptID)
+
+	write("units_test.go", "package workout\nimport \"testing\"\nfunc TestUnits(t *testing.T) { if Units() != 1 { t.Fatal(\"expected one unit\") } }\n")
+	redB, outputB := runCheck(1)
+	write("units.go", "package workout\nfunc Units() int { return 1 }\n")
+	greenB, outputBoth := runCheck(0)
+	persistCheck(step.task.LastAttemptID, redB, outputB)
+	persistCheck(step.task.LastAttemptID, greenB, outputBoth)
+	second.Resolved = true
+	// B is fixed, but an intervening change breaks A. Old green output
+	// cannot authorize an acceptance of the different candidate.
+	write("counter.go", "package workout\nfunc Logs() int { return 2 }\n")
+	regressed := commit("Fix units but regress retries")
+	runCheck(1)
+	write("counter.go", "package workout\nfunc Logs() int { return 1 }\n")
+	final := commit("Fix both behaviors")
+	saveVerification := func(head string, output []byte) {
+		artifact, err := e.Store.Capture(ctx, step.task.LastAttemptID, "check:"+check.Name, "text/plain", output, store.MessagePayloadLimit, false)
+		requireWorkflowSuccess(t, err)
+		result := *greenB.RawResult
+		result.OutputArtifact = artifact.ID
+		proof := model.Provenance{Task: task.ID, PlanVersion: task.PlanVersion, Base: task.Base, PolicyHash: project.PolicyHash, Head: head, VerificationID: step.task.VerificationID}
+		version := 0
+		if row, err := e.Store.Get(ctx, "verification", step.task.VerificationID); err == nil {
+			version = row.Version
+		}
+		requireWorkflowSuccess(t, e.Store.Put(ctx, "verification", step.task.VerificationID, map[string]any{
+			"stage": "complete", "provenance": proof, "report": verification.Report{Passed: true, Results: []verification.Result{result}},
+		}, version))
+	}
+	saveVerification(final, outputBoth)
+	rejected := makeReview(task.ID+":1:4", regressed, second)
+	requireWorkflowSuccess(t, step.checkReviewRegressions(&rejected, regressed))
+	if Accepted(rejected, true) {
+		t.Fatal("earlier green proof was accepted for a different commit")
+	}
+	withoutA := []byte{}
+	for _, line := range strings.SplitAfter(string(outputBoth), "\n") {
+		if !strings.Contains(line, f.Regression.Test) {
+			withoutA = append(withoutA, line...)
+		}
+	}
+	saveVerification(final, withoutA)
+	omitted := makeReview(task.ID+":1:4", final, second)
+	step.verifiedRegressions = nil
+	requireWorkflowSuccess(t, step.checkReviewRegressions(&omitted, final))
+	if Accepted(omitted, true) {
+		t.Fatal("generic green without the carried named test was accepted")
+	}
+	saveVerification(final, outputBoth)
+	accepted = makeReview(task.ID+":1:4", final, second)
+	step.verifiedRegressions = nil
+	requireWorkflowSuccess(t, step.checkReviewRegressions(&accepted, final))
+	if !Accepted(accepted, true) || len(step.verifiedRegressions) != 2 {
+		t.Fatalf("final candidate did not re-prove and retain both behaviors: %+v", accepted.Findings)
+	}
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", accepted.Provenance.ReviewID, accepted, 0))
 	requireWorkflowSuccess(t, step.rememberReviewRegressions(accepted))
 	requireWorkflowSuccess(t, e.Store.Write(ctx, step.pending, nil))
 
 	next := task
 	next.ID, next.Stage = "another-task", "coding"
-	next.Plan = &model.PlanSpecification{Units: []model.Unit{{ID: "retry", AllowedPaths: []string{"counter.go"}}}}
+	next.Plan = &model.PlanSpecification{Units: []model.Unit{{ID: "retry", AllowedPaths: []string{"counter.go", "units.go"}}}}
 	agent := agentRun{Engine: e, ctx: ctx, project: project, task: next,
-		input: provider.Input{Role: "code", UnitID: "retry", CWD: repo}, index: ctxengine.Index{Commit: fixed}}
-	if prompt := agent.reviewRegressionPrompt(); !strings.Contains(prompt, f.Regression.Test) ||
-		!strings.Contains(prompt, "Retry logs the same set twice") {
+		input: provider.Input{Role: "code", UnitID: "retry", CWD: repo}, index: ctxengine.Index{Commit: final}}
+	if prompt := agent.reviewRegressionPrompt(maxMemoryPromptBytes); !strings.Contains(prompt, f.Regression.Test) ||
+		!strings.Contains(prompt, "Retry logs the same set twice") || !strings.Contains(prompt, "TestUnits") {
 		t.Fatalf("unrecalled proof: %q", prompt)
 	}
+	if recall := agent.reviewRegressionPrompt(64); recall != "" {
+		t.Fatalf("recall exceeded its remaining budget: %q", recall)
+	}
 	agent.project.ID = "different-project"
-	if got := agent.reviewRegressionPrompt(); got != "" {
+	if got := agent.reviewRegressionPrompt(maxMemoryPromptBytes); got != "" {
 		t.Fatalf("cross-project recall: %q", got)
 	}
 	agent.project = project
 	requireWorkflowSuccess(t, e.Store.ClearProjectRoleMemory(ctx, project.ID, "review", 0))
-	if got := agent.reviewRegressionPrompt(); got == "" {
+	if got := agent.reviewRegressionPrompt(maxMemoryPromptBytes); got == "" {
 		t.Fatal("clearing a different role erased the Coder lesson")
 	}
 	write("counter_test.go", "package workout\n")
 	agent.index.Commit = commit("Change the retained regression")
-	if got := agent.reviewRegressionPrompt(); got != "" {
+	if got := agent.reviewRegressionPrompt(maxMemoryPromptBytes); strings.Contains(got, f.Regression.Test) {
 		t.Fatalf("stale witness recalled: %q", got)
 	}
-	agent.index.Commit = fixed
+	agent.index.Commit = final
 	requireWorkflowSuccess(t, e.Store.ClearProjectRoleMemory(ctx, project.ID, "code", 0))
-	if got := agent.reviewRegressionPrompt(); got != "" {
+	if got := agent.reviewRegressionPrompt(maxMemoryPromptBytes); got != "" {
 		t.Fatalf("cleared witness recalled: %q", got)
 	}
 }
@@ -231,4 +312,22 @@ func TestRegressionWitnessRejectsChangedHelper(t *testing.T) {
 	if isolatedRegressionChange(pair, target) {
 		t.Fatal("added test helper could masquerade as proof")
 	}
+}
+
+func TestRegressionMemoryRetainsOnlyNewestProjectLessons(t *testing.T) {
+	e, task, _ := testEngine(t)
+	ctx := t.Context()
+	prior := task.ProjectID + ":old"
+	requireWorkflowSuccess(t, e.Store.Put(ctx, reviewRegressionKind, prior, struct{}{}, 0))
+	requireWorkflowSuccess(t, e.Store.Put(ctx, reviewRegressionKind, "other:keep", struct{}{}, 0))
+	for i := range 64 {
+		id := fmt.Sprintf("%s:new-%02d", task.ProjectID, i)
+		requireWorkflowSuccess(t, e.Store.Put(ctx, reviewRegressionKind, id, struct{}{}, 0))
+	}
+	if _, err := e.Store.Get(ctx, reviewRegressionKind, prior); err != store.ErrNotFound {
+		t.Fatalf("old lesson was not pruned: %v", err)
+	}
+	requireWorkflowSuccess(t, e.Store.ClearProjectRoleMemory(ctx, task.ProjectID, "code", 0))
+	_, err := e.Store.Get(ctx, reviewRegressionKind, "other:keep")
+	requireWorkflowSuccess(t, err)
 }
