@@ -212,3 +212,31 @@ func TestOversizedHistoryDoesNotAdmitActivePlanFallback(t *testing.T) {
 		t.Fatal("oversized completed history was lost or altered")
 	}
 }
+
+func TestOversizedTaskStageNoticesAreHistoryButApprovalNoticesAreNot(t *testing.T) {
+	data, db := openDashboardFixture(t)
+	ctx := t.Context()
+	output := strings.Repeat("saved output\n", 50_000)
+	if err := db.Put(ctx, "execution_plans", "plan", model.ExecutionPlan{ID: "plan", Stage: "review", Error: output}, 0); err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := control.SupervisorDispatcher{DB: db.DB}
+	_, err := dispatcher.Handle(ctx, control.Request{RequestID: "inbox-check", Operation: "inspect.records", ResourceID: "inbox"})
+	if !errors.Is(err, control.ErrInspectionRecordTooLarge) {
+		t.Fatalf("expected the store-generated notice to exceed the socket budget: %v", err)
+	}
+	snapshot := control.Snapshot{}
+	if err := readOversizedHistory(ctx, data, snapshot, "inbox"); err != nil {
+		t.Fatal(err)
+	}
+	if rows := snapshot["inbox"]; len(rows) != 1 || !strings.Contains(string(rows[0].Data), "Reviewing implementation") {
+		t.Fatal("oversized stage notice missing from history")
+	}
+	if err := db.Put(ctx, "inbox", "notice-critical", model.Notification{Kind: "critical_approval", Message: output}, 0); err != nil {
+		t.Fatal(err)
+	}
+	delete(snapshot, "inbox")
+	if err := readOversizedHistory(ctx, data, snapshot, "inbox"); !errors.Is(err, control.ErrInspectionRecordTooLarge) || len(snapshot["inbox"]) != 0 {
+		t.Fatalf("oversized approval was accepted as history: %v", err)
+	}
+}

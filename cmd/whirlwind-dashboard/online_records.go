@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
@@ -23,7 +24,7 @@ func completeOnlineRecords(ctx context.Context, data string, client *control.Cli
 			if legacySettingsUnavailable(kind, cursor, err) {
 				return nil
 			}
-			if errors.Is(err, control.ErrInspectionRecordTooLarge) && (kind == "verification" || kind == "execution_plans") {
+			if errors.Is(err, control.ErrInspectionRecordTooLarge) && (kind == "verification" || kind == "execution_plans" || kind == "inbox") {
 				return readOversizedHistory(ctx, data, snapshot, kind)
 			}
 			return err
@@ -51,22 +52,13 @@ func readOversizedHistory(ctx context.Context, data string, snapshot control.Sna
 	if err != nil {
 		return err
 	}
-	if kind == "execution_plans" {
+	if kind != "verification" {
 		for _, record := range records {
 			oversized, err := control.ExceedsInspectionPage(record)
 			if err != nil {
 				return err
 			}
-			if !oversized {
-				continue
-			}
-			var plan struct {
-				Stage string `json:"stage"`
-			}
-			if err := json.Unmarshal(record.Data, &plan); err != nil {
-				return err
-			}
-			if plan.Stage != "complete" {
+			if oversized && !isPassiveHistory(kind, record) {
 				return control.ErrInspectionRecordTooLarge
 			}
 		}
@@ -74,6 +66,24 @@ func readOversizedHistory(ctx context.Context, data string, snapshot control.Sna
 	slices.SortFunc(records, func(a, b model.Record) int { return cmp.Compare(a.CreatedOrder, b.CreatedOrder) })
 	snapshot[kind] = records
 	return nil
+}
+
+// Store-generated task stage notices can keep an old error after the live
+// plan is repaired. They carry no decision authority, unlike approval notices.
+func isPassiveHistory(kind string, record model.Record) bool {
+	switch kind {
+	case "execution_plans":
+		var plan struct {
+			Stage string `json:"stage"`
+		}
+		return json.Unmarshal(record.Data, &plan) == nil && plan.Stage == "complete"
+	case "inbox":
+		var notice model.Notification
+		return json.Unmarshal(record.Data, &notice) == nil && notice.Role == "" &&
+			notice.Current != "" && notice.Kind == "task_"+notice.Current && strings.HasPrefix(record.ID, "notice-")
+	default:
+		return false
+	}
 }
 
 func validateOnlineRecordPage(page control.RecordPage, kind string, cursor int64) error {
