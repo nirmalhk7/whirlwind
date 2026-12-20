@@ -24,24 +24,11 @@ func (e *Engine) SetRunnersStopped(ctx context.Context, expected int, stopped bo
 	}
 	settings.Stopped = stopped
 	changes := []store.Change{{Kind: "settings", ID: "global", Value: settings, Expected: settingsRecord.Version}}
-	plans, err := e.Store.List(ctx, "execution_plans")
+	activity, changed, err := RunnerActivityChanges(ctx, e.Store, stopped)
 	if err != nil {
 		return nil, err
 	}
-	planChanges, changed, err := globalPlanActivityChanges(plans, stopped)
-	if err != nil {
-		return nil, err
-	}
-	changes = append(changes, planChanges...)
-	operations, err := e.Store.List(ctx, "operations")
-	if err != nil {
-		return nil, err
-	}
-	operationChanges, err := globalOperationActivityChanges(operations, stopped)
-	if err != nil {
-		return nil, err
-	}
-	changes = append(changes, operationChanges...)
+	changes = append(changes, activity...)
 	if err := e.Store.Write(ctx, changes, nil); err != nil {
 		return nil, err
 	}
@@ -53,6 +40,25 @@ func (e *Engine) SetRunnersStopped(ctx context.Context, expected int, stopped bo
 		label = "paused"
 	}
 	return map[string]any{"stopped": stopped, label: changed}, nil
+}
+
+// RunnerActivityChanges gives the settings-file import and dashboard action
+// the same durable transition, committed together with the operator's setting.
+func RunnerActivityChanges(ctx context.Context, db *store.Store, stopped bool) ([]store.Change, int, error) {
+	plans, err := db.List(ctx, "execution_plans")
+	if err != nil {
+		return nil, 0, err
+	}
+	changes, changed, err := globalPlanActivityChanges(plans, stopped)
+	if err != nil {
+		return nil, 0, err
+	}
+	operations, err := db.List(ctx, "operations")
+	if err != nil {
+		return nil, 0, err
+	}
+	operationChanges, err := globalOperationActivityChanges(operations, stopped)
+	return append(changes, operationChanges...), changed, err
 }
 
 func globalPlanActivityChanges(plans []model.Record, stopped bool) ([]store.Change, int, error) {

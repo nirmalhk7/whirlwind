@@ -5,21 +5,76 @@ import (
 	"github.com/rivo/tview"
 )
 
-const dialogCloseLabel = "[Close]"
+const (
+	dialogCloseLabel = "[Close]"
+	mouseMenuLabel   = "[Menu]"
+)
+
+type mouseControl struct {
+	x, y     int
+	label    string
+	activate func()
+}
 
 func (d *Dashboard) SetHoverSelect(enabled bool) {
 	d.hoverSelect.Store(enabled)
 }
 
-func (d *Dashboard) drawDialogClose(screen tcell.Screen) {
+func (d *Dashboard) drawMouseControls(screen tcell.Screen) {
+	d.mouseControlModal = d.modal
+	d.mouseControls = d.mouseControls[:0]
 	if d.modal == nil {
-		return
+		x, y, width, _ := d.mouseMenuButton.GetRect()
+		if width >= len(mouseMenuLabel) {
+			d.mouseControls = append(d.mouseControls, mouseControl{x, y, mouseMenuLabel, d.showMouseMenu})
+		}
+	} else {
+		width, _ := screen.Size()
+		add := func(label string, activate func()) {
+			width -= len(label) + 1
+			if width >= 1 {
+				d.mouseControls = append(d.mouseControls, mouseControl{width, 0, label, activate})
+			}
+		}
+		add(dialogCloseLabel, d.closeModal)
+		switch {
+		case d.planReviewVim != nil:
+			add("[Edit plan (Vim)]", func() { d.activateModalShortcut('v') })
+		case d.directionChoiceFromRationale:
+			add("[Choose idea]", func() { d.activateModalShortcut('a') })
+		}
 	}
-	width, _ := screen.Size()
-	d.dialogCloseX = width - len(dialogCloseLabel) - 1
-	if d.dialogCloseX >= 0 {
-		tview.Print(screen, tview.Escape(dialogCloseLabel), d.dialogCloseX, 0, len(dialogCloseLabel), tview.AlignLeft, tcell.ColorAqua)
+	hot := d.mouseControlAt(d.mouseX, d.mouseY)
+	for _, control := range d.mouseControls {
+		style := tcell.StyleDefault.Foreground(tcell.ColorAqua)
+		if hot.label == control.label {
+			style = style.Reverse(true)
+		}
+		for i, char := range control.label {
+			screen.SetContent(control.x+i, control.y, char, nil, style)
+		}
 	}
+}
+
+func (d *Dashboard) activateModalShortcut(key rune) {
+	d.input(tcell.NewEventKey(tcell.KeyRune, key, tcell.ModNone))
+}
+
+func (d *Dashboard) mouseControlAt(x, y int) mouseControl {
+	if d.modal == d.mouseControlModal {
+		for _, control := range d.mouseControls {
+			if y == control.y && x >= control.x && x-control.x < len(control.label) {
+				return control
+			}
+		}
+	}
+	return mouseControl{}
+}
+
+func (d *Dashboard) trackMouseControl(x, y int) bool {
+	before := d.mouseControlAt(d.mouseX, d.mouseY)
+	d.mouseX, d.mouseY = x, y
+	return before.label != d.mouseControlAt(x, y).label
 }
 
 func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
@@ -39,32 +94,44 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 		d.lastMouseClickX, d.lastMouseClickY, d.lastMouseClickAction = x, y, action
 	}
 
-	if d.modal != nil {
-		if action == tview.MouseLeftClick && d.dialogCloseX >= 0 && y == 0 && x >= d.dialogCloseX && x < d.dialogCloseX+len(dialogCloseLabel) {
-			d.closeModal()
+	if action == tview.MouseLeftClick {
+		if control := d.mouseControlAt(x, y); control.activate != nil {
+			control.activate()
 			return nil, action
 		}
-		list, _ := d.modal.(*tview.List)
-		if d.runHistory != nil && d.modal == d.runHistory {
-			list = d.runs
+	}
+	hover := action == tview.MouseMove && event.Buttons() == tcell.ButtonNone
+	controlChanged := hover && d.trackMouseControl(x, y)
+	if d.modal != nil {
+		if d.runHistory != nil && d.modal == d.runHistory && d.runs.InInnerRect(x, y) {
+			if scrollSelection(d.runs, action) || d.hoverModalRow(d.runs, y, 2, hover) {
+				return nil, action
+			}
 		}
-		if list != nil && list.InInnerRect(x, y) && scrollSelection(list, action) {
+		if list, ok := d.modal.(*tview.List); ok && list.InInnerRect(x, y) {
+			if scrollSelection(list, action) || d.hoverModalRow(list, y, 1, hover) {
+				return nil, action
+			}
+		}
+		if controlChanged {
 			return nil, action
 		}
 		return event, action
 	}
-	if action == tview.MouseLeftClick && d.mouseMenuButton.InRect(x, y) {
-		d.showMouseMenu()
-		return nil, action
-	}
-	if d.agents.InRect(x, y) && (action == tview.MouseLeftClick || action == tview.MouseRightClick) {
-		d.SetFocus(d.agents)
-		if action == tview.MouseLeftClick {
-			d.showAgentInspection()
-		} else {
-			d.showMouseMenu()
+	if d.agents.InRect(x, y) {
+		switch {
+		case hover && d.hoverSelect.Load() && !d.agents.HasFocus():
+			d.SetFocus(d.agents)
+			return nil, action
+		case action == tview.MouseLeftClick || action == tview.MouseRightClick:
+			d.SetFocus(d.agents)
+			if action == tview.MouseLeftClick {
+				d.showAgentInspection()
+			} else {
+				d.showMouseMenu()
+			}
+			return nil, action
 		}
-		return nil, action
 	}
 
 	for _, target := range []struct {
@@ -89,10 +156,10 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 		index := offset + (y-top)/target.lines
 		row := inside && index < target.count
 		switch {
-		case action == tview.MouseMove && d.hoverSelect.Load() && row && event.Buttons() == tcell.ButtonNone:
+		case hover && d.hoverSelect.Load() && row:
 			if !target.HasFocus() {
 				d.SetFocus(target.List)
-			} else if index == target.GetCurrentItem() {
+			} else if index == target.GetCurrentItem() && !controlChanged {
 				return event, action
 			}
 			target.SetCurrentItem(index)
@@ -107,11 +174,32 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 			d.projects.SetCurrentItem(index)
 			d.openSelectedProjectSetup()
 		default:
-			return event, action
+			if !controlChanged {
+				return event, action
+			}
 		}
 		return nil, action
 	}
+	if controlChanged {
+		// tview redraws only for consumed mouse actions.
+		return nil, action
+	}
 	return event, action
+}
+
+func (d *Dashboard) hoverModalRow(list *tview.List, y, lines int, hover bool) bool {
+	if !hover || !d.hoverSelect.Load() {
+		return false
+	}
+	_, top, _, _ := list.GetInnerRect()
+	offset, _ := list.GetOffset()
+	index := offset + (y-top)/lines
+	if index >= list.GetItemCount() || index == list.GetCurrentItem() {
+		return false
+	}
+	d.SetFocus(list)
+	list.SetCurrentItem(index)
+	return true
 }
 
 // Keep the selection inside the scrolled list. tview's default wheel

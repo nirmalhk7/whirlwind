@@ -34,6 +34,7 @@ type Dispatcher interface {
 }
 
 const TaskRecoveryOperation = "inspect.recovery"
+const PlanRetryOperation = "plan.retry"
 
 var allowedOperations = map[string]bool{
 	TaskRecoveryOperation:   true,
@@ -51,7 +52,7 @@ var allowedOperations = map[string]bool{
 	"question.answer": true, "permission.decide": true,
 	"inspect.flight": true, "inspect.evidence": true, "inspect.scope": true, "inspect.memory": true, "memory.remember": true, "memory.propose": true, "memory.clear": true,
 	"memory.disable": true, "memory.rollback": true, "memory.validate": true,
-	"plan.pause": true, "plan.resume": true,
+	"plan.pause": true, "plan.resume": true, PlanRetryOperation: true,
 	finalizationInspectOperation: true, "finalization.approve": true,
 	RoleQueuePushOperation: true, RoleQueuePopOperation: true,
 }

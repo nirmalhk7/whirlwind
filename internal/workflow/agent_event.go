@@ -31,7 +31,8 @@ func (a *agentAttempt) event(kind string, data any) {
 	}
 }
 func (a *agentAttempt) saveEvent(kind string, data any) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), 5*time.Second)
+	// Events belong to an admitted attempt; a malformed edit only blocks new work.
+	ctx, cancel := context.WithTimeout(store.WithoutSettingsSource(context.WithoutCancel(a.ctx)), 5*time.Second)
 	defer cancel()
 	if err := a.verifyLiveOwner(ctx); err != nil {
 		return err

@@ -50,8 +50,7 @@ func (d *Dashboard) showRunHistory() {
 		returnRunID: d.runID,
 	}
 	d.modal = d.runHistory
-	d.taskView = false
-	d.refreshRuns()
+	d.refreshRuns(true)
 	d.SetRoot(d.runHistory, true).SetFocus(d.runs)
 }
 

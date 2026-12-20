@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,22 @@ func TestValidateRoleOutputAllowsPartialDirections(t *testing.T) {
 	}
 	if err := validateRoleOutput("ideate", "generation", `[{"category":"optimize","title":"Improve cache","description":"Reduce repeated reads"}]`); err != nil {
 		t.Fatalf("valid partial direction batch should remain a repair input: %v", err)
+	}
+}
+
+func TestReviewRejectsBlankFindingComment(t *testing.T) {
+	const reply = `{"summary":"One blocker is unresolved.","findings":[{"file":"worker.go","line":14,"blocking":true,"message":" \t\n"}]}`
+	err := validateRoleOutput("review", "primary", reply)
+	if err == nil || !strings.Contains(err.Error(), "finding lacks message") {
+		t.Fatalf("review accepted a blank finding comment: %v", err)
+	}
+}
+
+func TestQltyRepairCommentNamesFindingWithoutAssumingHostRecheck(t *testing.T) {
+	prompt := qltyRepairPrompt(errors.New("result.go:14: fixture failure"))
+	for _, want := range []string{"changed path and the finding addressed", "do not claim the host recheck passed", "Return the completion response expected for this coding task", "result.go:14: fixture failure"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("repair prompt omitted %q", want)
+		}
 	}
 }

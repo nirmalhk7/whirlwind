@@ -27,7 +27,7 @@ type ideationRunView struct {
 	Directions []model.IdeationDirectionProgress `json:"ideation_directions"`
 }
 
-func (d *Dashboard) refreshRuns() {
+func (d *Dashboard) refreshRuns(updateDetail bool) {
 	rows := d.appendOperationRuns(make([]runRow, 0, len(d.snapshot["sessions"])))
 	rows, err := d.appendAttemptRuns(rows)
 	if err != nil {
@@ -40,7 +40,7 @@ func (d *Dashboard) refreshRuns() {
 		return
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return runBefore(rows[i], rows[j]) })
-	d.renderRunRows(rows)
+	d.renderRunRows(rows, updateDetail)
 }
 
 func runBefore(a, b runRow) bool {
@@ -123,7 +123,7 @@ func runStart(start, updated string) time.Time {
 	return started
 }
 
-func (d *Dashboard) renderRunRows(rows []runRow) {
+func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 	d.updating = true
 	d.runs.Clear()
 	if d.runHistory != nil {
@@ -147,11 +147,12 @@ func (d *Dashboard) renderRunRows(rows []runRow) {
 		d.runID = ""
 		d.runs.AddItem("No runs", "", 0, nil)
 	} else {
+		d.runID = rows[selected].id
 		d.runs.SetCurrentItem(selected)
 	}
 	d.updating = false
 	// A background run refresh must not replace the selection used by plan review.
-	if !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
+	if updateDetail && !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
 		d.selectRun(selected, "", "", 0)
 	}
 }
@@ -232,9 +233,12 @@ func (d *Dashboard) selectRun(index int, _, _ string, _ rune) {
 	if d.updating || index < 0 || index >= len(d.runRows) {
 		return
 	}
-	d.taskView = false
 	row := d.runRows[index]
 	d.runID = row.id
+	if d.runHistory != nil {
+		return
+	}
+	d.taskView = false
 	d.planID = ""
 	if row.operation != nil {
 		d.detail.SetText(runOperationDetails(row))

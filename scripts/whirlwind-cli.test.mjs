@@ -194,7 +194,14 @@ test("doctor checks disposable state and selected YAML without starting the supe
       timeout: 330_000,
     });
 
-  const yaml = "version: 1\nworkers: {}\nproviders: []\nagents: {}\n";
+  const yaml = `# This file deliberately omits version and workers.
+mode: agentic
+projects: ["/example/project"]
+providers: [{acp_profile: codex}]
+agents:
+  default: [{provider: codex, model: fixture}]
+  review: [{provider: codex, model: review-fixture}]
+`;
   await mkdir(data);
   await writeFile(settings, yaml);
   const { stdout } = await doctor();
