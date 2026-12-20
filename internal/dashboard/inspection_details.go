@@ -46,6 +46,9 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	if plan.Error != "" {
 		writeTaskError(&text, "Error", plan.Error)
 	}
+	if d.taskView && plan.CanRetryFailedStage() {
+		text.WriteString("Press r to retry the failed stage of this approved plan.\n\n")
+	}
 	d.writeTaskRecovery(&text, plan.ID)
 	d.writeQuestions(&text, plan.ID)
 	d.writeAttempts(&text, plan.ID)

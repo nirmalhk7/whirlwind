@@ -50,7 +50,7 @@ func (step *taskStep) finishScopedLocalDelivery() (bool, error) {
 }
 
 func finalizerReportInstructions(projectPath string, delivery *model.LocalDelivery) string {
-	return "\n\nReturn only the following Bash checkout command in the final report. Do not execute it.\n\n" +
+	return "\n\nIf delivery is blocked, identify the failed operation and next safe action; do not claim it succeeded. On success: Return only the following Bash checkout command in the final report. Do not execute it.\n\n" +
 		delivery.CheckoutCommand(projectPath)
 }
 

@@ -79,6 +79,8 @@ func finiteNonnegativeCost(value float64) bool {
 	return value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
+const PreparationCapacityReservation = "preparation_capacity"
+
 type BudgetReservation struct {
 	RuntimeUnknown  bool    `json:"runtime_unknown,omitempty"`
 	Kind            string  `json:"kind,omitempty"`

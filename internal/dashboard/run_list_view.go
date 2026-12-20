@@ -9,6 +9,7 @@ import (
 type runListView struct {
 	*tview.List
 	dragging bool
+	open     func(int)
 }
 
 func (view *runListView) Draw(screen tcell.Screen) {
@@ -56,6 +57,21 @@ func (view *runListView) MouseHandler() func(tview.MouseAction, *tcell.EventMous
 		left, top, width, height := view.GetInnerRect()
 		onRail := x == left+width && y >= top && y < top+height && view.GetItemCount() > max(1, height/2)
 		if !onRail && !view.dragging {
+			if action == tview.MouseLeftClick {
+				if !view.InInnerRect(x, y) {
+					return false, nil
+				}
+				offset, _ := view.GetOffset()
+				index := offset + (y-top)/2
+				if index < view.GetItemCount() {
+					setFocus(view.List)
+					view.SetCurrentItem(index)
+					if view.open != nil {
+						view.open(index)
+					}
+				}
+				return true, nil
+			}
 			return view.List.MouseHandler()(action, event, setFocus)
 		}
 		switch action {

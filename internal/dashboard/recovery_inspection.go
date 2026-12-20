@@ -14,18 +14,20 @@ import (
 
 type taskRecoveryRead struct {
 	id       string
+	version  int
+	online   bool
 	recovery model.TaskRecovery
 	err      error
 }
 
 func (d *Dashboard) inspectTaskRecovery(id string) {
-	_, _, ok := d.planRecord(id)
+	record, _, ok := d.planRecord(id)
 	if !ok {
 		return
 	}
-	read := &taskRecoveryRead{id: id}
-	d.taskRecovery = read
 	online := supervisorOnline(d.snapshot)
+	read := &taskRecoveryRead{id: id, version: record.Version, online: online}
+	d.taskRecovery = read
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -38,6 +40,22 @@ func (d *Dashboard) inspectTaskRecovery(id string) {
 			d.selectPlan(d.plans.GetCurrentItem(), "", "", 0)
 		})
 	}()
+}
+
+func (d *Dashboard) refreshOpenTaskRecovery() {
+	if !d.taskView || d.modal != d.detail {
+		return
+	}
+	record, plan, ok := d.planRecord(d.planID)
+	if !ok || d.checkoutProjectID(plan.ProjectID) != d.projectID {
+		return
+	}
+	d.detail.SetTitle(d.taskDetailsTitle(plan))
+	read := d.taskRecovery
+	if read == nil || read.id != plan.ID || read.version != record.Version || read.online != supervisorOnline(d.snapshot) {
+		d.inspectTaskRecovery(plan.ID)
+		d.selectPlan(d.plans.GetCurrentItem(), "", "", 0)
+	}
 }
 
 func (d *Dashboard) readTaskRecovery(ctx context.Context, id string, online bool) (model.TaskRecovery, error) {

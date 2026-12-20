@@ -53,7 +53,7 @@ func (a *agentAttempt) checkReportedUsage(ctx context.Context, usage *model.Usag
 	if a.timeLimitedPreparation() {
 		return nil
 	}
-	budget, err := a.budgetPolicy()
+	budget, err := a.budgetPolicyWithSettings(a.settings(ctx).Admission)
 	if err != nil {
 		return err
 	}
@@ -102,6 +102,6 @@ func (a *agentAttempt) persistLiveQuotaSnapshot(ctx context.Context, snapshot *m
 	if err = a.Store.Write(ctx, []store.Change{{Kind: "providers", ID: p.ID, Value: p, Expected: record.Version}, {Kind: "quota_snapshots", ID: snapshot.Pool, Value: snapshot, Expected: old.Version}}, nil); err != nil {
 		return err
 	}
-	_, err = a.quotaAdmission(p)
+	_, err = a.quotaAdmissionWithSettings(p, a.settings(ctx).Admission)
 	return err
 }

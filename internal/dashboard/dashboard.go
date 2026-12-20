@@ -34,15 +34,19 @@ type Dashboard struct {
 	plans                        *tview.List
 	runs                         *tview.List
 	runRows                      []runRow
+	runHistory                   *runHistoryView
 	runID                        string
 	taskView                     bool
+	stateUnavailable             bool
 	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
 	status                       *dashboardStatus
 	runnerStatus                 *tview.TextView
 	mouseMenuButton              *tview.TextView
 	hoverSelect                  atomic.Bool
-	dialogCloseX                 int
+	mouseControls                []mouseControl
+	mouseControlModal            tview.Primitive
+	mouseX, mouseY               int
 	lastMouseClickX              int
 	lastMouseClickY              int
 	lastMouseClickAction         tview.MouseAction
@@ -104,12 +108,12 @@ func New(dataDirectories ...string) *Dashboard {
 	d.status = &dashboardStatus{TextView: tview.NewTextView().SetText("Whirlwind | waiting for local supervisor state")}
 	d.runnerStatus = tview.NewTextView().SetTextAlign(tview.AlignCenter)
 	d.updateRunnerStatus(nil)
-	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs}, 0, 1, false)
+	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs, open: d.showRunLogs}, 0, 1, false)
 	d.detail.SetBorder(true).SetTitle(inboxTitle)
 	panels := tview.NewFlex().AddItem(navigation, 0, 3, true).AddItem(d.inbox, 0, 10, false)
-	d.mouseMenuButton = tview.NewTextView().SetText("[Menu]").SetTextColor(tcell.ColorAqua)
+	d.mouseMenuButton = tview.NewTextView().SetText(mouseMenuLabel).SetTextColor(tcell.ColorAqua)
 	statusRow := tview.NewFlex().AddItem(d.status, 0, 1, false).AddItem(d.mouseMenuButton, 7, 0, false).AddItem(d.runnerStatus, 8, 0, false)
-	d.SetMouseCapture(d.captureDashboardMouse).SetAfterDrawFunc(d.drawDialogClose)
+	d.SetMouseCapture(d.captureDashboardMouse).SetAfterDrawFunc(d.drawMouseControls)
 	d.root = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(panels, 0, 1, true).AddItem(statusRow, 1, 0, false)
 
 	for _, panel := range []struct {
@@ -203,8 +207,7 @@ func (d *Dashboard) submit(request control.Request) {
 }
 
 func (d *Dashboard) submitWithResult(request control.Request, onResult func(error)) {
-	if d.commands == nil {
-		d.status.SetText("Whirlwind | local supervisor unavailable; decisions remain saved and unchanged")
+	if !d.hasCommandHandler("Whirlwind | read-only; no decision was sent to the supervisor") {
 		return
 	}
 	if strings.HasPrefix(request.ResourceID, "idea_") {

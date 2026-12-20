@@ -8,6 +8,7 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
+	"whirlwind/internal/workflow"
 )
 
 type configurationChanges struct {
@@ -21,7 +22,8 @@ type configurationChanges struct {
 
 func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]store.Change, error) {
 	c := &configurationChanges{source: s, ctx: ctx, values: []store.Change{}}
-	if err := c.providerValues(doc); err != nil {
+	queues := doc.agentQueues()
+	if err := c.providerValues(doc.Providers, queues); err != nil {
 		return nil, err
 	}
 	policies := doc.approvedPolicies()
@@ -34,7 +36,7 @@ func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]stor
 	if err := c.projectPolicyValues(policies); err != nil {
 		return nil, err
 	}
-	if err := c.removals(doc); err != nil {
+	if err := c.removals(doc.Providers, queues); err != nil {
 		return nil, err
 	}
 	return c.values, nil
@@ -43,7 +45,7 @@ func (s *Source) configurationChanges(ctx context.Context, doc Document) ([]stor
 func (c *configurationChanges) settingsValues(doc Document) error {
 	workers := doc.Workers
 	workers.ProjectCodingSkills = c.projectCodingSkills
-	if err := c.appendValue("settings", "global", workers); err != nil {
+	if err := c.workerSettings(workers); err != nil {
 		return err
 	}
 	state := model.WorkflowConfig{ActiveMode: model.EffectiveMode(c.source.activeMode), ConfiguredMode: model.EffectiveMode(doc.Mode), RestartRequired: model.EffectiveMode(c.source.activeMode) != model.EffectiveMode(doc.Mode), Integrations: doc.Integrations, AgentHooks: doc.AgentHooks}
@@ -53,14 +55,40 @@ func (c *configurationChanges) settingsValues(doc Document) error {
 	return nil
 }
 
-func (c *configurationChanges) providerValues(doc Document) error {
-	for _, p := range doc.Providers {
-		if err := c.provider(p); err != nil {
+func (c *configurationChanges) workerSettings(workers workflow.Settings) error {
+	const kind, id = "settings", "global"
+	record, err := c.source.store.Get(c.ctx, kind, id)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if err == nil && equalValue(record.Data, workers) {
+		return nil
+	}
+	previous := workflow.DefaultSettings()
+	if err == nil {
+		if err := json.Unmarshal(record.Data, &previous); err != nil {
 			return err
 		}
 	}
-	for role, chain := range doc.Agents {
-		if err := c.appendValue("agents", role, model.AgentConfig{Role: role, Chain: chain}); err != nil {
+	c.values = append(c.values, store.Change{Kind: kind, ID: id, Value: workers, Expected: record.Version})
+	if previous.Stopped != workers.Stopped {
+		activity, _, err := workflow.RunnerActivityChanges(c.ctx, c.source.store, workers.Stopped)
+		if err != nil {
+			return err
+		}
+		c.values = append(c.values, activity...)
+	}
+	return nil
+}
+
+func (c *configurationChanges) providerValues(providers []Provider, queues map[string]model.AgentConfig) error {
+	for _, p := range providers {
+		if err := c.provider(p.withProfileDefaults()); err != nil {
+			return err
+		}
+	}
+	for role, queue := range queues {
+		if err := c.appendValue("agents", role, queue); err != nil {
 			return err
 		}
 	}
@@ -111,10 +139,10 @@ func (c *configurationChanges) provider(p Provider) error {
 	return c.appendValue("providers", p.ID, value)
 }
 
-func (c *configurationChanges) removals(doc Document) error {
+func (c *configurationChanges) removals(providers []Provider, queues map[string]model.AgentConfig) error {
 	desired := map[string]bool{}
-	for _, p := range doc.Providers {
-		desired[p.ID] = true
+	for _, p := range providers {
+		desired[p.withProfileDefaults().ID] = true
 	}
 	for _, kind := range []string{"providers", "agents"} {
 		records, err := c.source.store.List(c.ctx, kind)
@@ -124,7 +152,7 @@ func (c *configurationChanges) removals(doc Document) error {
 		for _, record := range records {
 			keep := desired[record.ID]
 			if kind == "agents" {
-				_, keep = doc.Agents[record.ID]
+				_, keep = queues[record.ID]
 			}
 			if !keep {
 				c.values = append(c.values, store.Change{Kind: kind, ID: record.ID, Value: store.ConfigurationRemoval{}, Expected: record.Version})

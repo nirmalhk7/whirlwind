@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -179,7 +180,7 @@ def initial_session(session, data):
     start = send(session, DOWN + ENTER)
     see(session, b"Run logs", start, raw=True)
     see(session, b"run=cancel-attempt", start, raw=True)
-    step(session, ESCAPE, b"returned from run logs")
+    close_modal(session)
     send(session, b"\t")
     checked_wait(
         session,
@@ -262,7 +263,7 @@ def initial_session(session, data):
         session, 1, b"State: plan_approval", expected_title=b"Verify revised fixture output"
     )
     open_plan_review(session, b"Verify revised fixture output")
-    decision(session, data, "plan.review", 1, b"\t" + ENTER)
+    decision(session, data, "plan.review", 1, approve_button_click(session))
     checked_wait(
         session,
         lambda: find_inbox_row(session, "Verify revised fixture output", "approved") is not None,
@@ -346,7 +347,7 @@ def fixture_environment(data):
         "VIMINIT": "set nocompatible",
         "WHIRLWIND_DATA_DIR": str(data),
     }
-    for name in ("GOCACHE", "GOMODCACHE", "GOFLAGS"):
+    for name in ("GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS"):
         if name in os.environ:
             env[name] = os.environ[name]
     if shutil.which("vim") is None:
@@ -394,12 +395,54 @@ def mouse_button(column, row, button=0):
     return f"\x1b[<{button};{column};{row}M\x1b[<{button};{column};{row}m".encode("ascii")
 
 
+def approve_button_click(session):
+    def button():
+        for row, line in enumerate(session.screen_text().splitlines(), 1):
+            if "Request changes" in line and (match := re.search(r"\bApprove\b", line)):
+                return match.start() + 1, row
+        return None
+
+    checked_wait(session, button, "Approve and Request changes buttons on the same row")
+    return mouse_button(*button())
+
+
 def click_text(session, marker, button=0):
     see(session, marker.encode("ascii"))
     for row, line in enumerate(session.screen_text().splitlines(), 1):
         if marker in line:
             send(session, mouse_button(line.index(marker) + 1, row, button))
             return
+
+
+def hover_text(session, marker):
+    see(session, marker.encode("ascii"))
+    for row, line in enumerate(session.screen_text().splitlines(), 1):
+        if marker in line:
+            column = line.index(marker) + 1
+            send(session, f"\x1b[<35;{column};{row}M".encode("ascii"))
+            return
+
+
+def mouse_inspection_session(session):
+    see(session, b"Projects")
+    click_text(session, "[Menu]")
+    see(session, b"Projects actions")
+    hover_text(session, "Keyboard and mouse help")
+    step(session, ENTER, b"Keyboard instructions")
+    click_text(session, "[Close]")
+    see(session, b"Projects")
+    hover_text(session, "Agents")
+    click_text(session, "[Menu]")
+    see(session, b"Agents actions")
+    click_text(session, "Open agent queues")
+    see(session, b"Agent queues and connections")
+    click_text(session, "[Close]")
+    see(session, b"Projects")
+    quit_session(session)
+    print(
+        "PASS: SGR pointer hover selected a dormant action without clicking it, "
+        "and mouse navigation closed both dialogs."
+    )
 
 
 def hover_settings(enabled=None):
@@ -531,12 +574,70 @@ def mouse_session(session, settings):
     raise AssertionError("mouse quit left the dashboard running")
 
 
+def live_database_session(session, data):
+    see(session, b"read-only database inspection")
+    click_text(session, "Inspect plan in review")
+    see(session, b"State: review")
+    with sqlite3.connect(data / "index.db") as db:
+        updated = db.execute(
+            "UPDATE resources SET data=json_set(data,'$.stage','repair',"
+            "'$.error','Saved repair blocker'), version=version+1 "
+            "WHERE kind='execution_plans' AND id='reviewing-plan' AND version=1"
+        )
+        if updated.rowcount != 1:
+            raise AssertionError("SQLite did not commit exactly one expected fixture row")
+    see(session, b"State: repair")
+    see(session, b"Saved repair blocker")
+    close_modal(session)
+    see(session, b"read-only database inspection")
+    quit_session(session)
+    print("PASS: an open read-only dashboard rendered the next committed plan revision")
+
+
+def runs_session(session):
+    see(session, b"RunFixtureReview")
+    if "fixture-complete-run" in session.screen_text():
+        raise AssertionError("compact Runs displayed completed history")
+    before_click = len(session.output)
+    click_text(session, "RunFixtureReview")
+    seen = see(session, b"FAILED-RUN-LOG-MARKER", before_click, raw=True)
+    if b"COMPLETED-RUN-LOG-MARKER" in session.output[before_click:seen]:
+        raise AssertionError("clicked failed run showed another run's log")
+    close_modal(session)
+
+    step(session, b"R", b"All runs (2)")
+    see(session, b"RunFixtureFinalizer")
+    before_click = len(session.output)
+    click_text(session, "fixture-complete-run")
+    seen = see(session, b"COMPLETED-RUN-LOG-MARKER", before_click, raw=True)
+    if b"FAILED-RUN-LOG-MARKER" in session.output[before_click:seen]:
+        raise AssertionError("clicked completed run showed another run's log")
+    step(session, ESCAPE, b"All runs (2)")
+    close_modal(session)
+    quit_session(session)
+    print(
+        "PASS: shipped dashboard mouse clicks opened the matching saved logs; "
+        "Shift+R and Esc navigated the full history."
+    )
+
+
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
-    modes = {"marquee": marquee_session, "checkout": checkout_session}
+    modes = {
+        "runs": runs_session,
+        "marquee": marquee_session,
+        "checkout": checkout_session,
+        "live-database": lambda session: live_database_session(session, data),
+        "mouse-inspection": mouse_inspection_session,
+    }
     if len(sys.argv) == 3 and sys.argv[2] in modes:
-        session = PTYSession(env, columns=TERMINAL_COLUMNS)
+        if sys.argv[2] == "mouse-inspection":
+            settings = data / "mouse-settings.yaml"
+            settings.write_text(hover_settings(True), encoding="utf-8")
+            env["WHIRLWIND_SETTINGS_FILE"] = str(settings)
+        rows, columns = (24, 80) if sys.argv[2] == "mouse-inspection" else (32, TERMINAL_COLUMNS)
+        session = PTYSession(env, rows=rows, columns=columns)
         try:
             modes[sys.argv[2]](session)
         finally:

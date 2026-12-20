@@ -148,7 +148,22 @@ def main():
             env,
             "./cmd/whirlwind",
             "5m",
-            ("SeededHumanWorkflowThroughPTY", "RoleQueueHTTPThroughLauncher"),
+            (
+                "SeededHumanWorkflowThroughPTY",
+                "RoleQueueHTTPThroughLauncher",
+                "DashboardReadsCommittedSQLiteChangesWhileOpenThroughPTY",
+                "ReadOnlyDashboardMouseThroughPTY",
+                "AllRunsAndClickLogsThroughOfflinePTY",
+            ),
+        )
+        run_go_tests(
+            env,
+            "./cmd/whirlwind-dashboard",
+            "2m",
+            (
+                "DashboardDropsPartialSocketReadThenRejoinsSupervisor",
+                "DashboardReadsOversizedSupervisorRecordReadOnlyThenRejoins",
+            ),
         )
         if sys.platform.startswith("linux"):
             run(

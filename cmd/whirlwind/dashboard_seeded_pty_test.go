@@ -116,6 +116,20 @@ func assertTerminalQueueCommands(t *testing.T, s *store.Store, data string) {
 	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureDraftPlan, 3)
 }
 
+func TestReadOnlyDashboardMouseThroughPTY(t *testing.T) {
+	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
+		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for PTY acceptance")
+	}
+	python, err := exec.LookPath("python3")
+	mustSeedTerminal(t, err)
+	cmd := exec.CommandContext(t.Context(), python, "../../scripts/dashboard-seeded-pty.py", t.TempDir(), "mouse-inspection")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("read-only mouse PTY failed: %v\n%s", err, output)
+	}
+	t.Logf("%s", output)
+}
+
 func TestInboxMarqueeThroughPTY(t *testing.T) {
 	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
 		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for seeded PTY acceptance")
@@ -160,6 +174,32 @@ func TestCompletedInboxCheckoutThroughPTY(t *testing.T) {
 	output, err := exec.Command(python, "../../scripts/dashboard-seeded-pty.py", data, "checkout").CombinedOutput()
 	if err != nil {
 		t.Fatalf("completed Inbox terminal failed: %v\n%s", err, output)
+	}
+	t.Logf("%s", output)
+}
+
+func TestAllRunsAndClickLogsThroughOfflinePTY(t *testing.T) {
+	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
+		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for seeded PTY acceptance")
+	}
+	data := t.TempDir()
+	s := openSeededTerminalStore(t, data)
+	for _, run := range []struct{ id, provider, role, status, evidence string }{
+		{"fixture-failed-run", "RunFixtureReview", "review", "failed", "FAILED-RUN-LOG-MARKER"},
+		{"fixture-complete-run", "RunFixtureFinalizer", "finalizer", "complete", "COMPLETED-RUN-LOG-MARKER"},
+	} {
+		mustSeedTerminal(t, s.Put(t.Context(), "sessions", run.id, model.Attempt{
+			AttemptID: run.id, Provider: run.provider, Role: run.role, Status: run.status,
+			Finished: true, StartedAt: terminalFixtureRunStart,
+		}, 0))
+		_, err := s.Capture(t.Context(), run.id, "output", "text/plain", []byte(run.evidence), 256, false)
+		mustSeedTerminal(t, err)
+	}
+	python, err := exec.LookPath("python3")
+	mustSeedTerminal(t, err)
+	output, err := exec.Command(python, "../../scripts/dashboard-seeded-pty.py", data, "runs").CombinedOutput()
+	if err != nil {
+		t.Fatalf("offline run history terminal failed: %v\n%s", err, output)
 	}
 	t.Logf("%s", output)
 }

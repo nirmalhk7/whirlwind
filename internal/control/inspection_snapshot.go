@@ -36,7 +36,7 @@ func (d SupervisorDispatcher) snapshot(ctx context.Context, request Request) (Sn
 	return snapshot, nil
 }
 
-// Snapshot exposes a read-only, paginated snapshot suitable for offline dashboard inspection.
+// Snapshot reads local SQLite rows in batches without imposing the socket frame limit.
 func (d SupervisorDispatcher) Snapshot(ctx context.Context, limit int) (Snapshot, error) {
 	if limit < 1 || limit > 100 {
 		return nil, errors.New("snapshot limit must be between 1 and 100")
@@ -67,7 +67,7 @@ func (d SupervisorDispatcher) allRecords(ctx context.Context, kind string, limit
 	var records []model.Record
 	var cursor int64
 	for {
-		page, err := d.records(ctx, Request{ResourceID: kind, EventCursor: cursor, Limit: limit})
+		page, err := d.readRecords(ctx, Request{ResourceID: kind, EventCursor: cursor, Limit: limit}, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +86,7 @@ func (d SupervisorDispatcher) allEvents(ctx context.Context, limit int) ([]model
 	var events []model.Event
 	var cursor int64
 	for {
-		page, err := d.events(ctx, Request{EventCursor: cursor, Limit: limit})
+		page, err := d.readEvents(ctx, Request{EventCursor: cursor, Limit: limit}, 0)
 		if err != nil {
 			return nil, err
 		}

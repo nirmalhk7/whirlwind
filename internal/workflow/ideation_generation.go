@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
@@ -163,32 +164,32 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 			}
 			return accepted, err
 		}
-		directions, nextRejection, done, err := e.runDirectionRepairAttempt(ctx, request, rejected)
+		candidates, nextRejection, done, err := e.runDirectionRepairAttempt(ctx, request, rejected)
 		if errors.Is(err, errIdeationHistoryBudget) && repeated {
 			break
 		}
 		if err != nil {
 			return accepted, err
 		}
-		published, err := e.publishDirectionCandidates(ctx, request, directions)
+		batch, err := e.screenAndPublishDirections(ctx, request, candidates, nextRejection, done)
 		if errors.Is(err, store.ErrIdeationDraftLimit) {
-			return published, err
+			return batch.directions, err
 		}
 		if err != nil {
 			return accepted, err
 		}
-		if len(published) < len(directions) {
+		if batch.duplicate {
 			repeated = true
-			done = false
-			nextRejection = errors.New("an exact fingerprint matched earlier project history")
+			batch.done = false
+			batch.rejection = errors.New("an exact fingerprint matched earlier project history")
 		}
-		if len(published) >= len(accepted) {
-			accepted = published
+		if len(batch.directions) >= len(accepted) {
+			accepted = batch.directions
 		}
-		if done {
+		if batch.done {
 			return accepted, nil
 		}
-		rejected = nextRejection
+		rejected = batch.rejection
 	}
 	if errors.Is(rejected, ErrMalformedRoleOutput) {
 		return accepted, rejected
@@ -197,6 +198,59 @@ func (e *Engine) repairDirections(ctx context.Context, request directionGenerati
 		return nil, fmt.Errorf("%w: no worthwhile new direction for categories: %s", errIncompleteIdeation, strings.Join(missingDirectionCategories(nil), ", "))
 	}
 	return accepted, nil
+}
+
+type directionPublication struct {
+	directions []model.Direction
+	rejection  error
+	done       bool
+	duplicate  bool
+}
+
+func (e *Engine) screenAndPublishDirections(ctx context.Context, request directionGenerationRequest, candidates []model.Direction, rejected error, done bool) (directionPublication, error) {
+	// Model calls can overlap. Keep the history read, local similarity receipt,
+	// and publication under one project fence so a new draft cannot slip between them.
+	ctx, release, err := e.claimIdeaPublication(ctx, request.project.ID)
+	if err != nil {
+		return directionPublication{}, err
+	}
+	defer release()
+	directions := request.accepted
+	if len(candidates) > 0 || (!done && rejected == nil) {
+		var validated bool
+		directions, rejected, validated, err = e.validateDirectionAttempt(ctx, request, candidates)
+		if err != nil {
+			return directionPublication{}, err
+		}
+		done = done || validated
+	}
+	published, err := e.publishDirectionCandidates(ctx, request, directions)
+	return directionPublication{directions: published, rejection: rejected, done: done, duplicate: len(published) < len(directions)}, err
+}
+
+func (e *Engine) claimIdeaPublication(ctx context.Context, project string) (context.Context, func(), error) {
+	key := "generation:" + project
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
+		if err == nil {
+			fenced, cancel := context.WithCancel(store.WithLeaseFence(ctx, key, lease))
+			e.renewLease(fenced, cancel, key, lease.Fence, nil)
+			return fenced, func() {
+				cancel()
+				_ = e.Store.Release(context.Background(), key, e.owner, lease.Fence)
+			}, nil
+		}
+		if !errors.Is(err, store.ErrLeased) {
+			return ctx, nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx, nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 func (e *Engine) reserveRepairCandidates(ctx context.Context, request *directionGenerationRequest) error {
@@ -254,7 +308,7 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	}
 	durable := operationID(ctx) != ""
 	if durable && len(pending) == 0 {
-		return e.validateDirectionAttempt(ctx, request, recovered)
+		return recovered, nil, false, nil
 	}
 	if budget := historyBudgetFrom(ctx); budget != nil {
 		if err := budget.consume(request.snapshot.HistoryContextBytes + request.snapshot.PlanContextBytes); err != nil {
@@ -281,9 +335,9 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	out, err := run.execute(ctx)
 	if errors.Is(err, ErrMalformedRoleOutput) && !terminalPersistenceFailure(err) {
 		if len(recovered) > 0 {
-			return e.validateDirectionAttempt(ctx, request, recovered)
+			return recovered, nil, false, nil
 		}
-		return request.accepted, err, false, nil
+		return nil, err, false, nil
 	}
 	if err != nil {
 		return nil, nil, false, err
@@ -291,16 +345,12 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 	directions, err := decodeGeneratedIdeas(out.Text)
 	if err != nil {
 		if len(recovered) > 0 {
-			return e.validateDirectionAttempt(ctx, request, recovered)
+			return recovered, nil, false, nil
 		}
 		return nil, err, false, nil
 	}
 	if len(directions) == 0 {
-		if len(recovered) == 0 {
-			return request.accepted, nil, true, nil
-		}
-		accepted, _, _, err := e.validateDirectionAttempt(ctx, request, recovered)
-		return accepted, nil, true, err
+		return recovered, nil, true, nil
 	}
 	if durable {
 		directions = reservedDirectionsOnly(directions, pending)
@@ -312,7 +362,7 @@ func (e *Engine) generateDirectionAttempt(ctx context.Context, request direction
 			return nil, nil, false, err
 		}
 	}
-	return e.validateDirectionAttempt(ctx, request, append(recovered, directions...))
+	return append(recovered, directions...), nil, false, nil
 }
 
 func (e *Engine) loadReservedDirectionCandidates(ctx context.Context, candidateIDs map[string]string) ([]model.Direction, map[string]string, error) {

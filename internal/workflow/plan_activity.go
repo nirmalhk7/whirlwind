@@ -9,6 +9,31 @@ import (
 )
 
 func (e *Engine) SetPlanPaused(ctx context.Context, id string, expected int, paused bool) error {
+	if err := e.updatePlanActivity(ctx, id, expected, func(plan *model.ExecutionPlan) error {
+		return setPlanPauseState(plan, paused)
+	}); err != nil {
+		return err
+	}
+	if paused {
+		store.AfterCommit(ctx, func() { e.Stop(id) })
+	}
+	return nil
+}
+
+// RetryFailedPlanStage repeats an approved stage without granting the issue override of explicit Resume.
+func (e *Engine) RetryFailedPlanStage(ctx context.Context, id string, expected int) error {
+	return e.updatePlanActivity(ctx, id, expected, func(plan *model.ExecutionPlan) error {
+		if !plan.CanRetryFailedStage() {
+			return errors.New("no retryable failed stage on this approved plan")
+		}
+		if plan.Issue.Number > 0 && !plan.Issue.Eligible() && !plan.EligibilityOverride {
+			return errors.New("issue is not eligible; retry cannot grant an eligibility override")
+		}
+		return resumePlanStateWithAuthority(plan, false)
+	})
+}
+
+func (e *Engine) updatePlanActivity(ctx context.Context, id string, expected int, transition func(*model.ExecutionPlan) error) error {
 	plan, record, err := loadStepInput(ctx, e.Store, id)
 	if err != nil {
 		return err
@@ -16,16 +41,10 @@ func (e *Engine) SetPlanPaused(ctx context.Context, id string, expected int, pau
 	if record.Version != expected || plan.Cancelled() {
 		return store.ErrConflict
 	}
-	if err := setPlanPauseState(&plan, paused); err != nil {
+	if err := transition(&plan); err != nil {
 		return err
 	}
-	if err := e.Store.Put(ctx, "execution_plans", id, plan, record.Version); err != nil {
-		return err
-	}
-	if paused {
-		store.AfterCommit(ctx, func() { e.Stop(id) })
-	}
-	return nil
+	return e.Store.Put(ctx, "execution_plans", id, plan, record.Version)
 }
 
 func resumedPlanStage(plan model.ExecutionPlan) string {
@@ -65,6 +84,10 @@ func pausePlanState(plan *model.ExecutionPlan) error {
 }
 
 func resumePlanState(plan *model.ExecutionPlan) error {
+	return resumePlanStateWithAuthority(plan, true)
+}
+
+func resumePlanStateWithAuthority(plan *model.ExecutionPlan, grantOverride bool) error {
 	if (plan.Stage != "paused" && plan.Stage != "error") || !plan.HasSelection() || plan.PR != "" {
 		return store.ErrConflict
 	}
@@ -82,7 +105,9 @@ func resumePlanState(plan *model.ExecutionPlan) error {
 		}
 	}
 	plan.Error, plan.ResumeStage = "", ""
-	plan.EligibilityOverride = !plan.Issue.Eligible()
+	if grantOverride {
+		plan.EligibilityOverride = !plan.Issue.Eligible()
+	}
 	plan.UnchangedFailures, plan.Recoveries, plan.HostCheckFailures = 0, 0, 0
 	if err := restoreQuotaWait(plan); err != nil {
 		return err

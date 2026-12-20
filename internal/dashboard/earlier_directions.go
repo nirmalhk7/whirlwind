@@ -105,7 +105,7 @@ func earlierDirectionActionable(direction model.Direction) bool {
 func (d *Dashboard) showDirectionRationale(direction model.Direction) {
 	view := tview.NewTextView().SetScrollable(true).SetText(directionRationale(direction))
 	if d.hasCurrentDirection(direction.ID) {
-		view.SetBorder(true).SetTitle(" Direction rationale · Esc returns to Inbox · a choose direction / prepare plan ")
+		view.SetBorder(true).SetTitleAlign(tview.AlignLeft).SetTitle(" Direction rationale · a choose direction · Esc close ")
 		d.directionChoiceFromRationale = true
 	} else {
 		view.SetBorder(true).SetTitle(" Earlier direction rationale · Esc returns to history ")

@@ -149,7 +149,11 @@ func TestRunClickOrEnterShowsOnlyThatRunsFullSavedLogs(t *testing.T) {
 					return
 				}
 				x, y, _, _ := d.runs.GetInnerRect()
-				d.runs.MouseHandler()(tview.MouseLeftClick, tcell.NewEventMouse(x, y+2+line, tcell.Button1, tcell.ModNone), func(p tview.Primitive) { d.SetFocus(p) })
+				event := tcell.NewEventMouse(x, y+2+line, tcell.Button1, tcell.ModNone)
+				event, action := d.captureDashboardMouse(event, tview.MouseLeftClick)
+				if event != nil {
+					d.root.MouseHandler()(action, event, func(p tview.Primitive) { d.SetFocus(p) })
+				}
 			})
 			body, err := os.ReadFile(capture)
 			if err != nil {

@@ -27,6 +27,9 @@ func (d *Dashboard) input(event *tcell.EventKey) *tcell.EventKey {
 }
 
 func (d *Dashboard) modalInput(event *tcell.EventKey) *tcell.EventKey {
+	if event.Rune() == 'r' && d.modal == d.detail && d.taskView && d.retryFailedStage() {
+		return nil
+	}
 	if event.Rune() == 'v' && d.modal == d.detail && d.taskView && d.openTaskContent() {
 		return nil
 	}
@@ -114,6 +117,8 @@ func (d *Dashboard) handleGlobalPanelAction(event *tcell.EventKey) bool {
 	switch event.Rune() {
 	case '?':
 		d.showKeyboardHelp()
+	case 'R':
+		d.showRunHistory()
 	case 'x':
 		d.toggleRunners()
 	case '!':
@@ -188,6 +193,16 @@ func (d *Dashboard) handleInboxPanelAction(event *tcell.EventKey) bool {
 }
 
 func (d *Dashboard) closeModal() {
+	if d.runHistory != nil {
+		if d.modal != d.runHistory {
+			d.modal = d.runHistory
+			d.SetRoot(d.runHistory, true).SetFocus(d.runs)
+			return
+		}
+		d.focus, d.runID = d.runHistory.returnFocus, d.runHistory.returnRunID
+		d.runHistory = nil
+		d.refreshRuns(false)
+	}
 	focused := d.focusedPanel()
 	if d.modal == d.directions {
 		d.directions.SetTitle(inboxTitle)
