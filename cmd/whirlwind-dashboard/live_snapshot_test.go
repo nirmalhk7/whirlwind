@@ -144,7 +144,7 @@ func assertSnapshotSource(t *testing.T, snapshot control.Snapshot, id, name stri
 func TestDashboardReadsOversizedSupervisorRecordReadOnlyThenRejoins(t *testing.T) {
 	data, db := openDashboardFixture(t)
 	ctx := t.Context()
-	const id = "large-verification"
+	const id = "large-active-plan"
 	output := strings.Repeat("saved output\n", 50_000)
 	server, err := control.Listen(control.SocketPath(data), control.SupervisorDispatcher{DB: db.DB})
 	if errors.Is(err, syscall.EPERM) {
@@ -155,7 +155,7 @@ func TestDashboardReadsOversizedSupervisorRecordReadOnlyThenRejoins(t *testing.T
 	}
 	t.Cleanup(func() { _ = server.Close() })
 	for i, want := range []string{output, output + "updated", "fits on the socket"} {
-		if err := db.Put(ctx, "verification", id, map[string]string{"output": want}, i); err != nil {
+		if err := db.Put(ctx, "execution_plans", id, map[string]string{"stage": "review", "error": want}, i); err != nil {
 			t.Fatal(err)
 		}
 		snapshot, err := loadSnapshot(ctx, data)
@@ -165,10 +165,10 @@ func TestDashboardReadsOversizedSupervisorRecordReadOnlyThenRejoins(t *testing.T
 		if status := string(snapshot["supervisor"][0].Data); status != fmt.Sprintf(`{"online":%t}`, i == 2) {
 			t.Fatalf("unexpected write authority at revision %d: %s", i+1, status)
 		}
-		records := snapshot["verification"]
+		records := snapshot["execution_plans"]
 		var got map[string]string
-		if len(records) != 1 || records[0].Version != i+1 || json.Unmarshal(records[0].Data, &got) != nil || got["output"] != want {
-			t.Fatalf("verification revision %d missing or altered", i+1)
+		if len(records) != 1 || records[0].Version != i+1 || json.Unmarshal(records[0].Data, &got) != nil || got["error"] != want {
+			t.Fatalf("active plan revision %d missing or altered", i+1)
 		}
 	}
 }
@@ -184,5 +184,31 @@ func TestSupervisorOversizedRecordHasDedicatedError(t *testing.T) {
 	})
 	if !errors.Is(err, control.ErrInspectionRecordTooLarge) {
 		t.Fatalf("oversized inspection did not return the dedicated error: %v", err)
+	}
+}
+
+func TestOversizedHistoryDoesNotAdmitActivePlanFallback(t *testing.T) {
+	data, db := openDashboardFixture(t)
+	ctx := t.Context()
+	const id = "large-plan"
+	output := strings.Repeat("saved output\n", 50_000)
+	snapshot := control.Snapshot{}
+	if err := db.Put(ctx, "execution_plans", id, map[string]string{"stage": "review", "error": output}, 0); err != nil {
+		t.Fatal(err)
+	}
+	err := readOversizedHistory(ctx, data, snapshot, "execution_plans")
+	if !errors.Is(err, control.ErrInspectionRecordTooLarge) || len(snapshot["execution_plans"]) != 0 {
+		t.Fatalf("oversized active plan was accepted as history: %v", err)
+	}
+	if err := db.Put(ctx, "execution_plans", id, map[string]string{"stage": "complete", "error": output}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := readOversizedHistory(ctx, data, snapshot, "execution_plans"); err != nil {
+		t.Fatal(err)
+	}
+	records := snapshot["execution_plans"]
+	var got map[string]string
+	if len(records) != 1 || records[0].Version != 2 || json.Unmarshal(records[0].Data, &got) != nil || got["error"] != output {
+		t.Fatal("oversized completed history was lost or altered")
 	}
 }

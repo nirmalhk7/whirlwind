@@ -101,7 +101,7 @@ func readInspectionPage(rows *sql.Rows, page *RecordPage, limit, maxBytes int) e
 			if err != nil {
 				return err
 			}
-			if len(page.Records) == 0 && rowBytes+inspectionPageHeadroom > maxBytes {
+			if len(page.Records) == 0 && pageBytes+rowBytes+inspectionPageHeadroom > maxBytes {
 				return ErrInspectionRecordTooLarge
 			}
 			if pageBytes+rowBytes > maxBytes-inspectionPageHeadroom {
@@ -122,6 +122,12 @@ func scanInspectionRecord(rows *sql.Rows) (model.Record, error) {
 	err := rows.Scan(&record.CreatedOrder, &record.ID, &record.Version, &data, &record.UpdatedAt)
 	record.Data = data
 	return record, err
+}
+
+// ExceedsInspectionPage reports whether a single unscoped row cannot be served over IPC.
+func ExceedsInspectionPage(record model.Record) (bool, error) {
+	size, err := inspectionRecordSize(record)
+	return size+initialInspectionPageSize+inspectionPageHeadroom > maxInspectionPageBytes, err
 }
 
 func inspectionRecordSize(record model.Record) (int, error) {

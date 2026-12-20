@@ -354,8 +354,8 @@ func TestDashboardLoadsRunsWithOversizedVerificationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs, checks := snapshot["sessions"], snapshot["verification"]
-	if supervisorOnline(snapshot) || len(runs) != 1 || runs[0].ID != "active-run" {
-		t.Fatal("oversized verification history hid the saved run or left the snapshot writable")
+	if !supervisorOnline(snapshot) || len(runs) != 1 || runs[0].ID != "active-run" {
+		t.Fatal("oversized verification history hid the active run or disconnected the dashboard")
 	}
 	if len(checks) != 2 || checks[0].ID != "large-check" || checks[1].ID != "later-check" {
 		t.Fatal("dashboard omitted verification history")
@@ -381,8 +381,8 @@ func TestDashboardLoadsCompletedPlanWithOversizedDeliveryDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := snapshot["execution_plans"]
-	if supervisorOnline(snapshot) || len(rows) != 1 {
-		t.Fatalf("dashboard did not load the completed plan read-only: %d plans", len(rows))
+	if !supervisorOnline(snapshot) || len(rows) != 1 {
+		t.Fatalf("dashboard did not load the completed plan over an online session: %d plans", len(rows))
 	}
 	delivered, err := store.Decode[model.ExecutionPlan](rows[0])
 	if err != nil || delivered.Delivery == nil || delivered.Delivery.Branch != plan.Delivery.Branch || delivered.Delivery.Diff != plan.Delivery.Diff {

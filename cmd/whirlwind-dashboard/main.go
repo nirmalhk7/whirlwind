@@ -113,7 +113,7 @@ func loadSnapshot(ctx context.Context, data string) (snapshot control.Snapshot, 
 }
 
 func loadSupervisorSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, bool, error) {
-	snapshot, callErr := loadOnlineSnapshot(ctx, client)
+	snapshot, callErr := loadOnlineSnapshot(ctx, data, client)
 	if callErr != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -162,10 +162,10 @@ func loadReadOnlySnapshot(ctx context.Context, data string) (control.Snapshot, e
 	return markSupervisor(snapshot, false), nil
 }
 
-func loadOnlineSnapshot(ctx context.Context, client *control.Client) (control.Snapshot, error) {
+func loadOnlineSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, error) {
 	snapshot := control.Snapshot{}
 	for _, kind := range []string{"projects", "execution_plans", "ideas", "operations", "directions", "sessions", "questions", "permissions", "verification", "reviews", "inbox", "plan_versions", "agents", "providers", "project_status", "settings"} {
-		if err := completeOnlineRecords(ctx, client, snapshot, kind); err != nil {
+		if err := completeOnlineRecords(ctx, data, client, snapshot, kind); err != nil {
 			return nil, fmt.Errorf("inspect %s: %w", kind, err)
 		}
 	}
