@@ -25,7 +25,8 @@ Plan:
 {{.VerificationFailure}}
 {{if .EvidenceReplay}}The candidate is already committed at HEAD. Keep all its tests unchanged and record red and green in this attempt. From the clean candidate, temporarily write the listed non-test files from git show {{.Base}}:<path> and call run_check with the approved regression test ID. After the check, restore each from git show HEAD:<path> and rerun that same check. Use HEAD to recover the originals without creating backup files, which would change the checked snapshot. Confirm red and green from the current runs. Leave the Git index and refs to Whirlwind. The supervisor separately reruns the other required checks.
 {{end}}
-{{end}}Findings:
+{{end}}For a blocker with a regression reference, reproduce its named test against the original reviewed buggy production (regression_origin) before changing it. Keep the named test identical from failing check to passing check. Run the exact committed check ID through run_check both times.
+Findings:
 {{.Findings}}
 Handoff:
 {{.Handoff}}

@@ -50,6 +50,33 @@ func (s *Store) SaveProjectRoleMemory(ctx context.Context, project, role string,
 	})
 }
 
+// ClearProjectRoleMemory clears manual and learned hints together. Historical
+// reviews stay intact, but no longer seed a later Coder attempt.
+func (s *Store) ClearProjectRoleMemory(ctx context.Context, project, role string, version int, preconditions ...Change) error {
+	return s.Transaction(ctx, func(tx *sql.Tx) error {
+		if err := assertMemoryPreconditions(ctx, tx, preconditions); err != nil {
+			return err
+		}
+		if version != 0 {
+			if err := writeProjectRoleMemory(ctx, tx, project, role, ProjectRoleMemory{Version: version, Lessons: []model.RoleLesson{}}); err != nil {
+				return err
+			}
+			if err := writeProjectRoleMemoryCandidates(ctx, tx, project, role, nil); err != nil {
+				return err
+			}
+		}
+		if role == "code" {
+			return deleteReviewRegressionLessons(ctx, tx, project)
+		}
+		return nil
+	})
+}
+
+func deleteReviewRegressionLessons(ctx context.Context, tx *sql.Tx, project string) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM resources WHERE kind='review_regression_lessons' AND id >= ? AND id < ?", project+":", project+";")
+	return err
+}
+
 func writeProjectRoleMemoryCandidates(ctx context.Context, tx *sql.Tx, project, role string, candidates []model.RoleLessonCandidate) error {
 	if len(candidates) == 0 {
 		_, err := tx.ExecContext(ctx, "DELETE FROM project_role_memory_candidates WHERE project_id=? AND role=?", project, role)
@@ -93,4 +120,11 @@ func writeProjectRoleMemory(ctx context.Context, tx *sql.Tx, project, role strin
 		return err
 	}
 	return requireOneRow(result)
+}
+
+// ListReviewRegressionLessons bounds recall to this project's newest records.
+func (s *Store) ListReviewRegressionLessons(ctx context.Context, project string) ([]model.Record, error) {
+	return s.listRecords(ctx, `SELECT rowid,id,version,data,updated_at FROM resources
+WHERE kind='review_regression_lessons' AND id >= ? AND id < ?
+ORDER BY updated_at DESC,id DESC LIMIT 64`, project+":", project+";")
 }

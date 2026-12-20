@@ -11,12 +11,13 @@ import (
 
 type taskStep struct {
 	*Engine
-	ctx            context.Context
-	project        model.Project
-	task           model.ExecutionPlan
-	record         model.Record
-	pending        []store.Change
-	reviewAttempts []string
+	ctx                 context.Context
+	project             model.Project
+	task                model.ExecutionPlan
+	record              model.Record
+	pending             []store.Change
+	reviewAttempts      []string
+	verifiedRegressions []reviewRegressionLesson
 }
 
 // Step owns one task lease and delegates its transition to a focused stage handler.

@@ -1,0 +1,213 @@
+package workflow
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	ctxengine "whirlwind/internal/context"
+	"whirlwind/internal/model"
+	"whirlwind/internal/provider"
+	"whirlwind/internal/store"
+	"whirlwind/internal/verification"
+)
+
+func TestNamedRegressionRejectsUnrelatedFailureAndSkip(t *testing.T) {
+	ref := model.FindingRegression{Package: "example.org/workout", Test: "TestRetryLogsOnce"}
+	line := func(action, name string) string {
+		return `{"Action":"` + action + `","Package":"example.org/workout","Test":"` + name + `"}` + "\n"
+	}
+	red := line("run", ref.Test) + line("fail", ref.Test) + line("fail", "")
+	green := line("run", ref.Test) + line("pass", ref.Test) + line("pass", "")
+	for _, tc := range []struct {
+		body, action string
+		want         bool
+	}{
+		{red, "fail", true}, {green, "pass", true},
+		{line("run", "TestOther") + line("fail", "TestOther"), "fail", false},
+		{line("run", ref.Test) + line("skip", ref.Test), "pass", false},
+		{line("fail", ref.Test), "fail", false},
+		{red + line("run", "TestOther") + line("fail", "TestOther"), "fail", false},
+		{red + green, "fail", false},
+		{"unstructured error\n" + red, "fail", false},
+	} {
+		if got := namedRegressionResult([]byte(tc.body), ref, tc.action); got != tc.want {
+			t.Errorf("named result(%q, %s) = %v, want %v", tc.body, tc.action, got, tc.want)
+		}
+	}
+}
+
+func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *testing.T) {
+	ctx := t.Context()
+	e, task, repo := testEngine(t)
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	project.ManagedPolicy, project.Policy.ProjectMemory = true, true
+	check := model.Check{Name: "workout-go", Command: []string{"go", "test", "-json", "-count=1", "."}}
+	project.Policy.Checks = []model.Check{check}
+	write := func(name, contents string) {
+		requireWorkflowSuccess(t, os.WriteFile(filepath.Join(repo, name), []byte(contents), 0600))
+	}
+	commit := func(note string) string {
+		submissionGit(t, repo, "add", ".")
+		submissionGit(t, repo, "commit", "-m", note)
+		return submissionGit(t, repo, "rev-parse", "HEAD")
+	}
+	write("go.mod", "module example.org/workout\n\ngo 1.26\n")
+	write("counter.go", "package workout\nfunc Logs() int { return 2 }\n")
+	broken := commit("Broken retry")
+	f := model.Finding{ID: "workout-retry", File: "counter.go", Line: 2,
+		Message: "Retry logs the same set twice.", Blocking: true, Regression: &model.FindingRegression{
+			CheckID: check.Name, Package: "example.org/workout", Test: "TestRetryLogsOnce", TestFile: "counter_test.go",
+		}}
+	task.IdeaID, task.Worktree, task.Base, task.ReviewedCommit = "idea", repo, broken, broken
+	task.ChecksPassed, task.ReviewID = true, task.ID+":1:1"
+	task.LastAttemptID = "current-repair"
+	task.ImplementationAttempts = []string{"old-repair", task.LastAttemptID}
+	makeReview := func(id, head string, finding model.Finding) model.Review {
+		return model.Review{
+			Findings: []model.Finding{finding}, Adherence: &model.Adherence{Accepted: true, Score: 100, Total: 1, Passed: 1},
+			Provenance: &model.Provenance{ReviewID: id, Task: task.ID, PlanVersion: task.PlanVersion, Head: head, Base: task.Base, PolicyHash: project.PolicyHash},
+		}
+	}
+	prior := makeReview(task.ReviewID, broken, f)
+	initial := taskStep{Engine: e, ctx: ctx, project: project, task: task}
+	initial.task.ReviewID = ""
+	prior.Findings[0].RegressionOrigin = "invalid model supplied revision"
+	requireWorkflowSuccess(t, initial.checkReviewRegressions(&prior, broken))
+	if prior.Findings[0].RegressionOrigin != broken {
+		t.Fatal("the model chose the verified baseline")
+	}
+	prior.Summary = "long review narrative not necessary on retry"
+	prior.Requirements = []model.RequirementResult{{ID: "required-retry", Status: "unverified"}, {ID: "already-passed", Status: "pass"}}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", task.ReviewID, prior, 0))
+	step := taskStep{Engine: e, ctx: ctx, project: project, task: task}
+	focused := step.repairFindings("")
+	if !strings.Contains(focused, f.Regression.Test) || !strings.Contains(focused, "required-retry") ||
+		strings.Contains(focused, prior.Summary) || strings.Contains(focused, "already-passed") {
+		t.Fatalf("repair handoff omitted the witness or included unrelated history: %s", focused)
+	}
+	claim := f
+	claim.Resolved, claim.Blocking, claim.Regression = true, false, nil
+	write("counter_test.go", "package workout\nimport \"testing\"\nfunc TestRetryLogsOnce(t *testing.T) { if Logs() != 1 { t.Fatal(\"expected a single workout entry\") } }\n")
+	runCheck := func(want int) (tddCheck, []byte) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, check.Command[0], check.Command[1:]...)
+		cmd.Dir = repo
+		data, err := cmd.CombinedOutput()
+		if want == 0 && err != nil {
+			t.Fatalf("green fixture: %v: %s", err, data)
+		}
+		if want != 0 {
+			if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != want {
+				t.Fatalf("red fixture: %v: %s", err, data)
+			}
+		}
+		snap, prod, tests, files, err := codingSnapshotManifest(ctx, repo)
+		requireWorkflowSuccess(t, err)
+		raw := verification.Result{Name: check.Name, Command: check.Command, Passed: want == 0, ExitCode: &want}
+		if want != 0 {
+			raw.Error = "exit status 1"
+		}
+		entry := tddCheck{Task: task.ID, PlanVersion: task.PlanVersion, CheckID: check.Name,
+			Passed: want == 0, Phase: "green", Snapshot: snap, Production: prod, Tests: tests, Files: files, RawResult: &raw}
+		if want != 0 {
+			entry.Phase = "red"
+		}
+		return entry, data
+	}
+	red, redOutput := runCheck(1)
+	write("counter.go", "package workout\nfunc Logs() int { return 1 }\n")
+	green, greenOutput := runCheck(0)
+	fixed := commit("Fix retry and protect it")
+	persistCheck := func(attempt string, pair tddCheck, output []byte) {
+		t.Helper()
+		if _, err := e.Store.Get(ctx, "sessions", attempt); err == store.ErrNotFound {
+			requireWorkflowSuccess(t, e.Store.Put(ctx, "sessions", attempt, model.Attempt{AttemptID: attempt, ProjectID: task.ProjectID, Task: task.ID, Role: "code"}, 0))
+		}
+		var raw = *pair.RawResult
+		artifact, err := e.Store.Capture(ctx, attempt, "tdd_check:"+check.Name, "text/plain", output, store.MessagePayloadLimit, false)
+		requireWorkflowSuccess(t, err)
+		pair.AttemptID, pair.OutputArtifact, raw.OutputArtifact = attempt, artifact.ID, artifact.ID
+		pair.RawResult = &raw
+		requireWorkflowSuccess(t, e.Store.Put(ctx, "tdd_checks", store.ID(), pair, 0))
+	}
+	assertBlocked := func() {
+		t.Helper()
+		review := makeReview(task.ID+":1:2", fixed, claim)
+		requireWorkflowSuccess(t, step.checkReviewRegressions(&review, fixed))
+		if Accepted(review, true) || review.Findings[0].Resolved || !review.Findings[0].Blocking || review.Findings[0].Regression == nil {
+			t.Fatalf("unproven model closure dropped the blocker: %+v", review.Findings)
+		}
+	}
+	assertBlocked() // A Coder that omitted the check cannot satisfy a model resolution.
+	persistCheck("old-repair", red, redOutput)
+	persistCheck("old-repair", green, greenOutput)
+	assertBlocked() // The same check from another attempt cannot be borrowed.
+	persistCheck(task.LastAttemptID, red, redOutput)
+	assertBlocked()
+	persistCheck(task.LastAttemptID, green, greenOutput)
+	accepted := makeReview(task.ID+":1:2", fixed, claim)
+	requireWorkflowSuccess(t, step.checkReviewRegressions(&accepted, fixed))
+	if !Accepted(accepted, true) || !accepted.Findings[0].Resolved {
+		t.Fatalf("named test did not resolve the finding: %+v", accepted.Findings)
+	}
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", accepted.Provenance.ReviewID, accepted, 0))
+	requireWorkflowSuccess(t, step.rememberReviewRegressions(accepted))
+	requireWorkflowSuccess(t, e.Store.Write(ctx, step.pending, nil))
+
+	next := task
+	next.ID, next.Stage = "another-task", "coding"
+	next.Plan = &model.PlanSpecification{Units: []model.Unit{{ID: "retry", AllowedPaths: []string{"counter.go"}}}}
+	agent := agentRun{Engine: e, ctx: ctx, project: project, task: next,
+		input: provider.Input{Role: "code", UnitID: "retry", CWD: repo}, index: ctxengine.Index{Commit: fixed}}
+	if prompt := agent.reviewRegressionPrompt(); !strings.Contains(prompt, f.Regression.Test) ||
+		!strings.Contains(prompt, "Retry logs the same set twice") {
+		t.Fatalf("unrecalled proof: %q", prompt)
+	}
+	agent.project.ID = "different-project"
+	if got := agent.reviewRegressionPrompt(); got != "" {
+		t.Fatalf("cross-project recall: %q", got)
+	}
+	agent.project = project
+	requireWorkflowSuccess(t, e.Store.ClearProjectRoleMemory(ctx, project.ID, "review", 0))
+	if got := agent.reviewRegressionPrompt(); got == "" {
+		t.Fatal("clearing a different role erased the Coder lesson")
+	}
+	write("counter_test.go", "package workout\n")
+	agent.index.Commit = commit("Change the retained regression")
+	if got := agent.reviewRegressionPrompt(); got != "" {
+		t.Fatalf("stale witness recalled: %q", got)
+	}
+	agent.index.Commit = fixed
+	requireWorkflowSuccess(t, e.Store.ClearProjectRoleMemory(ctx, project.ID, "code", 0))
+	if got := agent.reviewRegressionPrompt(); got != "" {
+		t.Fatalf("cleared witness recalled: %q", got)
+	}
+}
+
+func TestRegressionWitnessRejectsChangedHelper(t *testing.T) {
+	const target = "counter.go"
+	pair := tddPair{
+		red:   tddCheck{Files: map[string]string{target: "old", "helper_test.go": "same"}},
+		green: tddCheck{Files: map[string]string{target: "fixed", "helper_test.go": "same"}},
+	}
+	if !isolatedRegressionChange(pair, target) {
+		t.Fatal("exact target-only change did not qualify")
+	}
+	pair.green.Files["helper_test.go"] = "rewritten"
+	if isolatedRegressionChange(pair, target) {
+		t.Fatal("changed test helper could masquerade as proof")
+	}
+	delete(pair.green.Files, "helper_test.go")
+	if isolatedRegressionChange(pair, target) {
+		t.Fatal("removed test helper could masquerade as proof")
+	}
+	delete(pair.red.Files, "helper_test.go")
+	pair.green.Files["other_test.go"] = "added"
+	if isolatedRegressionChange(pair, target) {
+		t.Fatal("added test helper could masquerade as proof")
+	}
+}

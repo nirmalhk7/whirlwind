@@ -1,12 +1,22 @@
 package model
 
+// FindingRegression identifies a named test to verify using committed check data.
+type FindingRegression struct {
+	CheckID  string `json:"check_id"`
+	Package  string `json:"package"`
+	Test     string `json:"test"`
+	TestFile string `json:"test_file"`
+}
+
 type Finding struct {
-	ID       string `json:"id"`
-	File     string `json:"file"`
-	Line     int    `json:"line"`
-	Message  string `json:"message"`
-	Blocking bool   `json:"blocking"`
-	Resolved bool   `json:"resolved"`
+	RegressionOrigin string             `json:"regression_origin,omitempty"`
+	Regression       *FindingRegression `json:"regression,omitempty"`
+	ID               string             `json:"id"`
+	File             string             `json:"file"`
+	Line             int                `json:"line"`
+	Message          string             `json:"message"`
+	Blocking         bool               `json:"blocking"`
+	Resolved         bool               `json:"resolved"`
 }
 
 type AdditionalFileReview struct {

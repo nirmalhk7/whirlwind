@@ -134,7 +134,11 @@ func (step *taskStep) reviewCheckInstructions() string {
 			seen[check.Name] = true
 		}
 	}
-	return "\nThe callable run_check tool (whirlwind_checks MCP on ACP/Claude) accepts only {\"check_id\":\"exact ID\"}. It runs committed checks in a disposable snapshot of the reviewed HEAD; source stays read-only. Use it when existing check evidence is insufficient; do not request arbitrary commands or source mutations. Committed check IDs: " + jsonText(ids)
+	extra := ""
+	if step.task.IdeaID != "" && reviewRegressionEnabled(step.project) {
+		extra = "\nFor a new blocking Go behavior defect, optionally add regression:{check_id,package,test,test_file}. Only use a required project check already configured as go test -json -count=1, the exact Go package and test name, and the repository-relative _test.go file beside the affected code. The test may be new. Omit regression if unsure or if the finding is subjective. Preserve a prior regression reference on the same finding ID."
+	}
+	return "\nThe callable run_check tool (whirlwind_checks MCP on ACP/Claude) accepts only {\"check_id\":\"exact ID\"}. It runs committed checks in a disposable snapshot of the reviewed HEAD; source stays read-only. Use it when existing check evidence is insufficient; do not request arbitrary commands or source mutations. Committed check IDs: " + jsonText(ids) + extra
 }
 
 func (step *taskStep) saveReviewPart(review model.Review, perspective, attempt string) error {
