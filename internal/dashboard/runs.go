@@ -27,7 +27,7 @@ type ideationRunView struct {
 	Directions []model.IdeationDirectionProgress `json:"ideation_directions"`
 }
 
-func (d *Dashboard) refreshRuns() {
+func (d *Dashboard) refreshRuns(updateDetail bool) {
 	rows := d.appendOperationRuns(make([]runRow, 0, len(d.snapshot["sessions"])))
 	rows, err := d.appendAttemptRuns(rows)
 	if err != nil {
@@ -40,7 +40,7 @@ func (d *Dashboard) refreshRuns() {
 		return
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return runBefore(rows[i], rows[j]) })
-	d.renderRunRows(rows)
+	d.renderRunRows(rows, updateDetail)
 }
 
 func runBefore(a, b runRow) bool {
@@ -60,18 +60,25 @@ func (d *Dashboard) appendOperationRuns(rows []runRow) []runRow {
 			d.detail.SetText("Cannot read ID history: " + err.Error())
 			continue
 		}
-		if operation.Kind != "ideation" {
-			continue
-		}
-		input, _ := operation.Input.(map[string]any)
-		queuedSchedule := operation.Stage == "queued" && input["trigger"] == "cron"
-		hasPartialError := operation.Stage == "partial" && operation.Error != ""
-		if (!visibleRunStatus(operation.Stage) && !queuedSchedule && !hasPartialError) || ideationHadNoQualifyingDirection(operation) {
+		if !d.visibleOperation(operation) {
 			continue
 		}
 		rows = append(rows, runRow{id: record.ID, projectID: operation.Subject, operation: &operation, started: runStart(operation.StartedAt, record.UpdatedAt), order: record.CreatedOrder})
 	}
 	return rows
+}
+
+func (d *Dashboard) visibleOperation(operation ideationRunView) bool {
+	if d.runHistory != nil {
+		return operation.Kind == "ideation" || operation.Kind == "project_setup"
+	}
+	if operation.Kind != "ideation" || ideationHadNoQualifyingDirection(operation) {
+		return false
+	}
+	input, _ := operation.Input.(map[string]any)
+	return visibleRunStatus(operation.Stage) ||
+		operation.Stage == "queued" && input["trigger"] == "cron" ||
+		operation.Stage == "partial" && operation.Error != ""
 }
 
 func (d *Dashboard) appendAttemptRuns(rows []runRow) ([]runRow, error) {
@@ -80,7 +87,7 @@ func (d *Dashboard) appendAttemptRuns(rows []runRow) ([]runRow, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !visibleRunStatus(attempt.Status) || agentRoleLabel(attempt.Role) == "" {
+		if d.runHistory == nil && (agentRoleLabel(attempt.Role) == "" || !visibleRunStatus(attempt.Status)) {
 			continue
 		}
 		if attempt.IdeaCRC32 == "" {
@@ -116,9 +123,14 @@ func runStart(start, updated string) time.Time {
 	return started
 }
 
-func (d *Dashboard) renderRunRows(rows []runRow) {
+func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 	d.updating = true
 	d.runs.Clear()
+	if d.runHistory != nil {
+		d.runs.SetTitle(fmt.Sprintf(" All runs (%d) · Enter/click to open · Esc back ", len(rows)))
+	} else {
+		d.runs.SetTitle(" Runs ")
+	}
 	d.runRows = rows
 	selected := 0
 	for index, row := range rows {
@@ -135,11 +147,12 @@ func (d *Dashboard) renderRunRows(rows []runRow) {
 		d.runID = ""
 		d.runs.AddItem("No runs", "", 0, nil)
 	} else {
+		d.runID = rows[selected].id
 		d.runs.SetCurrentItem(selected)
 	}
 	d.updating = false
 	// A background run refresh must not replace the selection used by plan review.
-	if !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
+	if updateDetail && !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
 		d.selectRun(selected, "", "", 0)
 	}
 }
@@ -151,9 +164,19 @@ func runRowText(row runRow) (string, string) {
 	}
 	details := when + " · " + row.id
 	if row.operation != nil {
+		if row.operation.Kind == "project_setup" {
+			return "Setup · " + runStatusLabel(row.operation.Stage), details
+		}
 		return agentRoleLabel("ideate") + " · " + runStatusLabel(ideationRunStatus(*row.operation)), details
 	}
 	attempt := row.attempt
+	role := agentRoleLabel(attempt.Role)
+	if role == "" {
+		role = tview.Escape(attempt.Role)
+		if role == "" {
+			role = "Run"
+		}
+	}
 	if attempt.IdeaCRC32 != "" {
 		details = attempt.IdeaCRC32 + " · " + details
 	}
@@ -179,7 +202,7 @@ func runRowText(row runRow) (string, string) {
 	if thinking != nil {
 		effort = thinking.Value
 	}
-	return fmt.Sprintf("%s · %s · %s", agentRoleLabel(attempt.Role), tview.Escape(name), runStatusLabel(runStatus(attempt))), details + " · " + modelName + " · " + effort
+	return fmt.Sprintf("%s · %s · %s", role, tview.Escape(name), runStatusLabel(runStatus(attempt))), details + " · " + modelName + " · " + effort
 }
 
 func runStatusLabel(status string) string {
@@ -210,12 +233,15 @@ func (d *Dashboard) selectRun(index int, _, _ string, _ rune) {
 	if d.updating || index < 0 || index >= len(d.runRows) {
 		return
 	}
-	d.taskView = false
 	row := d.runRows[index]
 	d.runID = row.id
+	if d.runHistory != nil {
+		return
+	}
+	d.taskView = false
 	d.planID = ""
 	if row.operation != nil {
-		d.detail.SetText(ideationRunDetails(row.id, *row.operation))
+		d.detail.SetText(runOperationDetails(row))
 		return
 	}
 	taskDetails := ""

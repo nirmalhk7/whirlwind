@@ -153,6 +153,7 @@ def main():
                 "RoleQueueHTTPThroughLauncher",
                 "DashboardReadsCommittedSQLiteChangesWhileOpenThroughPTY",
                 "ReadOnlyDashboardMouseThroughPTY",
+                "AllRunsAndClickLogsThroughOfflinePTY",
             ),
         )
         run_go_tests(

@@ -347,7 +347,7 @@ def fixture_environment(data):
         "VIMINIT": "set nocompatible",
         "WHIRLWIND_DATA_DIR": str(data),
     }
-    for name in ("GOCACHE", "GOMODCACHE", "GOFLAGS"):
+    for name in ("GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS"):
         if name in os.environ:
             env[name] = os.environ[name]
     if shutil.which("vim") is None:
@@ -594,10 +594,38 @@ def live_database_session(session, data):
     print("PASS: an open read-only dashboard rendered the next committed plan revision")
 
 
+def runs_session(session):
+    see(session, b"RunFixtureReview")
+    if "fixture-complete-run" in session.screen_text():
+        raise AssertionError("compact Runs displayed completed history")
+    before_click = len(session.output)
+    click_text(session, "RunFixtureReview")
+    seen = see(session, b"FAILED-RUN-LOG-MARKER", before_click, raw=True)
+    if b"COMPLETED-RUN-LOG-MARKER" in session.output[before_click:seen]:
+        raise AssertionError("clicked failed run showed another run's log")
+    close_modal(session)
+
+    step(session, b"R", b"All runs (2)")
+    see(session, b"RunFixtureFinalizer")
+    before_click = len(session.output)
+    click_text(session, "fixture-complete-run")
+    seen = see(session, b"COMPLETED-RUN-LOG-MARKER", before_click, raw=True)
+    if b"FAILED-RUN-LOG-MARKER" in session.output[before_click:seen]:
+        raise AssertionError("clicked completed run showed another run's log")
+    step(session, ESCAPE, b"All runs (2)")
+    close_modal(session)
+    quit_session(session)
+    print(
+        "PASS: shipped dashboard mouse clicks opened the matching saved logs; "
+        "Shift+R and Esc navigated the full history."
+    )
+
+
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
     modes = {
+        "runs": runs_session,
         "marquee": marquee_session,
         "checkout": checkout_session,
         "live-database": lambda session: live_database_session(session, data),

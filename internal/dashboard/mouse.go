@@ -103,8 +103,13 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 	hover := action == tview.MouseMove && event.Buttons() == tcell.ButtonNone
 	controlChanged := hover && d.trackMouseControl(x, y)
 	if d.modal != nil {
+		if d.runHistory != nil && d.modal == d.runHistory && d.runs.InInnerRect(x, y) {
+			if scrollSelection(d.runs, action) || d.hoverModalRow(d.runs, y, 2, hover) {
+				return nil, action
+			}
+		}
 		if list, ok := d.modal.(*tview.List); ok && list.InInnerRect(x, y) {
-			if scrollSelection(list, action) || d.hoverModalRow(list, y, hover) {
+			if scrollSelection(list, action) || d.hoverModalRow(list, y, 1, hover) {
 				return nil, action
 			}
 		}
@@ -182,13 +187,13 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 	return event, action
 }
 
-func (d *Dashboard) hoverModalRow(list *tview.List, y int, hover bool) bool {
+func (d *Dashboard) hoverModalRow(list *tview.List, y, lines int, hover bool) bool {
 	if !hover || !d.hoverSelect.Load() {
 		return false
 	}
 	_, top, _, _ := list.GetInnerRect()
 	offset, _ := list.GetOffset()
-	index := offset + y - top
+	index := offset + (y-top)/lines
 	if index >= list.GetItemCount() || index == list.GetCurrentItem() {
 		return false
 	}
@@ -260,6 +265,7 @@ func (d *Dashboard) showMouseMenu() {
 		title = "Agents"
 		add("Open agent queues", d.showAgentInspection)
 	}
+	key("All runs (Shift+R)", 'R')
 	key("Stop or resume runners", 'x')
 	key("Dispatch block details", '!')
 	key("Keyboard and mouse help", '?')

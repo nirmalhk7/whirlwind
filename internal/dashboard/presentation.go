@@ -51,7 +51,7 @@ func (d *Dashboard) Present(snapshot control.Snapshot) {
 	d.updating = false
 	ideas, directionNotices := d.refreshDirections()
 	d.refreshPlans()
-	d.refreshRuns()
+	d.refreshRuns(true)
 	d.refreshAgentInspection()
 	d.refreshInbox(ideas, directionNotices)
 	d.showProjectHealth()
