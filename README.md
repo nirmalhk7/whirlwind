@@ -241,7 +241,7 @@ agents:
 
 Use `codex`, `claude`, or `cursor` as the bundled profile and provider ID, or keep a full provider definition for a custom ACP command. Install and authenticate the selected adapter separately; do not paste credentials into YAML. Version 1 and the shipped worker settings apply when omitted. `agents.default` is opt-in for the five engineering roles only. Add a role key such as `review` to replace its entire ordered queue; if neither that role nor `default` is set, that role stays unconfigured. Invalid settings block new dispatch while running attempts retain their recorded configuration.
 
-In the dashboard, click a row to open it, scroll to move through lists, or right-click a pane for its actions. Use **[Menu]** for the focused pane and **[Close]** to dismiss dialogs. To select rows by moving the pointer in a mouse-capable terminal, add this to the launcher-selected settings file. Changes apply while the dashboard is open.
+In the dashboard, click a row to open it, scroll to move through lists, or right-click a pane for its actions. Use **[Menu]** for the focused pane and **[Close]** to dismiss dialogs. To move focus and select rows in panes and action menus by hovering in a mouse-capable terminal, add this to the launcher-selected settings file. Hovering never activates an action, and changes apply while the dashboard is open.
 
 ```yaml
 dashboard:

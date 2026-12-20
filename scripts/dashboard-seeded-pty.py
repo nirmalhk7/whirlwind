@@ -263,7 +263,7 @@ def initial_session(session, data):
         session, 1, b"State: plan_approval", expected_title=b"Verify revised fixture output"
     )
     open_plan_review(session, b"Verify revised fixture output")
-    decision(session, data, "plan.review", 1, b"\t" + ENTER)
+    decision(session, data, "plan.review", 1, approve_button_click(session))
     checked_wait(
         session,
         lambda: find_inbox_row(session, "Verify revised fixture output", "approved") is not None,
@@ -395,12 +395,54 @@ def mouse_button(column, row, button=0):
     return f"\x1b[<{button};{column};{row}M\x1b[<{button};{column};{row}m".encode("ascii")
 
 
+def approve_button_click(session):
+    def button():
+        for row, line in enumerate(session.screen_text().splitlines(), 1):
+            if "Request changes" in line and (match := re.search(r"\bApprove\b", line)):
+                return match.start() + 1, row
+        return None
+
+    checked_wait(session, button, "Approve and Request changes buttons on the same row")
+    return mouse_button(*button())
+
+
 def click_text(session, marker, button=0):
     see(session, marker.encode("ascii"))
     for row, line in enumerate(session.screen_text().splitlines(), 1):
         if marker in line:
             send(session, mouse_button(line.index(marker) + 1, row, button))
             return
+
+
+def hover_text(session, marker):
+    see(session, marker.encode("ascii"))
+    for row, line in enumerate(session.screen_text().splitlines(), 1):
+        if marker in line:
+            column = line.index(marker) + 1
+            send(session, f"\x1b[<35;{column};{row}M".encode("ascii"))
+            return
+
+
+def mouse_inspection_session(session):
+    see(session, b"Projects")
+    click_text(session, "[Menu]")
+    see(session, b"Projects actions")
+    hover_text(session, "Keyboard and mouse help")
+    step(session, ENTER, b"Keyboard instructions")
+    click_text(session, "[Close]")
+    see(session, b"Projects")
+    hover_text(session, "Agents")
+    click_text(session, "[Menu]")
+    see(session, b"Agents actions")
+    click_text(session, "Open agent queues")
+    see(session, b"Agent queues and connections")
+    click_text(session, "[Close]")
+    see(session, b"Projects")
+    quit_session(session)
+    print(
+        "PASS: SGR pointer hover selected a dormant action without clicking it, "
+        "and mouse navigation closed both dialogs."
+    )
 
 
 def hover_settings(enabled=None):
@@ -559,9 +601,15 @@ def main():
         "marquee": marquee_session,
         "checkout": checkout_session,
         "live-database": lambda session: live_database_session(session, data),
+        "mouse-inspection": mouse_inspection_session,
     }
     if len(sys.argv) == 3 and sys.argv[2] in modes:
-        session = PTYSession(env, columns=TERMINAL_COLUMNS)
+        if sys.argv[2] == "mouse-inspection":
+            settings = data / "mouse-settings.yaml"
+            settings.write_text(hover_settings(True), encoding="utf-8")
+            env["WHIRLWIND_SETTINGS_FILE"] = str(settings)
+        rows, columns = (24, 80) if sys.argv[2] == "mouse-inspection" else (32, TERMINAL_COLUMNS)
+        session = PTYSession(env, rows=rows, columns=columns)
         try:
             modes[sys.argv[2]](session)
         finally:

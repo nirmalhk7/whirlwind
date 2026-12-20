@@ -116,6 +116,20 @@ func assertTerminalQueueCommands(t *testing.T, s *store.Store, data string) {
 	terminalFixtureRecord[model.ExecutionPlan](t, s, "execution_plans", fixtureDraftPlan, 3)
 }
 
+func TestReadOnlyDashboardMouseThroughPTY(t *testing.T) {
+	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
+		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for PTY acceptance")
+	}
+	python, err := exec.LookPath("python3")
+	mustSeedTerminal(t, err)
+	cmd := exec.CommandContext(t.Context(), python, "../../scripts/dashboard-seeded-pty.py", t.TempDir(), "mouse-inspection")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("read-only mouse PTY failed: %v\n%s", err, output)
+	}
+	t.Logf("%s", output)
+}
+
 func TestInboxMarqueeThroughPTY(t *testing.T) {
 	if os.Getenv("WHIRLWIND_TEST_SEEDED_PTY") != "1" {
 		t.Skip("set WHIRLWIND_TEST_SEEDED_PTY=1 for seeded PTY acceptance")

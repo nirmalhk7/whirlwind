@@ -152,6 +152,7 @@ def main():
                 "SeededHumanWorkflowThroughPTY",
                 "RoleQueueHTTPThroughLauncher",
                 "DashboardReadsCommittedSQLiteChangesWhileOpenThroughPTY",
+                "ReadOnlyDashboardMouseThroughPTY",
             ),
         )
         run_go_tests(
