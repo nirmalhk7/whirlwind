@@ -32,6 +32,9 @@ func (a *agentRun) prepareHandoff() {
 	if branch, err := github.Run(a.ctx, a.input.CWD, "git", "branch", "--show-current"); err == nil {
 		a.task.Handoff.Branch = branch
 	}
+	if a.input.Role == "code" && a.task.Stage == "repair" && focusedHostRepair(a.task, a.task.Error, a.input.Purpose) {
+		return
+	}
 	a.input.Prompt += "\nPreserve completed work. If reporting progress, cite the changed path, result, or blocker and the next action. Label unverified claims.\nVersioned handoff:\n" + jsonText(a.task.Handoff)
 }
 

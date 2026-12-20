@@ -25,10 +25,6 @@ func (step *taskStep) repair() (bool, error) {
 	step.task.Submission = nil
 	step.task.Approved = false
 	step.task.Approval = nil
-	replayPaths, err := step.repairReplayPaths()
-	if err != nil {
-		return true, err
-	}
 	blocker := step.task.Error
 	if blocker == "" && localPlanApproved(step.task) && step.task.Base != "" {
 		// Resuming a paused plan clears its display error. Recheck the
@@ -44,20 +40,14 @@ func (step *taskStep) repair() (bool, error) {
 	if strings.HasPrefix(blocker, errMissingTDDEvidence.Error()) {
 		purpose = repairTDDEvidencePurpose
 	}
-	prompt, err := agents.Render("repair", map[string]string{
-		"Plan": step.approvedPlanPrompt(), "Base": step.task.Base, "ReplayPaths": replayPaths,
-		"VerificationFailure": blocker, "EvidenceReplay": purpose,
-		"Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)),
-		"Handoff":  jsonText(step.task.Handoff),
-	})
-	if err != nil {
-		return true, err
-	}
-	if step.task.HostCheckFailures > 0 && blocker != "" {
-		prompt = qltyRepairPrompt(errors.New(blocker))
-	}
-	if purpose == repairTDDEvidencePurpose {
-		prompt += step.repairEvidenceCheckIDs()
+	var prompt string
+	if focusedHostRepair(step.task, blocker, purpose) {
+		prompt = qltyRepairPrompt(errors.New(blocker), step.task.Plan, "")
+	} else {
+		prompt, err = step.reviewRepairPrompt(blocker, purpose)
+		if err != nil {
+			return true, err
+		}
 	}
 	out, runErr := step.agent(step.ctx, project, step.task, provider.Input{Role: "code", Purpose: purpose, CWD: step.task.Worktree, Prompt: prompt})
 	if runErr != nil {
@@ -77,6 +67,27 @@ func (step *taskStep) repair() (bool, error) {
 		return true, err
 	}
 	return false, nil
+}
+
+func focusedHostRepair(task model.ExecutionPlan, blocker, purpose string) bool {
+	return task.HostCheckFailures > 0 && blocker != "" && purpose == ""
+}
+
+func (step *taskStep) reviewRepairPrompt(blocker, purpose string) (string, error) {
+	replayPaths, err := step.repairReplayPaths()
+	if err != nil {
+		return "", err
+	}
+	prompt, err := agents.Render("repair", map[string]string{
+		"Plan": step.approvedPlanPrompt(), "Base": step.task.Base, "ReplayPaths": replayPaths,
+		"VerificationFailure": blocker, "EvidenceReplay": purpose,
+		"Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)),
+		"Handoff":  jsonText(step.task.Handoff),
+	})
+	if err == nil && purpose == repairTDDEvidencePurpose {
+		prompt += step.repairEvidenceCheckIDs()
+	}
+	return prompt, err
 }
 
 func (step *taskStep) repairEvidenceCheckIDs() string {
