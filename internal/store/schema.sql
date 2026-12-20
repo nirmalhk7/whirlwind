@@ -6,6 +6,9 @@ CREATE TABLE IF NOT EXISTS resources (
     updated_at TEXT NOT NULL,
     PRIMARY KEY(kind, id)
 );
+CREATE INDEX IF NOT EXISTS tdd_checks_plan_version
+ON resources(json_extract(data,'$.plan_id'),json_extract(data,'$.plan_version'),updated_at,id)
+WHERE kind='tdd_checks';
 CREATE TABLE IF NOT EXISTS projects (
     project_id TEXT PRIMARY KEY NOT NULL,
     project_name TEXT NOT NULL,
