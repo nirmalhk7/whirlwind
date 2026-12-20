@@ -9,7 +9,11 @@ import (
 	"whirlwind/internal/model"
 )
 
-func (d SupervisorDispatcher) events(ctx context.Context, request Request) (events []model.Event, resultErr error) {
+func (d SupervisorDispatcher) events(ctx context.Context, request Request) ([]model.Event, error) {
+	return d.readEvents(ctx, request, maxInspectionPageBytes)
+}
+
+func (d SupervisorDispatcher) readEvents(ctx context.Context, request Request, maxBytes int) (events []model.Event, resultErr error) {
 	if d.DB == nil {
 		return nil, errors.New(stateDatabaseUnavailable)
 	}
@@ -29,10 +33,10 @@ func (d SupervisorDispatcher) events(ctx context.Context, request Request) (even
 			resultErr = closeErr
 		}
 	}()
-	return readInspectionEvents(rows, limit)
+	return readInspectionEvents(rows, limit, maxBytes)
 }
 
-func readInspectionEvents(rows *sql.Rows, limit int) ([]model.Event, error) {
+func readInspectionEvents(rows *sql.Rows, limit, maxBytes int) ([]model.Event, error) {
 	var events []model.Event
 	pageBytes := initialInspectionPageSize
 	for rows.Next() {
@@ -40,19 +44,24 @@ func readInspectionEvents(rows *sql.Rows, limit int) ([]model.Event, error) {
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := json.Marshal(event)
-		if err != nil {
-			return nil, err
-		}
-		rowBytes := len(encoded) + 1
-		if len(events) == 0 && rowBytes+inspectionPageHeadroom > maxInspectionPageBytes {
-			return nil, errors.New("inspection event exceeds safe local page size")
-		}
-		if len(events) == limit || pageBytes+rowBytes > maxInspectionPageBytes-inspectionPageHeadroom {
+		if len(events) == limit {
 			break
 		}
+		if maxBytes > 0 {
+			encoded, err := json.Marshal(event)
+			if err != nil {
+				return nil, err
+			}
+			rowBytes := len(encoded) + 1
+			if len(events) == 0 && rowBytes+inspectionPageHeadroom > maxBytes {
+				return nil, errors.New("inspection event exceeds safe local page size")
+			}
+			if pageBytes+rowBytes > maxBytes-inspectionPageHeadroom {
+				break
+			}
+			pageBytes += rowBytes
+		}
 		events = append(events, event)
-		pageBytes += rowBytes
 	}
 	return events, rows.Err()
 }

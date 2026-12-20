@@ -55,17 +55,7 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 	if _, err := e.dispatchProject(ctx, p.ID); err != nil {
 		return err
 	}
-	key := "generation:" + p.ID
-	lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = e.Store.Release(context.Background(), key, e.owner, lease.Fence) }()
-	ctx = store.WithLeaseFence(ctx, key, lease)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	ctx = withIdeationHistoryBudget(ctx, e.settings(ctx).Ideation)
-	// Recheck setup after acquiring the generation lease.
 	current, version, err := e.ideationProject(ctx, p.ID)
 	if err != nil {
 		return err
@@ -82,6 +72,14 @@ func (e *Engine) Ideate(ctx context.Context, p model.Project, day string) (resul
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, finish(resultErr)) }()
+	key := ideationPrefix + p.ID + ":" + operationID(ctx)
+	lease, err := e.Store.Claim(ctx, key, e.owner, time.Minute)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = e.Store.Release(context.Background(), key, e.owner, lease.Fence) }()
+	ctx, cancel := context.WithCancel(store.WithLeaseFence(ctx, key, lease))
+	defer cancel()
 	e.renewLease(ctx, cancel, key, lease.Fence, nil)
 	if err := e.pinIdeationRunIdentity(ctx, p); err != nil {
 		return err

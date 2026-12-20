@@ -32,7 +32,9 @@ func (e *Engine) Run(ctx context.Context) {
 	defer ticker.Stop()
 	lastSettingsError := ""
 	nextReconcile := time.Now().Add(5 * time.Minute)
-	if e.checkDispatchRecovery(ctx) == nil && !e.settings(ctx).Stopped {
+	settings, settingsErr := e.dispatchSettings(ctx)
+	// Existing standalone runtimes must be cleaned up even while dispatch is stopped.
+	if e.checkDispatchRecovery(store.WithoutSettingsSource(ctx)) == nil && settingsErr == nil && !settings.Stopped {
 		e.background.Go(func() { e.Reconcile(ctx) })
 	}
 	lastSettingsError, nextReconcile = e.runCycle(ctx, lastSettingsError, nextReconcile)
@@ -57,7 +59,8 @@ func (e *Engine) Run(ctx context.Context) {
 }
 
 func (e *Engine) runCycle(ctx context.Context, lastSettingsError string, nextReconcile time.Time) (string, time.Time) {
-	if err := e.Store.RefreshSettings(ctx); err != nil {
+	settings, err := e.dispatchSettings(ctx)
+	if err != nil {
 		if isDiskFull(err) {
 			e.diskFailure(err)
 			return lastSettingsError, nextReconcile
@@ -68,7 +71,7 @@ func (e *Engine) runCycle(ctx context.Context, lastSettingsError string, nextRec
 		}
 		return lastSettingsError, nextReconcile
 	}
-	if e.settings(store.WithoutSettingsSource(ctx)).Stopped {
+	if settings.Stopped {
 		e.StopAll()
 		return "", nextReconcile
 	}
@@ -80,7 +83,6 @@ func (e *Engine) runCycle(ctx context.Context, lastSettingsError string, nextRec
 	e.dispatch(ctx)
 	if !time.Now().Before(nextReconcile) {
 		e.background.Go(func() { e.Reconcile(ctx) })
-		settings := e.settings(ctx)
 		nextReconcile = time.Now().Add(time.Duration(settings.ReconciliationSeconds) * time.Second)
 	}
 	e.background.Go(func() { e.Daily(ctx) })

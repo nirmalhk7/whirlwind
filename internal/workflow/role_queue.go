@@ -121,10 +121,11 @@ func (e *Engine) popRoleWork(ctx context.Context, request rolePop) rolePopResult
 	if err := request.caller.Err(); err != nil {
 		return rolePopResult{err: err}
 	}
-	if err := e.Store.RefreshSettings(ctx); err != nil {
+	settings, err := e.dispatchSettings(ctx)
+	if err != nil {
 		return rolePopResult{err: err}
 	}
-	if e.settings(ctx).Stopped {
+	if settings.Stopped {
 		return rolePopResult{}
 	}
 	if err := e.checkDispatchRecovery(ctx); err != nil {

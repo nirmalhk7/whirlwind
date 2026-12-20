@@ -182,7 +182,7 @@ func (d *Dashboard) refreshPlans() {
 	d.updating = true
 	d.plans.Clear()
 	d.planRows = nil
-	selected := 0
+	selected := -1
 	for _, plan := range plans {
 		if d.checkoutProjectID(plan.ProjectID) != d.projectID {
 			continue
@@ -193,6 +193,15 @@ func (d *Dashboard) refreshPlans() {
 		d.planRows = append(d.planRows, plan)
 		d.plans.AddItem(tview.Escape(taggedPlanTitle(plan)), "", 0, nil)
 	}
+	if selected < 0 && d.taskView && d.modal == d.detail {
+		// A removed plan must not silently turn an open detail view into
+		// an action surface for an unrelated plan.
+		d.updating = false
+		d.detail.SetTitle(" Task details ")
+		d.detail.SetText("This plan is no longer in the saved project state. Close this view to select another.")
+		return
+	}
+	selected = max(selected, 0)
 	if len(d.planRows) == 0 {
 		d.plans.AddItem("No plans", "", 0, nil)
 		d.detail.SetText("No runs for this project.")

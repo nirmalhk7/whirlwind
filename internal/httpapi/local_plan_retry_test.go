@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -36,11 +37,11 @@ func TestLocalPlanRetryPreservesApprovalAndCheckpoints(t *testing.T) {
 	if current.Version != 2 || resumed.ID != plan.ID || resumed.Stage != plan.ResumeStage || resumed.Error != "" ||
 		resumed.PlanVersion != plan.PlanVersion || resumed.ApprovedPlanHash() != plan.ApprovedPlanHash() ||
 		resumed.Worktree != plan.Worktree || resumed.VerificationID != plan.VerificationID ||
-		resumed.RecoveryGeneration != plan.RecoveryGeneration+1 {
+		resumed.RecoveryGeneration != plan.RecoveryGeneration+1 || resumed.EligibilityOverride {
 		t.Fatalf("retry lost checkpoint or changed approved scope: %#v", resumed)
 	}
 	command.IdempotencyKey = "retry-a-stale-view"
-	if _, err := s.ExecuteLocal(t.Context(), command); err == nil {
+	if _, err := s.ExecuteLocal(t.Context(), command); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale dashboard version retried the task again")
 	}
 }
@@ -87,5 +88,48 @@ func failedLocalRetryPlan() model.ExecutionPlan {
 		Error: "Review adapter failed", Worktree: "/tmp/fixture", VerificationID: "verified", RecoveryGeneration: 2,
 		Selection: &model.SelectionAuthorization{CandidateID: "idea", SelectedAt: "now"},
 		Plan:      &model.PlanSpecification{Objective: "Approved scope"}, PlanDocument: &model.PlanDocument{ApprovedHash: "approved"},
+	}
+}
+
+func TestLocalPlanRetryDoesNotGrantIssueEligibilityOverride(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		override bool
+	}{
+		{"newly ineligible", false},
+		{"explicit override already recorded", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setup(t)
+			plan := failedLocalRetryPlan()
+			plan.Issue = model.Issue{Number: 42, State: "CLOSED"}
+			plan.EligibilityOverride = tc.override
+			if err := s.Store.Put(t.Context(), "execution_plans", plan.ID, plan, 0); err != nil {
+				t.Fatal(err)
+			}
+			command := LocalCommand{Operation: control.PlanRetryOperation, ProjectID: plan.ProjectID, PlanID: plan.ID, ExpectedVersion: 1, IdempotencyKey: "retry-labeled"}
+			_, retryErr := s.ExecuteLocal(t.Context(), command)
+			record, err := s.Store.Get(t.Context(), "execution_plans", plan.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.Decode[model.ExecutionPlan](record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.override {
+				if retryErr != nil || !got.EligibilityOverride || got.Stage != plan.ResumeStage || record.Version != 2 {
+					t.Fatalf("existing explicit override lost: version %d, stage %q, override %t, err %v", record.Version, got.Stage, got.EligibilityOverride, retryErr)
+				}
+				return
+			}
+			if retryErr == nil || got.EligibilityOverride || got.Stage != plan.Stage || record.Version != 1 {
+				t.Fatalf("ineligible issue gained authority: version %d, stage %q, override %t, err %v", record.Version, got.Stage, got.EligibilityOverride, retryErr)
+			}
+			command.Operation, command.IdempotencyKey = "plan.resume", "explicit-resume"
+			if _, err := s.ExecuteLocal(t.Context(), command); err != nil {
+				t.Fatalf("explicit Resume semantics changed: %v", err)
+			}
+		})
 	}
 }

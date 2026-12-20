@@ -34,7 +34,7 @@ func (d *Dashboard) showDispatchBlock() bool {
 		return false
 	}
 	text := "Last observed dispatch block:\n\n" + state.BlockReason +
-		"\n\nNew dispatch is held until recovery is verified."
+		"\n\nNew work is held until the reported issue clears."
 	if state.Warning != "" {
 		text += "\n\n" + state.Warning
 		if state.BlockReason == "" {
