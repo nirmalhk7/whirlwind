@@ -17,8 +17,10 @@ const (
 	maxInspectionPageBytes    = 512 << 10
 	inspectionPageHeadroom    = 1024
 	initialInspectionPageSize = 128
-	inspectionRecordTooLarge  = "inspection record exceeds safe local page size"
 )
+
+// ErrInspectionRecordTooLarge means one inspection record cannot fit in an IPC page.
+var ErrInspectionRecordTooLarge = errors.New("inspection record exceeds safe local page size")
 
 var inspectableKinds = map[string]bool{
 	"projects": true, "execution_plans": true, "ideas": true, "operations": true, "directions": true, "sessions": true,
@@ -35,7 +37,11 @@ type RecordPage struct {
 	Records    []model.Record `json:"records"`
 }
 
-func (d SupervisorDispatcher) records(ctx context.Context, request Request) (page RecordPage, resultErr error) {
+func (d SupervisorDispatcher) records(ctx context.Context, request Request) (RecordPage, error) {
+	return d.readRecords(ctx, request, maxInspectionPageBytes)
+}
+
+func (d SupervisorDispatcher) readRecords(ctx context.Context, request Request, maxBytes int) (page RecordPage, resultErr error) {
 	if d.DB == nil {
 		return RecordPage{}, errors.New(stateDatabaseUnavailable)
 	}
@@ -61,7 +67,7 @@ func (d SupervisorDispatcher) records(ctx context.Context, request Request) (pag
 			resultErr = closeErr
 		}
 	}()
-	if err := readInspectionPage(rows, &page, limit); err != nil {
+	if err := readInspectionPage(rows, &page, limit, maxBytes); err != nil {
 		return page, err
 	}
 	if err := rows.Close(); err != nil {
@@ -71,31 +77,41 @@ func (d SupervisorDispatcher) records(ctx context.Context, request Request) (pag
 		if err := d.enrichInspectionPage(ctx, &page); err != nil {
 			return page, err
 		}
+		if maxBytes > 0 {
+			// Progress can increase the encoded size after the page is read.
+			resultErr = trimEnrichedInspectionPage(&page)
+		}
 	}
-	return page, nil
+	return page, resultErr
 }
 
-func readInspectionPage(rows *sql.Rows, page *RecordPage, limit int) error {
+func readInspectionPage(rows *sql.Rows, page *RecordPage, limit, maxBytes int) error {
 	pageBytes := initialInspectionPageSize
 	for rows.Next() {
 		record, err := scanInspectionRecord(rows)
 		if err != nil {
 			return err
 		}
-		rowBytes, err := inspectionRecordSize(record)
-		if err != nil {
-			return err
-		}
-		if len(page.Records) == 0 && rowBytes+inspectionPageHeadroom > maxInspectionPageBytes {
-			return errors.New(inspectionRecordTooLarge)
-		}
-		if len(page.Records) == limit || pageBytes+rowBytes > maxInspectionPageBytes-inspectionPageHeadroom {
+		if len(page.Records) == limit {
 			page.HasMore = true
 			break
 		}
+		if maxBytes > 0 {
+			rowBytes, err := inspectionRecordSize(record)
+			if err != nil {
+				return err
+			}
+			if len(page.Records) == 0 && pageBytes+rowBytes+inspectionPageHeadroom > maxBytes {
+				return ErrInspectionRecordTooLarge
+			}
+			if pageBytes+rowBytes > maxBytes-inspectionPageHeadroom {
+				page.HasMore = true
+				break
+			}
+			pageBytes += rowBytes
+		}
 		page.Records = append(page.Records, record)
 		page.NextCursor = record.CreatedOrder
-		pageBytes += rowBytes
 	}
 	return rows.Err()
 }
@@ -108,19 +124,21 @@ func scanInspectionRecord(rows *sql.Rows) (model.Record, error) {
 	return record, err
 }
 
+// ExceedsInspectionPage reports whether a single unscoped row cannot be served over IPC.
+func ExceedsInspectionPage(record model.Record) (bool, error) {
+	size, err := inspectionRecordSize(record)
+	return size+initialInspectionPageSize+inspectionPageHeadroom > maxInspectionPageBytes, err
+}
+
 func inspectionRecordSize(record model.Record) (int, error) {
 	encoded, err := json.Marshal(record)
 	return len(encoded) + 1, err
 }
 
 func (d SupervisorDispatcher) enrichInspectionPage(ctx context.Context, page *RecordPage) error {
-	if err := enrichIdeationProgress(ctx, page.Records, func(ctx context.Context, run string) ([]model.IdeationDirectionProgress, error) {
+	return enrichIdeationProgress(ctx, page.Records, func(ctx context.Context, run string) ([]model.IdeationDirectionProgress, error) {
 		return store.ReadIdeationProgress(ctx, d.DB, run)
-	}); err != nil {
-		return err
-	}
-	// Progress can increase the encoded size after the original page is read.
-	return trimEnrichedInspectionPage(page)
+	})
 }
 
 func trimEnrichedInspectionPage(page *RecordPage) error {
@@ -132,7 +150,7 @@ func trimEnrichedInspectionPage(page *RecordPage) error {
 		}
 		if pageBytes+rowBytes > maxInspectionPageBytes-inspectionPageHeadroom {
 			if index == 0 {
-				return errors.New(inspectionRecordTooLarge)
+				return ErrInspectionRecordTooLarge
 			}
 			page.Records = page.Records[:index]
 			page.NextCursor = page.Records[index-1].CreatedOrder

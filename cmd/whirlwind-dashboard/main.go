@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -112,20 +113,22 @@ func loadSnapshot(ctx context.Context, data string) (snapshot control.Snapshot, 
 }
 
 func loadSupervisorSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, bool, error) {
-	snapshot, started, callErr := loadOnlineSnapshot(ctx, data, client)
+	snapshot, callErr := loadOnlineSnapshot(ctx, data, client)
 	if callErr != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		if started || !strings.HasPrefix(callErr.Error(), "connect to local supervisor at ") {
+		if !supervisorTransportLost(callErr) && !errors.Is(callErr, control.ErrInspectionRecordTooLarge) {
 			return nil, false, callErr
 		}
-		// A stale socket that cannot be connected to does not prevent safe
-		// database-only inspection.
+		// Discard partial socket data. Reload all visible records from SQLite.
 		return nil, false, nil
 	}
 	allowProbes, err := loadDispatchHealth(ctx, client, snapshot)
 	if err != nil {
+		if ctx.Err() == nil && supervisorTransportLost(err) {
+			return nil, false, nil
+		}
 		return nil, false, err
 	}
 	if allowProbes {
@@ -133,6 +136,11 @@ func loadSupervisorSnapshot(ctx context.Context, data string, client *control.Cl
 	}
 	snapshot, err = finishOnlineSnapshot(ctx, data, snapshot)
 	return snapshot, true, err
+}
+
+func supervisorTransportLost(err error) bool {
+	var transport *net.OpError
+	return errors.As(err, &transport) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func loadReadOnlySnapshot(ctx context.Context, data string) (control.Snapshot, error) {
@@ -154,17 +162,17 @@ func loadReadOnlySnapshot(ctx context.Context, data string) (control.Snapshot, e
 	return markSupervisor(snapshot, false), nil
 }
 
-func loadOnlineSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, bool, error) {
+func loadOnlineSnapshot(ctx context.Context, data string, client *control.Client) (control.Snapshot, error) {
 	snapshot := control.Snapshot{}
-	started := false
 	for _, kind := range []string{"projects", "execution_plans", "ideas", "operations", "directions", "sessions", "questions", "permissions", "verification", "reviews", "inbox", "plan_versions", "agents", "providers", "project_status", "settings"} {
-		read, err := completeOnlineRecords(ctx, data, client, snapshot, kind)
-		started = started || read
-		if err != nil {
-			return snapshot, started, fmt.Errorf("inspect %s: %w", kind, err)
+		if err := completeOnlineRecords(ctx, data, client, snapshot, kind); err != nil {
+			return nil, fmt.Errorf("inspect %s: %w", kind, err)
 		}
 	}
-	return snapshot, started, completeOnlineEvents(ctx, client, snapshot)
+	if err := completeOnlineEvents(ctx, client, snapshot); err != nil {
+		return nil, err
+	}
+	return snapshot, nil
 }
 
 func completeOnlineEvents(ctx context.Context, client *control.Client, snapshot control.Snapshot) error {

@@ -142,12 +142,16 @@ func (d *Dashboard) selectedPlanRecord() (model.ExecutionPlan, int, bool) {
 		return model.ExecutionPlan{}, 0, false
 	}
 	plan := d.planRows[index]
+	if d.taskView && d.modal == d.detail && plan.ID != d.planID {
+		return model.ExecutionPlan{}, 0, false
+	}
 	record, _, ok := d.planRecord(plan.ID)
 	return plan, record.Version, ok
 }
 
 func (d *Dashboard) hasCommandHandler(message string) bool {
-	if d.commands != nil {
+	_, known := d.snapshot["supervisor"]
+	if d.commands != nil && !d.stateUnavailable && (!known || supervisorOnline(d.snapshot)) {
 		return true
 	}
 	d.status.SetText(message)
