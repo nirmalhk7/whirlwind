@@ -64,11 +64,12 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 		}}
 	task.IdeaID, task.Worktree, task.Base, task.ReviewedCommit = "idea", repo, broken, broken
 	task.ChecksPassed, task.ReviewID = true, task.ID+":1:1"
+	task.Plan = &model.PlanSpecification{Requirements: []model.Requirement{{ID: "retry", Outcome: "One log entry per set even after retry."}}}
 	task.LastAttemptID = "current-repair"
 	task.ImplementationAttempts = []string{"old-repair", task.LastAttemptID}
 	makeReview := func(id, head string, finding model.Finding) model.Review {
 		return model.Review{
-			Findings: []model.Finding{finding}, Adherence: &model.Adherence{Accepted: true, Score: 100, Total: 1, Passed: 1},
+			Findings: []model.Finding{finding}, Adherence: &model.Adherence{Accepted: true, Score: 100, Total: 1, Passed: 1, Results: []model.RequirementResult{{ID: "retry", Status: "pass"}}},
 			Provenance: &model.Provenance{ReviewID: id, Task: task.ID, PlanVersion: task.PlanVersion, Head: head, Base: task.Base, PolicyHash: project.PolicyHash},
 		}
 	}
@@ -134,15 +135,25 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 		pair.RawResult = &raw
 		requireWorkflowSuccess(t, e.Store.Put(ctx, "tdd_checks", store.ID(), pair, 0))
 	}
-	assertBlocked := func() {
+	assertBlocked := func() model.Review {
 		t.Helper()
 		review := makeReview(task.ID+":1:2", fixed, claim)
 		requireWorkflowSuccess(t, step.checkReviewRegressions(&review, fixed))
 		if Accepted(review, true) || review.Findings[0].Resolved || !review.Findings[0].Blocking || review.Findings[0].Regression == nil {
 			t.Fatalf("unproven model closure dropped the blocker: %+v", review.Findings)
 		}
+		return review
 	}
-	assertBlocked() // A Coder that omitted the check cannot satisfy a model resolution.
+	stagnant := assertBlocked() // A Coder that omitted the check cannot satisfy a model resolution.
+	for range 5 {
+		requireWorkflowSuccess(t, step.applyReview(stagnant))
+		if step.task.Stage != "repair" {
+			t.Fatalf("unproven repair progressed to %s", step.task.Stage)
+		}
+	}
+	if step.task.Recoveries != 1 || step.task.Handoff.NextAction != "recover with new context or another provider" {
+		t.Fatalf("identical proof failures did not reach the recovery checkpoint: %+v", step.task.Progress)
+	}
 	persistCheck("old-repair", red, redOutput)
 	persistCheck("old-repair", green, greenOutput)
 	assertBlocked() // The same check from another attempt cannot be borrowed.
@@ -153,6 +164,16 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 	requireWorkflowSuccess(t, step.checkReviewRegressions(&accepted, fixed))
 	if !Accepted(accepted, true) || !accepted.Findings[0].Resolved {
 		t.Fatalf("named test did not resolve the finding: %+v", accepted.Findings)
+	}
+	step.task.ChecksPassed = false
+	requireWorkflowSuccess(t, step.applyReview(accepted))
+	if step.task.Stage != "repair" {
+		t.Fatalf("verified correction bypassed existing mandatory checks: %s", step.task.Stage)
+	}
+	step.task.ChecksPassed = true
+	requireWorkflowSuccess(t, step.applyReview(accepted))
+	if step.task.Stage != "submitting" || len(step.task.Handoff.CompletedCriteria) != 1 {
+		t.Fatalf("proved repair with passing checks did not become accepted: %s %+v", step.task.Stage, step.task.Handoff.CompletedCriteria)
 	}
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", accepted.Provenance.ReviewID, accepted, 0))
 	requireWorkflowSuccess(t, step.rememberReviewRegressions(accepted))
