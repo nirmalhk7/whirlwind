@@ -63,6 +63,15 @@ workers:
 
 Project setup still runs on registration. Coding requires plan approval.
 
+Different ideas can run in the same role at the same time, even in one repository.
+Each plan has its own ACP session and sandbox; only retries for that same work may
+resume its session. The default limits are four active agents total and two per
+project. Set `workers.global_slots` and `workers.project_slots` to tune them, or
+set `max_concurrent` on a quota pool to limit that provider further. Distinct
+scheduled Ideation runs can overlap, but draft publication still checks the latest
+project history and enforces the same draft cap.
+
+
 The Go/tview TUI displays saved plans, questions, permission requests, attempts, review and verification evidence, and local completion data. Inbox occupies the right pane; focus it and press `a` to choose a direction for approval or `h` for direction history. Direction approval and plan approval are separate. Decisions carry expected record versions and idempotency keys over a user-private Unix socket; the supervisor rechecks them before saving. Whirlwind has no browser frontend or UI server.
 
 See [local integration transports](API.md) and [product boundaries](PRODUCT.md). The shipped supervisor uses private Unix sockets for commands and role-queue admission. The former TCP REST API and GitHub webhook listener are retired.
@@ -216,7 +225,21 @@ Release guards, packaging, and extracted-install checks live in `.github/scripts
 
 ## Settings and recovery
 
-Whirlwind reads project and worker settings from `~/.whirlwind/settings.yaml` by default. With a custom data directory, it reads `settings.yaml` there. Copy existing checkout settings into the data directory before upgrading. The YAML file is authoritative; `--settings` or `WHIRLWIND_SETTINGS_FILE` selects another path. The configuration contains workers, ACP providers, and independent ordered role queues. Explicitly configure each required role; an absent queue cannot borrow a different role's choices. Invalid settings block new dispatch while running attempts retain their recorded configuration.
+Whirlwind reads project and worker settings from `~/.whirlwind/settings.yaml` by default. With a custom data directory, it reads `settings.yaml` there. Copy existing checkout settings into the data directory before upgrading. The YAML file is authoritative; `--settings` or `WHIRLWIND_SETTINGS_FILE` selects another path. A projects-only file works for checkout registration and dashboard inspection. To run all five agents with one installed ACP adapter, add the provider and an explicit shared queue:
+
+```yaml
+mode: agentic
+projects:
+  - /absolute/path/to/repository
+providers:
+  - acp_profile: codex
+agents:
+  default:
+    - provider: codex
+      model: <model ID reported by your installed ACP adapter>
+```
+
+Use `codex`, `claude`, or `cursor` as the bundled profile and provider ID, or keep a full provider definition for a custom ACP command. Install and authenticate the selected adapter separately; do not paste credentials into YAML. Version 1 and the shipped worker settings apply when omitted. `agents.default` is opt-in for the five engineering roles only. Add a role key such as `review` to replace its entire ordered queue; if neither that role nor `default` is set, that role stays unconfigured. Invalid settings block new dispatch while running attempts retain their recorded configuration.
 
 In the dashboard, click a row to open it, scroll to move through lists, or right-click a pane for its actions. Use **[Menu]** for the focused pane and **[Close]** to dismiss dialogs. To move focus and select rows in panes and action menus by hovering in a mouse-capable terminal, add this to the launcher-selected settings file. Hovering never activates an action, and changes apply while the dashboard is open.
 
@@ -224,6 +247,8 @@ In the dashboard, click a row to open it, scroll to move through lists, or right
 dashboard:
   hover_select: true
 ```
+
+Valid edits to the selected YAML take effect while Whirlwind runs. Setting `workers.stopped: true` pauses runner work like the dashboard control; setting it back to `false` restores globally paused work without resuming a plan paused individually. Invalid edits leave the last accepted settings intact and block new work. The dashboard shows `BLOCK`; press `!` for the selected file and error. Fix the file to clear the block without restarting. A change to workflow `mode` is the exception and takes effect on restart.
 
 A role choice selects its ACP provider, model, and supported thinking configuration. Effective settings and configuration version are recorded for each attempt. Missing installation, authentication, or compatible capabilities produce actionable errors. Metadata-only account/quota checks do not authorize native model inference.
 

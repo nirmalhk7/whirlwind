@@ -34,6 +34,34 @@ func (e *Engine) settings(ctx context.Context) Settings {
 	return v
 }
 
+// An explicit pool ceiling protects shared credentials. An unconfigured pool
+// must not silently override the worker slots with a single-agent queue.
+func (s Settings) poolConcurrency(reserve model.QuotaReserve) int {
+	if reserve.MaxConcurrent > 0 {
+		return reserve.MaxConcurrent
+	}
+	return max(1, s.GlobalSlots)
+}
+
+func (s Settings) preparationPoolLimit(pool string) int {
+	reserve, ok := s.Admission.Pools[pool]
+	if !ok {
+		reserve = s.Admission.Pools["*"]
+	}
+	return reserve.MaxConcurrent
+}
+
+func (s Settings) workerSlots(p model.Project) (global, project int) {
+	global, project = s.GlobalSlots, s.ProjectSlots
+	if p.Policy.GlobalSlots > 0 {
+		global = min(global, p.Policy.GlobalSlots)
+	}
+	if p.Policy.ProjectSlots > 0 {
+		project = p.Policy.ProjectSlots
+	}
+	return global, project
+}
+
 // acquire waits for both global and per-project execution capacity, or returns on cancellation.
 func (e *Engine) acquire(ctx context.Context, p model.Project) error {
 	ticker := time.NewTicker(200 * time.Millisecond)
@@ -42,18 +70,14 @@ func (e *Engine) acquire(ctx context.Context, p model.Project) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		settings := e.settings(ctx)
+		settings, err := e.dispatchSettings(ctx)
+		if err != nil {
+			return err
+		}
 		if settings.Stopped {
 			return ErrRunnersStopped
 		}
-		global := settings.GlobalSlots
-		project := settings.ProjectSlots
-		if p.Policy.GlobalSlots > 0 && p.Policy.GlobalSlots < global {
-			global = p.Policy.GlobalSlots
-		}
-		if p.Policy.ProjectSlots > 0 {
-			project = p.Policy.ProjectSlots
-		}
+		global, project := settings.workerSlots(p)
 		e.mu.Lock()
 		total := 0
 		for _, n := range e.active {

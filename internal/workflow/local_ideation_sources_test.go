@@ -64,6 +64,21 @@ func TestBaseraSmokeIdeationUsesCommittedReadme(t *testing.T) {
 	fixture.project.Path = repo
 	head := configureLocalIdeationProject(t, &fixture)
 
+	// Documentation is proposal evidence, not an implementation citation.
+	// Use the real pinned Next.js configuration for the implementation proof.
+	const implementationPath = "next.config.ts"
+	source, err := github.Run(t.Context(), repo, "git", "show", head+":"+implementationPath)
+	requireWorkflowSuccess(t, err)
+	var citation model.ImplementationCitation
+	for i, line := range strings.Split(source, "\n") {
+		if meaningfulImplementationQuote(line) {
+			citation = model.ImplementationCitation{Kind: "code", Ref: implementationPath, Revision: head, StartLine: i + 1, EndLine: i + 1, Quote: line}
+			break
+		}
+	}
+	if citation.Quote == "" {
+		t.Fatal("pinned Basera configuration has no citable content")
+	}
 	topics := []string{"Add a local setup example", "Shorten the startup steps", "Document supported Node versions", "Clarify the README test command"}
 	for i := range fixture.fixture.batch {
 		direction := &fixture.fixture.batch[i]
@@ -72,7 +87,10 @@ func TestBaseraSmokeIdeationUsesCommittedReadme(t *testing.T) {
 		direction.Problem = "The Basera README could be clearer about " + strings.ToLower(topics[i]) + "."
 		direction.Mechanism = "Update the README wording."
 		direction.Components = []string{"README.md"}
-		direction.Evidence = []model.EvidenceRef{{Kind: "code", Ref: "README.md"}}
+		direction.Evidence = []model.EvidenceRef{{Kind: "code", Ref: "README.md"}, {Kind: "code", Ref: implementationPath}}
+		direction.ImplementationState = "not_established"
+		direction.ImplementationExplanation = "The proposed README guidance is not established by the pinned application configuration."
+		direction.ImplementationCitations = []model.ImplementationCitation{citation}
 	}
 	spy := &ideationGitHubSpy{err: errors.New("the Basera fixture has no GitHub credentials")}
 	fixture.engine.GitHub = spy

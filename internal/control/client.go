@@ -87,6 +87,9 @@ func (c *Client) call(ctx context.Context, request Request, response Response) (
 		return Response{}, errors.New("local supervisor response request_id mismatch")
 	}
 	if response.Error != "" {
+		if request.Operation == "inspect.records" && response.Error == ErrInspectionRecordTooLarge.Error() {
+			return Response{}, ErrInspectionRecordTooLarge
+		}
 		return Response{}, errors.New(response.Error)
 	}
 	return response, nil

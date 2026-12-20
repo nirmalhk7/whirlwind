@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -179,7 +180,7 @@ def initial_session(session, data):
     start = send(session, DOWN + ENTER)
     see(session, b"Run logs", start, raw=True)
     see(session, b"run=cancel-attempt", start, raw=True)
-    step(session, ESCAPE, b"returned from run logs")
+    close_modal(session)
     send(session, b"\t")
     checked_wait(
         session,
@@ -262,7 +263,7 @@ def initial_session(session, data):
         session, 1, b"State: plan_approval", expected_title=b"Verify revised fixture output"
     )
     open_plan_review(session, b"Verify revised fixture output")
-    decision(session, data, "plan.review", 1, b"\t" + ENTER)
+    decision(session, data, "plan.review", 1, approve_button_click(session))
     checked_wait(
         session,
         lambda: find_inbox_row(session, "Verify revised fixture output", "approved") is not None,
@@ -392,6 +393,17 @@ def checkout_session(session):
 
 def mouse_button(column, row, button=0):
     return f"\x1b[<{button};{column};{row}M\x1b[<{button};{column};{row}m".encode("ascii")
+
+
+def approve_button_click(session):
+    def button():
+        for row, line in enumerate(session.screen_text().splitlines(), 1):
+            if "Request changes" in line and (match := re.search(r"\bApprove\b", line)):
+                return match.start() + 1, row
+        return None
+
+    checked_wait(session, button, "Approve and Request changes buttons on the same row")
+    return mouse_button(*button())
 
 
 def click_text(session, marker, button=0):
@@ -562,12 +574,33 @@ def mouse_session(session, settings):
     raise AssertionError("mouse quit left the dashboard running")
 
 
+def live_database_session(session, data):
+    see(session, b"read-only database inspection")
+    click_text(session, "Inspect plan in review")
+    see(session, b"State: review")
+    with sqlite3.connect(data / "index.db") as db:
+        updated = db.execute(
+            "UPDATE resources SET data=json_set(data,'$.stage','repair',"
+            "'$.error','Saved repair blocker'), version=version+1 "
+            "WHERE kind='execution_plans' AND id='reviewing-plan' AND version=1"
+        )
+        if updated.rowcount != 1:
+            raise AssertionError("SQLite did not commit exactly one expected fixture row")
+    see(session, b"State: repair")
+    see(session, b"Saved repair blocker")
+    close_modal(session)
+    see(session, b"read-only database inspection")
+    quit_session(session)
+    print("PASS: an open read-only dashboard rendered the next committed plan revision")
+
+
 def main():
     data = Path(sys.argv[1])
     env = fixture_environment(data)
     modes = {
         "marquee": marquee_session,
         "checkout": checkout_session,
+        "live-database": lambda session: live_database_session(session, data),
         "mouse-inspection": mouse_inspection_session,
     }
     if len(sys.argv) == 3 and sys.argv[2] in modes:

@@ -16,14 +16,17 @@ func providerPool(p model.Provider) string {
 	return p.ID
 }
 func (a *agentRun) budgetPolicy() (model.BudgetPolicy, error) {
-	if a.input.Role == "ideate" {
-		return a.discoveryBudgetPolicy()
-	}
-	return a.taskBudgetPolicy()
+	return a.budgetPolicyWithSettings(a.settings(a.ctx).Admission)
 }
 
-func (a *agentRun) discoveryBudgetPolicy() (model.BudgetPolicy, error) {
-	b := a.settings(a.ctx).Admission.DiscoveryBudget
+func (a *agentRun) budgetPolicyWithSettings(settings model.AdmissionSettings) (model.BudgetPolicy, error) {
+	if a.input.Role == "ideate" {
+		return discoveryBudgetPolicy(settings.DiscoveryBudget)
+	}
+	return a.taskBudgetPolicyWithDefault(settings.DefaultBudget)
+}
+
+func discoveryBudgetPolicy(b *model.BudgetPolicy) (model.BudgetPolicy, error) {
 	if b == nil {
 		return model.BudgetPolicy{}, fmt.Errorf("%w: configure a separate finite discovery_budget", store.ErrBudgetExceeded)
 	}
@@ -34,13 +37,14 @@ func (a *agentRun) discoveryBudgetPolicy() (model.BudgetPolicy, error) {
 }
 
 func (a *agentRun) taskBudgetPolicy() (model.BudgetPolicy, error) {
-	var b *model.BudgetPolicy
+	return a.taskBudgetPolicyWithDefault(a.settings(a.ctx).Admission.DefaultBudget)
+}
+
+func (a *agentRun) taskBudgetPolicyWithDefault(b *model.BudgetPolicy) (model.BudgetPolicy, error) {
 	if a.task.Budget != nil {
 		b = a.task.Budget
 	} else if a.project.Policy.Budget != nil {
 		b = a.project.Policy.Budget
-	} else {
-		b = a.settings(a.ctx).Admission.DefaultBudget
 	}
 	if b == nil {
 		if a.task.IdeaID != "" {
@@ -58,18 +62,25 @@ func (a *agentRun) taskBudgetPolicy() (model.BudgetPolicy, error) {
 	return *b, nil
 }
 func (a *agentRun) quotaAdmission(p model.Provider) (model.QuotaReserve, error) {
+	return a.quotaAdmissionWithSettings(p, a.settings(a.ctx).Admission)
+}
+
+func (a *agentRun) quotaAdmissionWithSettings(p model.Provider, settings model.AdmissionSettings) (model.QuotaReserve, error) {
 	if err := a.cooldown(p); err != nil {
 		return model.QuotaReserve{}, err
 	}
-	return a.quotaAdmissionWithoutCooldown(p)
+	return a.quotaAdmissionWithoutCooldownWithSettings(p, settings)
 }
 
 func (a *agentRun) quotaAdmissionWithoutCooldown(p model.Provider) (model.QuotaReserve, error) {
+	return a.quotaAdmissionWithoutCooldownWithSettings(p, a.settings(a.ctx).Admission)
+}
+
+func (a *agentRun) quotaAdmissionWithoutCooldownWithSettings(p model.Provider, settings model.AdmissionSettings) (model.QuotaReserve, error) {
 	if a.timeLimitedPreparation() {
 		return model.QuotaReserve{}, nil
 	}
 	pool := providerPool(p)
-	settings := a.settings(a.ctx).Admission
 	wait := &AdmissionWait{Kind: "quota", Provider: p.ID, Pool: pool, Role: a.input.Role, NextCheck: time.Now().Add(time.Minute)}
 	return a.checkQuotaAdmission(p, pool, settings, wait)
 }

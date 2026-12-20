@@ -19,42 +19,59 @@ func (w *AdmissionWait) Error() string { return w.Reason }
 func (w *AdmissionWait) Unwrap() error { return w.Cause }
 
 func (a *agentRun) reserveAttempt(chosen model.Provider, id string) (model.BudgetReservation, error) {
+	settings, err := a.dispatchSettings(a.ctx)
+	if err != nil {
+		return model.BudgetReservation{}, err
+	}
+	if settings.Stopped {
+		return model.BudgetReservation{}, ErrRunnersStopped
+	}
 	if a.timeLimitedPreparation() {
-		return model.BudgetReservation{}, nil
+		limit := settings.preparationPoolLimit(providerPool(chosen))
+		if limit <= 0 {
+			return model.BudgetReservation{}, nil
+		}
+		r := a.attemptReservation(chosen, id, limit)
+		r.Kind = model.PreparationCapacityReservation
+		return a.saveAttemptReservation(r, a.Store.ReservePreparationCapacity(a.ctx, r))
 	}
-	b, err := a.budgetPolicy()
+	b, err := a.budgetPolicyWithSettings(settings.Admission)
 	if err != nil {
 		return model.BudgetReservation{}, err
 	}
-	reserve, err := a.quotaAdmission(chosen)
+	reserve, err := a.quotaAdmissionWithSettings(chosen, settings.Admission)
 	if err != nil {
 		return model.BudgetReservation{}, err
 	}
-	return a.persistAttemptReservation(chosen, id, reserve, b)
+	return a.persistAttemptReservation(chosen, id, settings.poolConcurrency(reserve), b)
 }
 
-func (a *agentRun) persistAttemptReservation(chosen model.Provider, id string, reserve model.QuotaReserve, b model.BudgetPolicy) (model.BudgetReservation, error) {
-	concurrency := reserve.MaxConcurrent
-	if concurrency <= 0 {
-		concurrency = 1
-	}
-	runtimeSeconds := a.project.Policy.RunTimeoutSeconds
+func (a *agentRun) persistAttemptReservation(chosen model.Provider, id string, concurrency int, b model.BudgetPolicy) (model.BudgetReservation, error) {
+	r := a.attemptReservation(chosen, id, concurrency)
+	r.RuntimeSeconds = a.project.Policy.RunTimeoutSeconds
 	if a.input.Role == "code" {
-		runtimeSeconds = min(runtimeSeconds, int(a.attemptTimeoutLimit()/time.Second))
+		r.RuntimeSeconds = min(r.RuntimeSeconds, int(a.attemptTimeoutLimit()/time.Second))
 	}
-	r := model.BudgetReservation{
+	return a.saveAttemptReservation(r, a.Store.ReserveBudget(a.ctx, r, b))
+}
+
+func (a *agentRun) attemptReservation(chosen model.Provider, id string, concurrency int) model.BudgetReservation {
+	return model.BudgetReservation{
 		AttemptID: id, TaskID: a.task.ID, ProjectID: a.project.ID, Owner: a.owner,
 		OperationID: a.input.OperationID, Stage: a.task.Stage, PlanVersion: a.task.PlanVersion,
 		Role: a.input.Role, Purpose: a.input.Purpose, UnitID: a.input.UnitID,
 		Provider: chosen.ID, Model: a.input.Model, Pool: providerPool(chosen),
-		PoolConcurrency: concurrency, RuntimeSeconds: runtimeSeconds,
+		PoolConcurrency: concurrency,
 	}
-	if err := a.Store.ReserveBudget(a.ctx, r, b); errors.Is(err, store.ErrPoolBusy) {
-		return r, &AdmissionWait{Kind: "capacity", Reason: "Waiting for quota pool capacity", Provider: chosen.ID, Pool: r.Pool, Role: a.input.Role, NextCheck: time.Now().Add(2 * time.Second)}
+}
+
+func (a *agentRun) saveAttemptReservation(r model.BudgetReservation, err error) (model.BudgetReservation, error) {
+	if errors.Is(err, store.ErrPoolBusy) {
+		return r, &AdmissionWait{Kind: "capacity", Reason: "Waiting for quota pool capacity", Provider: r.Provider, Pool: r.Pool, Role: r.Role, NextCheck: time.Now().Add(2 * time.Second)}
 	} else if err != nil {
 		return r, err
 	}
-	record, err := a.Store.Get(a.ctx, "budget_reservations", id)
+	record, err := a.Store.Get(a.ctx, "budget_reservations", r.AttemptID)
 	if err != nil {
 		return r, err
 	}

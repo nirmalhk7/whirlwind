@@ -36,6 +36,7 @@ type Dashboard struct {
 	runRows                      []runRow
 	runID                        string
 	taskView                     bool
+	stateUnavailable             bool
 	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
 	status                       *dashboardStatus
@@ -205,8 +206,7 @@ func (d *Dashboard) submit(request control.Request) {
 }
 
 func (d *Dashboard) submitWithResult(request control.Request, onResult func(error)) {
-	if d.commands == nil {
-		d.status.SetText("Whirlwind | local supervisor unavailable; decisions remain saved and unchanged")
+	if !d.hasCommandHandler("Whirlwind | read-only; no decision was sent to the supervisor") {
 		return
 	}
 	if strings.HasPrefix(request.ResourceID, "idea_") {

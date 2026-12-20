@@ -1,6 +1,6 @@
 package model
 
-// DispatchHealth describes the last sandbox recovery check in this
+// DispatchHealth describes the latest settings and sandbox readiness in this
 // supervisor process. An online supervisor can still be unable to dispatch.
 type DispatchHealth struct {
 	Warning     string `json:"warning,omitempty"`

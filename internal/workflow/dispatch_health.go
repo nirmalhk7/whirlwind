@@ -12,10 +12,26 @@ import (
 )
 
 func (e *Engine) DispatchHealth() model.DispatchHealth {
+	var health model.DispatchHealth
 	if state := e.dispatchHealth.Load(); state != nil {
-		return *state
+		health = *state
 	}
-	return model.DispatchHealth{}
+	if reason := e.settingsBlock.Load(); reason != nil {
+		health.Checked, health.BlockReason = true, *reason
+	}
+	return health
+}
+
+func (e *Engine) dispatchSettings(ctx context.Context) (Settings, error) {
+	if err := e.Store.RefreshSettings(ctx); err != nil {
+		if ctx.Err() == nil {
+			reason := dispatchRecoveryReason(err)
+			e.settingsBlock.Store(&reason)
+		}
+		return Settings{}, err
+	}
+	e.settingsBlock.Store(nil)
+	return e.settings(store.WithoutSettingsSource(ctx)), nil
 }
 
 func (e *Engine) checkDispatchRecovery(ctx context.Context) error {

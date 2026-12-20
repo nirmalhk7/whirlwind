@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -61,7 +62,14 @@ func (s *Source) seedProviders(ctx context.Context, doc *Document) error {
 		if err != nil {
 			return err
 		}
-		doc.Providers = append(doc.Providers, project(p))
+		entry := project(p)
+		if entry.ACPProfile != "" {
+			profileOnly := Provider{ACPProfile: entry.ACPProfile}
+			if reflect.DeepEqual(entry, profileOnly.withProfileDefaults()) {
+				entry = profileOnly
+			}
+		}
+		doc.Providers = append(doc.Providers, entry)
 	}
 	return nil
 }

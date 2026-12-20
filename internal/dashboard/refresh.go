@@ -19,18 +19,24 @@ type inspection struct {
 // completed read, so database delays cannot freeze keyboard handling. The
 // context controls the reader lifetime.
 func (d *Dashboard) Watch(ctx context.Context, load func(context.Context) (control.Snapshot, error)) <-chan struct{} {
+	d.stateUnavailable = true
 	var latest atomic.Pointer[inspection]
 	d.SetBeforeDrawFunc(func(tcell.Screen) bool {
 		if d.modal != nil {
 			d.inboxMarqueeActive.Store(false)
 		}
 		if result := latest.Swap(nil); result != nil {
+			d.stateUnavailable = result.err != nil
 			if result.err != nil {
 				d.updateRunnerStatus(nil)
-				d.status.SetText("Whirlwind | State unavailable: " + result.err.Error())
+				d.status.SetText("Whirlwind | Live refresh failed; showing last successful view: " + result.err.Error())
+				if d.taskView && d.modal == d.detail {
+					d.detail.SetTitle(" Task details (last known state) ")
+				}
 			} else {
 				d.status.SetText(d.supervisorStatus(result.snapshot))
 				d.Present(result.snapshot)
+				d.refreshOpenTaskRecovery()
 			}
 		}
 		return false
