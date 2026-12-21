@@ -197,7 +197,7 @@ func (e *Engine) resolveLocalPlanNotices(ctx context.Context, id string) ([]stor
 }
 
 func (e *Engine) refreshLocalApprovals(ctx context.Context) {
-	rows, err := e.Store.List(ctx, "execution_plans")
+	rows, err := e.Store.ListLocalApprovalCandidates(ctx)
 	if err != nil {
 		return
 	}
