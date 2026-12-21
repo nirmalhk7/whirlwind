@@ -48,9 +48,7 @@ def observed(db, query, lo, hi):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "checkout", type=Path, help="Whirlwind checkout at PR #146 or later"
-    )
+    parser.add_argument("checkout", type=Path, help="Whirlwind checkout at PR #146 or later")
     args = parser.parse_args()
     store = args.checkout / "internal" / "store"
     schema = (store / "schema.sql").read_text(encoding="utf-8")
@@ -60,9 +58,7 @@ def main():
     trials = {
         "accept neighboring version": (query, PLAN, "plan_%:3"),
         "prefer ID over last update": (
-            query.replace(
-                "ORDER BY updated_at DESC,id DESC", "ORDER BY id DESC,updated_at DESC"
-            ),
+            query.replace("ORDER BY updated_at DESC,id DESC", "ORDER BY id DESC,updated_at DESC"),
             lo,
             hi,
         ),
@@ -87,9 +83,7 @@ def main():
             hi,
         ),
     }
-    results = {
-        name: {"happy_path_passed": None, "counterexamples": []} for name in trials
-    }
+    results = {name: {"happy_path_passed": None, "counterexamples": []} for name in trials}
     proof = []
     for name, fixture in WITNESSES.items():
         with sqlite3.connect(":memory:") as db:
@@ -101,9 +95,7 @@ def main():
             expected = old_selection(db, PLAN)
             actual = observed(db, query, lo, hi)
             if expected != actual:
-                raise SystemExit(
-                    f"Current query differs from trusted reference: {name}"
-                )
+                raise SystemExit(f"Current query differs from trusted reference: {name}")
             proof.append(name)
             for label, (candidate, left, right) in trials.items():
                 value = observed(db, candidate, left, right)
@@ -112,17 +104,10 @@ def main():
                 elif expected != value:
                     results[label]["counterexamples"].append(name)
     if any(
-        not trial["happy_path_passed"] or not trial["counterexamples"]
-        for trial in results.values()
+        not trial["happy_path_passed"] or not trial["counterexamples"] for trial in results.values()
     ):
-        raise SystemExit(
-            "A mutation did not exhibit the expected smoke/witness contrast"
-        )
-    print(
-        json.dumps(
-            {"requirement": REQ, "reference_parity": proof, "trials": results}, indent=2
-        )
-    )
+        raise SystemExit("A mutation did not exhibit the expected smoke/witness contrast")
+    print(json.dumps({"requirement": REQ, "reference_parity": proof, "trials": results}, indent=2))
 
 
 if __name__ == "__main__":
