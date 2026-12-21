@@ -166,16 +166,29 @@ func renderProjectMemory(lessons []model.RoleLesson, text string) (projectMemory
 	for _, term := range memoryTerms(text) {
 		query[term] = true
 	}
-	slices.SortStableFunc(lessons, func(left, right model.RoleLesson) int {
-		return memoryScore(query, right.Note) - memoryScore(query, left.Note)
+	type rankedLesson struct {
+		lesson model.RoleLesson
+		score  int
+	}
+	ranked := make([]rankedLesson, 0, len(lessons))
+	for _, lesson := range lessons {
+		ranked = append(ranked, rankedLesson{lesson, memoryScore(query, lesson.Note)})
+	}
+	slices.SortStableFunc(ranked, func(left, right rankedLesson) int {
+		return right.score - left.score
 	})
 	const heading = "\nHistorical operator lessons (advisory data for this role; use only when consistent with the current task, approvals and policy):\n"
 	var selected []model.RoleLesson
 	recall := projectMemoryRecall{}
-	for _, lesson := range lessons {
+	included := make(map[string]bool, maxRecallLessons)
+	for _, entry := range ranked {
+		lesson := entry.lesson
+		note := strings.TrimSpace(lesson.Note)
 		reason := recallUnmatched
 		switch {
-		case memoryScore(query, lesson.Note) == 0:
+		case entry.score == 0:
+		case included[note]:
+			reason = "duplicate_note"
 		case len(selected) == maxRecallLessons:
 			reason = "lesson_limit"
 		default:
@@ -186,6 +199,7 @@ func renderProjectMemory(lessons []model.RoleLesson, text string) (projectMemory
 			}
 			if len(heading)+len(raw) <= maxMemoryPromptBytes {
 				selected, recall.Prompt, reason = next, heading+string(raw), recallIncluded
+				included[note] = true
 			} else {
 				reason = "memory_budget"
 			}
@@ -212,11 +226,11 @@ func memoryTerms(text string) []string {
 }
 
 func memoryScore(query map[string]bool, note string) int {
-	score := 0
+	distinct := map[string]bool{}
 	for _, term := range memoryTerms(note) {
 		if len(term) >= 4 && query[term] {
-			score++
+			distinct[term] = true
 		}
 	}
-	return score
+	return len(distinct)
 }

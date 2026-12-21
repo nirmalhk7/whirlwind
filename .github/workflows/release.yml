@@ -71,6 +71,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" -color .github/workflows/release.yml
           node --test .github/scripts/release.test.mjs
           python3 .github/scripts/test-race-macos.py
+          python3 scripts/whirlwind-review-witness.py .
       - name: Build and package native commands
         shell: bash
         env:

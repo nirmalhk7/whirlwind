@@ -82,7 +82,6 @@ func (step *taskStep) reviewRepairPrompt(blocker, purpose string) (string, error
 		"Plan": step.approvedPlanPrompt(), "Base": step.task.Base, "ReplayPaths": replayPaths,
 		"VerificationFailure": blocker, "EvidenceReplay": purpose,
 		"Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)),
-		"Handoff":  jsonText(step.task.Handoff),
 	})
 	if err == nil && purpose == repairTDDEvidencePurpose {
 		prompt += step.repairEvidenceCheckIDs()

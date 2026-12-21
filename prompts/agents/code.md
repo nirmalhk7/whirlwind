@@ -13,7 +13,7 @@ Handoff:
 {{.Handoff}}
 {{end}}
 
-{{define "repair"}}Correct unresolved verification and review findings. You may edit any project-policy-permitted file necessary for the correction. Explain why any additional files are needed. Preserve the approved requirements.
+{{define "repair"}}Correct unresolved verification and review findings. You may edit any project-policy-permitted file necessary for the correction. Explain why any additional files are needed. Preserve the approved requirements. Start from the current candidate and reproduce the unresolved counterexample if one is supplied. Inspect only the affected path and dependencies first; expand when the evidence requires it.
 {{template "coding evidence"}}
 If you strengthen an existing regression test, run the updated test on the original broken production snapshot before restoring the candidate and rerunning it. Use the base commit {{.Base}} if it is the original failing snapshot. Restore only the relevant files in the worktree and keep the new tests identical for both runs. Record fresh passing evidence before adding unrelated documentation. Leave the Git index and refs to Whirlwind.
 {{if .ReplayPaths}}Restore these non-test paths to the pinned base for red: {{.ReplayPaths}}
@@ -27,8 +27,8 @@ Plan:
 {{end}}
 {{end}}Findings:
 {{.Findings}}
-Handoff:
-{{.Handoff}}
+{{if .Handoff}}Handoff:
+{{.Handoff}}{{end}}
 {{end}}
 
 {{define "integrate"}}Resolve the listed conflicts by editing only those files. Preserve both intended changes and report the resolution or blocker. The supervisor validates and stages the files, then continues the cherry-pick. Leave the Git index, refs, and sequencer state to the supervisor.
