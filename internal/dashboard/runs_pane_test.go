@@ -259,6 +259,27 @@ func TestInboxTaskInspectionRemainsSelectedAcrossRunRefresh(t *testing.T) {
 	}
 }
 
+func TestTaskChooserClosesWhenItsPlansDisappear(t *testing.T) {
+	d := New()
+	snapshot := control.Snapshot{
+		"projects":        {record("p", model.Project{ID: "p"})},
+		"execution_plans": {record("task", model.ExecutionPlan{ID: "task", ProjectID: "p"})},
+	}
+	d.Present(snapshot)
+	d.SetFocus(d.inbox)
+	d.input(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	chooser, ok := d.modal.(*tview.List)
+	if !ok {
+		t.Fatalf("opening tasks showed %T", d.modal)
+	}
+	delete(snapshot, "execution_plans")
+	d.Present(snapshot)
+	chooser.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {})
+	if d.modal != nil || !strings.Contains(d.status.GetText(false), "task no longer available") {
+		t.Fatalf("selecting a removed task left %T and status %q", d.modal, d.status.GetText(false))
+	}
+}
+
 func TestUnreadableRunsClearStaleHistory(t *testing.T) {
 	d := New()
 	d.Present(control.Snapshot{"sessions": {record("old", model.Attempt{AttemptID: "old", Role: "code"})}})

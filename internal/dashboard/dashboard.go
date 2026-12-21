@@ -144,6 +144,7 @@ func (d *Dashboard) initializeInbox() {
 	d.inbox.SetBorder(true).SetTitle(inboxTitle)
 	d.inbox.SetDrawFunc(d.drawInboxMarquee)
 	d.inbox.SetSelectedFunc(func(index int, _, _ string, _ rune) {
+		d.taskView = false
 		if d.inboxDirectionIndex(index) >= 0 {
 			d.syncInboxDirection(index)
 			d.confirmDirection()

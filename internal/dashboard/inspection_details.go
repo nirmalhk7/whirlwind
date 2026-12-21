@@ -17,6 +17,10 @@ const (
 const listBulletFormat = "- %s\n"
 
 func (d *Dashboard) openTaskDetails(index int) {
+	if index < 0 || index >= len(d.planRows) {
+		d.status.SetText("Whirlwind | task no longer available; press t to pick another")
+		return
+	}
 	d.plans.SetCurrentItem(index)
 	d.taskView = true
 	d.inspectTaskRecovery(d.planRows[index].ID)

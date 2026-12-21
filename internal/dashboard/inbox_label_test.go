@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 
 	"whirlwind/internal/control"
 	"whirlwind/internal/model"
@@ -230,7 +231,10 @@ func TestInboxOnlyShowsLatestPlanForIdea(t *testing.T) {
 }
 
 func TestInboxQuestionShortcutRequiresSelectedPlan(t *testing.T) {
-	for _, name := range []string{"highlighted proposal", "removed task selection", "removed open task selection"} {
+	for _, name := range []string{
+		"highlighted proposal", "left click on same row", "right click on same row",
+		"removed task selection", "removed open task selection",
+	} {
 		t.Run(name, func(t *testing.T) {
 			d := New(t.TempDir())
 			fallback := model.ExecutionPlan{
@@ -252,13 +256,29 @@ func TestInboxQuestionShortcutRequiresSelectedPlan(t *testing.T) {
 			if len(d.inboxRows) < 2 || d.inboxRows[0].directionID != "proposal" || d.inboxRows[1].taskID != fallback.ID {
 				t.Fatalf("unexpected fixture Inbox rows: %+v", d.inboxRows)
 			}
-			if name == "highlighted proposal" {
+			switch name {
+			case "highlighted proposal":
 				d.inbox.SetCurrentItem(1)
 				if d.selectInboxPlan(1) < 0 {
 					t.Fatal("could not select the fixture's paused plan")
 				}
 				d.inbox.SetCurrentItem(0)
-			} else {
+			case "left click on same row", "right click on same row":
+				dashboardScreen(t, d)
+				d.taskView = true
+				d.ForceDraw()
+				x, y, _, _ := d.inbox.GetInnerRect()
+				// The proposal already has the highlight when the operator clicks it.
+				if name == "left click on same row" {
+					d.captureInboxClick(tview.MouseLeftClick, tcell.NewEventMouse(x, y, tcell.Button1, tcell.ModNone))
+				} else {
+					d.captureDashboardMouse(tcell.NewEventMouse(x, y, tcell.Button3, tcell.ModNone), tview.MouseRightClick)
+				}
+				if d.modal == nil || d.inbox.GetCurrentItem() != 0 {
+					t.Fatal("click did not open the highlighted proposal's view or menu")
+				}
+				d.closeModal()
+			default:
 				d.plans.SetCurrentItem(1)
 				d.taskView = true
 				if name == "removed open task selection" {
