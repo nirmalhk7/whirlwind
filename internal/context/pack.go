@@ -54,17 +54,16 @@ func (i Index) Pack(request PackRequest) (ContextPack, error) {
 	}
 	pack := ContextPack{Commit: i.Commit, Role: request.Role, PolicyHash: request.PolicyHash, CountMethod: "utf8_bytes_upper_estimate", Included: []string{}, Omitted: []string{}}
 	selected := packPayload{i.Commit, request.Role, request.PolicyHash, []Entry{}, []string{}}
-	advisory := ""
-	render := func() string {
-		raw, _ := json.Marshal(selected)
-		return request.Required + advisory + "\nSelected repository context (excerpts; read referenced files for omitted content):\n" + string(raw)
-	}
-	requiredBytes := len(render())
-	if requiredBytes > limit {
+	const contextHeader = "\nSelected repository context (excerpts; read referenced files for omitted content):\n"
+	emptyPayload, _ := json.Marshal(selected)
+	remaining := limit - len(request.Required) - len(contextHeader) - len(emptyPayload)
+	if remaining < 0 {
 		return pack, errors.New("required instructions exceed context input allowance; increase context_input_tokens or reduce task scope")
 	}
-	if len(request.Advisory) <= limit-requiredBytes {
+	advisory := ""
+	if len(request.Advisory) <= remaining {
 		advisory = request.Advisory
+		remaining -= len(advisory)
 		pack.AdvisoryIncluded = advisory != ""
 	}
 	entries := packEntries(i, request)
@@ -87,11 +86,14 @@ func (i Index) Pack(request PackRequest) (ContextPack, error) {
 		if original == "" {
 			original = entry.Text
 		}
-		if fitPackEntry(&selected, entry, len(original), limit, render) {
+		size, included := fitPackEntry(&selected, entry, len(original), remaining)
+		remaining -= size
+		if included {
 			pack.Included = append(pack.Included, entry.Path)
 		}
 	}
-	prompt := render()
+	raw, _ := json.Marshal(selected)
+	prompt := request.Required + advisory + contextHeader + string(raw)
 	if len(prompt) > limit {
 		return ContextPack{}, errors.New("serialized context exceeds context input allowance")
 	}
@@ -134,45 +136,63 @@ func packEntries(index Index, request PackRequest) []Entry {
 	return entries
 }
 
-func fitPackEntry(selected *packPayload, entry Entry, originalLength, limit int, render func() string) bool {
-	selected.Files = append(selected.Files, entry)
-	index := len(selected.Files) - 1
-	if len(render()) > limit {
-		return fitTruncatedPackEntry(selected, entry, index, limit, render)
+// Each array starts empty. An added element consumes its encoded length and
+// a comma when the array already holds an element.
+func arrayElementSize(encodedBytes, previousElements int) int {
+	if previousElements > 0 {
+		return encodedBytes + 1
 	}
-	if len(entry.Text) < originalLength {
-		selected.Omitted = append(selected.Omitted, entry.Path)
-		if len(render()) > limit {
-			selected.Omitted = selected.Omitted[:len(selected.Omitted)-1]
-			selected.Files = selected.Files[:index]
-			return false
-		}
-	}
-	return true
+	return encodedBytes
 }
 
-func fitTruncatedPackEntry(selected *packPayload, entry Entry, index, limit int, render func() string) bool {
-	// Mark truncation before fitting so reference metadata is included in budget.
+func fitPackEntry(selected *packPayload, entry Entry, originalLength, remaining int) (int, bool) {
+	raw, _ := json.Marshal(entry)
+	fileSize := arrayElementSize(len(raw), len(selected.Files))
+	if fileSize <= remaining && len(entry.Text) >= originalLength {
+		selected.Files = append(selected.Files, entry)
+		return fileSize, true
+	}
+
+	path, _ := json.Marshal(entry.Path)
+	pathSize := arrayElementSize(len(path), len(selected.Omitted))
+	if pathSize > remaining {
+		return 0, false
+	}
+	if fileSize > remaining {
+		entry, fileSize = truncatePackEntry(entry, len(selected.Files), remaining-pathSize)
+	} else if fileSize > remaining-pathSize {
+		return 0, false
+	}
 	selected.Omitted = append(selected.Omitted, entry.Path)
-	lo, hi := 0, len(entry.Text)
+	if fileSize > 0 {
+		selected.Files = append(selected.Files, entry)
+	}
+	return fileSize + pathSize, fileSize > 0
+}
+
+func truncatePackEntry(entry Entry, previousFiles, remaining int) (Entry, int) {
+	text := entry.Text
+	entry.Text = ""
+	empty, _ := json.Marshal(entry)
+	// The empty text field already accounts for its two quotation marks.
+	fixedSize := arrayElementSize(len(empty)-2, previousFiles)
+	lo, hi := 0, len(text)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		selected.Files[index].Text = utf8Prefix(entry.Text, mid)
-		if len(render()) <= limit {
+		raw, _ := json.Marshal(utf8Prefix(text, mid))
+		if fixedSize+len(raw) <= remaining {
 			lo = mid
 		} else {
 			hi = mid - 1
 		}
 	}
-	selected.Files[index].Text = utf8Prefix(entry.Text, lo)
-	if lo == 0 || len(render()) > limit {
-		selected.Files = selected.Files[:index]
-		if len(render()) > limit {
-			selected.Omitted = selected.Omitted[:len(selected.Omitted)-1]
-		}
-		return false
+	entry.Text = utf8Prefix(text, lo)
+	raw, _ := json.Marshal(entry.Text)
+	size := fixedSize + len(raw)
+	if lo == 0 || size > remaining {
+		return entry, 0
 	}
-	return true
+	return entry, size
 }
 
 func utf8Prefix(value string, limit int) string {

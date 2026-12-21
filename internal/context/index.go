@@ -1,6 +1,7 @@
 package context
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"maps"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type ActionMarker struct {
@@ -108,9 +111,24 @@ func (i Index) Search(query string, limit int) []Entry {
 		score float64
 	}
 	hits := []hit{}
-	words := strings.Fields(strings.ToLower(query))
+	words := slices.DeleteFunc(strings.Fields(strings.ToLower(query)), func(word string) bool {
+		return len(word) < 3
+	})
+	if len(words) == 0 {
+		return []Entry{}
+	}
+	var lowerBuffer [256]byte
+	lowerText := lowerBuffer[:0]
 	for _, e := range i.Files {
-		score := e.searchScore(words)
+		var normalized []byte
+		if len(e.Text) <= maxSourceBlobBytes {
+			if offset := lexicalLowercaseOffset(e.Text); offset < len(e.Text) {
+				lowerText = append(lowerText[:0], e.Text[:offset]...)
+				lowerText = appendLowerText(lowerText, e.Text[offset:])
+				normalized = lowerText
+			}
+		}
+		score := e.searchScore(words, normalized)
 		if score > 0 {
 			hits = append(hits, hit{e, score})
 		}
@@ -149,18 +167,50 @@ func (i Index) Category() string {
 	return category
 }
 
-func (e Entry) searchScore(words []string) float64 {
+func (e Entry) searchScore(words []string, lowerText []byte) float64 {
 	score := 0.0
 	hay := strings.ToLower(e.Path + " " + strings.Join(e.Symbols, " "))
-	text := strings.ToLower(e.Text)
+	text := e.Text
+	if len(text) > maxSourceBlobBytes {
+		text = strings.ToLower(text)
+	}
 	for _, w := range words {
-		if len(w) < 3 {
-			continue
-		}
 		if strings.Contains(hay, w) {
 			score += 5
 		}
-		score += float64(strings.Count(text, w))
+		if lowerText == nil {
+			score += float64(strings.Count(text, w))
+		} else {
+			score += float64(bytes.Count(lowerText, []byte(w)))
+		}
 	}
 	return score
+}
+
+// lexicalLowercaseOffset locates the first byte that needs case conversion
+// or Unicode decoding. A lowercase ASCII source string can be searched as is.
+func lexicalLowercaseOffset(text string) int {
+	for offset := 0; offset < len(text); offset++ {
+		c := text[offset]
+		if c >= utf8.RuneSelf || ('A' <= c && c <= 'Z') {
+			return offset
+		}
+	}
+	return len(text)
+}
+
+// appendLowerText uses the same simple Unicode mapping as strings.ToLower.
+// Ranging over malformed text supplies one replacement rune per invalid byte.
+func appendLowerText(dst []byte, text string) []byte {
+	for _, r := range text {
+		if r < utf8.RuneSelf {
+			if 'A' <= r && r <= 'Z' {
+				r += 'a' - 'A'
+			}
+			dst = append(dst, byte(r))
+		} else {
+			dst = utf8.AppendRune(dst, unicode.ToLower(r))
+		}
+	}
+	return dst
 }

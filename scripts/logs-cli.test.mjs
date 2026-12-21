@@ -318,3 +318,15 @@ test("structured follow joins split records and UTF-8 before rendering", async (
   await stream.waitFor('message="partial \u{1f44b}"');
   assert.equal(stream.output().match(/partial/g)?.length, 1);
 });
+
+test("logs joins long UTF-8 lines across reads and flushes the final fragment", async (t) => {
+  const { data, run } = await fixture(t);
+  const line = "x".repeat(65535) + "🧪" + "y".repeat(130000);
+  const tail = "z".repeat(90000);
+  await writeFile(join(data, "dashboard.log"), line + "\r\n\n" + tail);
+  const { stdout } = await run("logs");
+  const expected = [line, "", tail]
+    .map((value) => 'source="dashboard.log" message=' + JSON.stringify(value) + "\n")
+    .join("");
+  assert.equal(stdout.replace(/\x1b\[\d+m/g, ""), expected);
+});

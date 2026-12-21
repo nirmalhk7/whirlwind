@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"whirlwind/internal/store"
 	"whirlwind/internal/verification"
@@ -25,5 +26,12 @@ func (a *agentAttempt) saveCodingQlty(ctx context.Context, phase, check string, 
 	if err != nil {
 		return err
 	}
-	return a.Store.Put(ctx, "coding_hook_findings", store.ID(), json.RawMessage(record), 0)
+	// The scanner may have finished writing SARIF just before cancellation.
+	// Bound the evidence write independently, before hook scratch is removed.
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := a.Store.Put(persistCtx, "coding_hook_findings", store.ID(), json.RawMessage(record), 0); err != nil {
+		return err
+	}
+	return ctx.Err()
 }

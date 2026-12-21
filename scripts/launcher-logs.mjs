@@ -35,7 +35,7 @@ async function readLog(path, state, render, flush) {
       if (bytesRead !== current.length || !current.equals(state.prefix)) offset = 0;
     }
     if (offset === 0) await flush(path, state);
-    const buffer = Buffer.alloc(64 * 1024);
+    const buffer = Buffer.alloc(Math.min(64 * 1024, stat.size - offset));
     while (offset < stat.size) {
       const { bytesRead } = await file.read(
         buffer,
@@ -112,10 +112,17 @@ export async function logs({ follow = false, raw = false } = {}) {
   const render = raw
     ? renderRaw
     : async (path, state, chunk) => {
-        const lines = (state.pending + state.decoder.write(chunk)).split("\n");
-        state.pending = lines.pop();
-        if (lines.length)
-          await write(lines.map((line) => format(relative(config.data, path), line)).join(""));
+        // Split only new text. A single verification line can span many reads.
+        const lines = state.decoder.write(chunk).split("\n");
+        const tail = lines.pop();
+        if (!lines.length) {
+          state.pending += tail;
+          return;
+        }
+        lines[0] = state.pending + lines[0];
+        state.pending = tail;
+        const source = relative(config.data, path);
+        await write(lines.map((line) => format(source, line)).join(""));
       };
   const flush = async (path, state) => {
     if (raw) return;
