@@ -79,6 +79,7 @@ func (a *agentRun) buildContextPack() error {
 	if err != nil {
 		return err
 	}
+	advisory.Prompt += a.reviewRegressionPrompt(maxMemoryPromptBytes - len(advisory.Prompt))
 	pack, err := a.index.Pack(ctxengine.PackRequest{Required: a.input.Prompt, Advisory: advisory.Prompt, Query: a.task.Issue.Title + " " + a.task.Issue.Body, Role: a.input.Role, PolicyHash: a.project.PolicyHash, MaxInputTokens: a.project.Policy.ContextInputTokens, Additional: extra})
 	if err != nil {
 		return err

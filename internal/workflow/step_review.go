@@ -111,6 +111,9 @@ func (step *taskStep) performReview() (model.Review, string, error) {
 	_ = json.Unmarshal([]byte(step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))), &previous)
 	review.Findings = append(review.Findings, additionalFileFindings(snapshot.AdditionalFiles, review.AdditionalFiles, previous.Findings)...)
 	review.Findings = MergeFindings(previous.Findings, review.Findings)
+	if err := step.checkReviewRegressions(&review, snapshot.Commit); err != nil {
+		return review, "", err
+	}
 	return review, snapshot.Commit, nil
 }
 func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
@@ -343,6 +346,9 @@ func (step *taskStep) saveReview(review model.Review) error {
 	review.Provenance = &model.Provenance{Task: step.task.ID, PlanVersion: step.task.PlanVersion, Head: step.task.ReviewedCommit, Base: step.task.Base, PolicyHash: step.project.PolicyHash, VerificationID: step.task.VerificationID, ReviewID: key, AttemptIDs: attempts}
 	review.Adherence.Provenance = *review.Provenance
 	step.pending = append(step.pending, store.Change{Kind: "reviews", ID: key, Value: review})
+	if err := step.rememberReviewRegressions(review); err != nil {
+		return err
+	}
 	for _, finding := range review.Findings {
 		key := fmt.Sprintf("%s:%d:%s", step.task.ID, step.task.PlanVersion, finding.ID)
 		old, err := step.Store.Get(step.ctx, "findings", key)

@@ -81,12 +81,30 @@ func (step *taskStep) reviewRepairPrompt(blocker, purpose string) (string, error
 	prompt, err := agents.Render("repair", map[string]string{
 		"Plan": step.approvedPlanPrompt(), "Base": step.task.Base, "ReplayPaths": replayPaths,
 		"VerificationFailure": blocker, "EvidenceReplay": purpose,
-		"Findings": step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)),
+		"Findings": step.repairFindings(purpose),
 	})
 	if err == nil && purpose == repairTDDEvidencePurpose {
 		prompt += step.repairEvidenceCheckIDs()
 	}
 	return prompt, err
+}
+
+// Keep named regressions actionable without replaying the previous review's
+// passing requirements and narrative. Unverified criteria remain in scope.
+func (step *taskStep) repairFindings(purpose string) string {
+	if purpose == "" && reviewRegressionEnabled(step.project) && step.task.ReviewID != "" {
+		record, err := step.Store.Get(step.ctx, "reviews", step.task.ReviewID)
+		review, decodeErr := store.Decode[model.Review](record)
+		p := review.Provenance
+		if err == nil && decodeErr == nil && p != nil && p.ReviewID == record.ID &&
+			provenanceMatchesTask(p, step.task) && p.Head == step.task.ReviewedCommit && p.PolicyHash == step.project.PolicyHash &&
+			slices.ContainsFunc(review.Findings, func(f model.Finding) bool { return !f.Resolved && supportedReviewRegression(step.project, f) }) {
+			findings := slices.DeleteFunc(slices.Clone(review.Findings), func(f model.Finding) bool { return f.Resolved || !f.Blocking })
+			criteria := slices.DeleteFunc(slices.Clone(review.Requirements), func(r model.RequirementResult) bool { return r.Status == "pass" })
+			return jsonText(map[string]any{"reviewed_commit": p.Head, "findings": findings, "unverified_requirements": criteria})
+		}
+	}
+	return step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))
 }
 
 func (step *taskStep) repairEvidenceCheckIDs() string {
