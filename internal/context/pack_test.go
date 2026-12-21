@@ -2,6 +2,7 @@ package context
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -124,5 +125,35 @@ func TestContextPackCountsWholeUTF8AdvisoryAtAllowance(t *testing.T) {
 	overflow, err := idx.Pack(request)
 	if err == nil || overflow.Prompt != "" || overflow.ID != "" {
 		t.Fatalf("required overflow emitted a pack: %+v, %v", overflow, err)
+	}
+}
+
+func TestContextPackExactJSONAtAllowance(t *testing.T) {
+	const (
+		header = "Mandatory\nSelected repository context (excerpts; read referenced files for omitted content):\n"
+		full   = header + `{"commit":"sha","role":"review","policy_hash":"policy","files":[{"path":"a\u003c.go","text":"needle 🧪\u003c","symbols":null,"todos":null},{"path":"b\u0026.go","text":"needle\n\u2028","symbols":null,"todos":null}],"omitted":[]}`
+		omit   = header + `{"commit":"sha","role":"review","policy_hash":"policy","files":[{"path":"a\u003c.go","text":"needle 🧪\u003c","symbols":null,"todos":null}],"omitted":["b\u0026.go"]}`
+	)
+	index := Index{Commit: "sha", Files: map[string]Entry{
+		"a<.go": {Path: "a<.go", Text: "needle 🧪<"},
+		"b&.go": {Path: "b&.go", Text: "needle\n\u2028"},
+	}}
+	cases := []struct {
+		prompt   string
+		included []string
+		omitted  []string
+	}{
+		{full, []string{"a<.go", "b&.go"}, []string{}},
+		{omit, []string{"a<.go"}, []string{"b&.go"}},
+	}
+	for _, tc := range cases {
+		pack, err := index.Pack(PackRequest{Required: "Mandatory", Advisory: strings.Repeat("x", len(full)), Query: "needle", Role: "review", PolicyHash: "policy", MaxInputTokens: len(tc.prompt)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pack.Prompt != tc.prompt || pack.EstimatedTokens != len(tc.prompt) || pack.AdvisoryIncluded ||
+			!slices.Equal(pack.Included, tc.included) || !slices.Equal(pack.Omitted, tc.omitted) {
+			t.Fatalf("allowance %d: unexpected pack %+v", len(tc.prompt), pack)
+		}
 	}
 }
