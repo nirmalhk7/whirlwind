@@ -58,7 +58,16 @@ func (d SupervisorDispatcher) readRecords(ctx context.Context, request Request, 
 	}
 	page = RecordPage{Kind: kind, ProjectID: request.ProjectID, Cursor: request.EventCursor, Records: make([]model.Record, 0, limit)}
 	query := "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? AND rowid>? AND (?='' OR CASE WHEN kind='operations' THEN json_extract(data,'$.subject') ELSE json_extract(data,'$.project_id') END=?) ORDER BY rowid LIMIT ?"
-	rows, err := d.DB.QueryContext(ctx, query, kind, request.EventCursor, request.ProjectID, request.ProjectID, limit+1)
+	args := []any{kind, request.EventCursor, request.ProjectID, request.ProjectID, limit + 1}
+	if request.ProjectID == "" {
+		// Page the covering (kind, id) index before loading potentially large JSON
+		// bodies. Only the selected rows and the lookahead need their payloads.
+		query = `SELECT rowid,id,version,data,updated_at FROM resources WHERE rowid IN (
+			SELECT rowid FROM resources WHERE kind=? AND rowid>? ORDER BY rowid LIMIT ?
+		) ORDER BY rowid`
+		args = []any{kind, request.EventCursor, limit + 1}
+	}
+	rows, err := d.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, err
 	}
