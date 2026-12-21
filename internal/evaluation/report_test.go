@@ -132,3 +132,40 @@ func TestOutcomeHistoryKeepsMergeAcceptanceAndRegressionDistinct(t *testing.T) {
 		t.Fatalf("outcome history collapsed: %+v", report)
 	}
 }
+
+func TestComparisonMeasuresVerifiedYieldIncludingFailedAndBackgroundUsage(t *testing.T) {
+	baseline := comparisonFixture(false)
+	first, second := baseline.Results[0].Inputs, baseline.Results[1].Inputs
+	candidate := Build([]Sample{
+		{Task: model.ExecutionPlan{ID: "good"}, Inputs: first, Verified: true, Usage: model.UsageReport{Attempts: 1, TotalTokens: 25000}},
+		{Task: model.ExecutionPlan{ID: "failed", Stage: "error"}, Inputs: second, Usage: model.UsageReport{Attempts: 1, TotalTokens: 15000}},
+		{Operation: true, Usage: model.UsageReport{Attempts: 1, TotalTokens: 10000}},
+	})
+	candidate.CorpusID = baseline.CorpusID
+	got := Compare(baseline, candidate)
+	if got.Eligible || got.Efficiency == nil || got.Efficiency.Candidate.VerifiedPer100kTokens != 2 ||
+		got.Efficiency.Candidate.VerifiedTasks != 1 || got.Efficiency.Candidate.ReportedTokens != 50000 {
+		t.Fatalf("regressed candidate should have descriptive yield, including failed and operation usage: %+v", got)
+	}
+}
+
+func TestComparisonOmitsVerifiedYieldWithoutUsableMetering(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Report)
+	}{
+		{"unmatched", func(r *Report) { r.Results[0].Inputs.ModelConfig = "other" }},
+		{"unknown", func(r *Report) { r.UnknownTokenAttempts = 1 }},
+		{"zero", func(r *Report) { r.ReportedTokens = 0 }},
+		{"in flight", func(r *Report) { r.Results[0].Usage.ActiveAttempts = 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline, candidate := comparisonFixture(false), comparisonFixture(true)
+			tc.edit(&candidate)
+			got := Compare(baseline, candidate)
+			if got.Eligible || got.Efficiency != nil {
+				t.Fatalf("unusable metering supports claim: %+v", got)
+			}
+		})
+	}
+}

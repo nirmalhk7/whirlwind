@@ -55,7 +55,7 @@ func (v *fixturePilotVerifier) Measure(ctx context.Context, check pilotCase, has
 }
 
 func TestCandidatePilotWorkflow(t *testing.T) {
-	for _, name := range []string{"disabled", "expected_base_failure", "infrastructure_failure", "wrong_case", "wrong_tree"} {
+	for _, name := range []string{"disabled", "expected_base_failure", "bug_persists", "infrastructure_failure", "wrong_case", "wrong_tree"} {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			v := &fixturePilotVerifier{t: t, setupFailure: name == "infrastructure_failure"}
@@ -72,8 +72,8 @@ func TestCandidatePilotWorkflow(t *testing.T) {
 			v.wrongCase, v.wrongTree = name == "wrong_case", name == "wrong_tree"
 			step := &taskStep{Engine: engine, ctx: ctx, task: task, project: project, record: record}
 			applyFixturePilotReview(t, step)
-			if name == "expected_base_failure" {
-				step = assertPilotRestart(t, step, v)
+			if name == "expected_base_failure" || name == "bug_persists" {
+				step = assertPilotRestart(t, step, v, name)
 			}
 			for range 3 {
 				requireWorkflowSuccess(t, step.Engine.Step(ctx, task.ID))
@@ -145,14 +145,18 @@ func assertPilotWorkflowEvidence(t *testing.T, database *store.Store, done model
 		return
 	}
 	final := pilotRevision{Commit: done.Delivery.ReviewedCommit, Tree: done.Delivery.Tree}
+	wantResult := "unexpected_value"
+	if name == "bug_persists" {
+		wantResult = "bug_persists"
+	}
 	if journal.First == nil || journal.First.Revision != v.measured[1] || len(v.measured) != 3 ||
 		len(journal.Candidates) != 2 || journal.Candidates[1].Revision != final ||
-		journal.Candidates[1].Result != "unexpected_value" || journal.First.Revision.Tree == final.Tree {
+		journal.Candidates[1].Result != wantResult || journal.First.Revision.Tree == final.Tree {
 		t.Fatalf("new tree inherited evidence or displaced the first candidate: %+v", journal)
 	}
 }
 
-func assertPilotRestart(t *testing.T, previous *taskStep, v *fixturePilotVerifier) *taskStep {
+func assertPilotRestart(t *testing.T, previous *taskStep, v *fixturePilotVerifier, name string) *taskStep {
 	t.Helper()
 	ctx, task := previous.ctx, previous.task
 	journal := loadPilotJournal(t, previous.Store, pilotKey(task))
@@ -175,7 +179,11 @@ func assertPilotRestart(t *testing.T, previous *taskStep, v *fixturePilotVerifie
 
 	// Simulate a later accepted review with its own verification evidence.
 	// The real delivery path must use that candidate even though its pilot check fails.
-	writePilotFixtureValue(t, task.Worktree, "changed result")
+	value := "changed result"
+	if name == "bug_persists" {
+		value = "pending result"
+	}
+	writePilotFixtureValue(t, task.Worktree, value)
 	step.task.ReviewedCommit = submissionGit(t, task.Worktree, "rev-parse", "HEAD")
 	step.task.VerificationID, step.task.ReviewID = "verification-2", task.ReviewID+"-later"
 	p := acceptedReviewProvenance(step.task, step.project.PolicyHash)

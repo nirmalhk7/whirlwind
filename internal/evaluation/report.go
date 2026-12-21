@@ -220,9 +220,21 @@ func orderedGroups(groups map[string]*Group) []Group {
 }
 
 type Comparison struct {
-	Eligible           bool   `json:"eligible"`
-	Reason             string `json:"reason"`
-	ReportedTokenDelta int64  `json:"reported_token_delta"`
+	Eligible           bool                  `json:"eligible"`
+	Reason             string                `json:"reason"`
+	ReportedTokenDelta int64                 `json:"reported_token_delta"`
+	Efficiency         *ComparisonEfficiency `json:"verified_delivery_efficiency,omitempty"`
+}
+
+type ComparisonEfficiency struct {
+	Baseline  DeliveryYield `json:"baseline"`
+	Candidate DeliveryYield `json:"candidate"`
+}
+
+type DeliveryYield struct {
+	VerifiedTasks         int     `json:"verified_tasks"`
+	ReportedTokens        int64   `json:"reported_tokens"`
+	VerifiedPer100kTokens float64 `json:"verified_tasks_per_100k_reported_tokens"`
 }
 
 func Compare(baseline, candidate Report) Comparison {
@@ -234,19 +246,39 @@ func Compare(baseline, candidate Report) Comparison {
 		result.Reason = "Use the same nonempty evaluation corpus."
 	case !matchedCases(baseline, candidate):
 		result.Reason = "Use the same cases with complete, identical revision, acceptance, budget, model and environment identities."
-	case baseline.UnknownTokenAttempts != 0 || candidate.UnknownTokenAttempts != 0:
-		result.Reason = "Incomplete telemetry prevents a consumption claim."
-	case baseline.VerifiedTasks != baseline.Tasks || candidate.VerifiedTasks != candidate.Tasks:
-		result.Reason = "Every corpus task must have verified acceptance coverage."
-	case qualityRegressed(baseline, candidate):
-		result.Reason = "Quality or required intervention regressed."
-	case candidate.ReportedTokens >= baseline.ReportedTokens:
-		result.Reason = "Reported consumption did not improve."
+	case !usableComparisonMetering(baseline) || !usableComparisonMetering(candidate):
+		result.Reason = "Complete, settled telemetry and positive reported token totals are required."
 	default:
-		result.Eligible = true
-		result.Reason = "Reported tokens decreased for the matched cases. Review complete outcome and cost evidence before enabling the optimization."
+		result.Efficiency = &ComparisonEfficiency{Baseline: deliveryYield(baseline), Candidate: deliveryYield(candidate)}
+		result.Eligible, result.Reason = consumptionImproved(baseline, candidate)
 	}
 	return result
+}
+
+func usableComparisonMetering(report Report) bool {
+	return report.UnknownTokenAttempts == 0 && report.ReportedTokens > 0 &&
+		!slices.ContainsFunc(report.Results, func(result TaskResult) bool { return result.Usage.ActiveAttempts != 0 })
+}
+
+func deliveryYield(report Report) DeliveryYield {
+	return DeliveryYield{
+		VerifiedTasks:         report.VerifiedTasks,
+		ReportedTokens:        report.ReportedTokens,
+		VerifiedPer100kTokens: 100_000 * float64(report.VerifiedTasks) / float64(report.ReportedTokens),
+	}
+}
+
+func consumptionImproved(baseline, candidate Report) (bool, string) {
+	switch {
+	case baseline.VerifiedTasks != baseline.Tasks || candidate.VerifiedTasks != candidate.Tasks:
+		return false, "Every corpus task must have verified acceptance coverage."
+	case qualityRegressed(baseline, candidate):
+		return false, "Quality or required intervention regressed."
+	case candidate.ReportedTokens >= baseline.ReportedTokens:
+		return false, "Reported consumption did not improve."
+	default:
+		return true, "Reported tokens decreased for the matched cases. Review complete outcome and cost evidence before enabling the optimization."
+	}
 }
 
 func qualityRegressed(baseline, candidate Report) bool {
