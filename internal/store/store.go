@@ -115,6 +115,27 @@ func (s *Store) List(ctx context.Context, kind string) ([]model.Record, error) {
 	return s.listRecords(ctx, "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? ORDER BY updated_at,id", kind)
 }
 
+const listTDDChecksSQL = `SELECT rowid,id,version,data,updated_at FROM resources
+WHERE kind='tdd_checks' AND json_valid(data) AND json_extract(data,'$.plan_id')=? AND json_extract(data,'$.plan_version')=?
+ORDER BY updated_at,id`
+
+// ListTDDChecks retrieves one plan revision's receipts in the same order as List.
+func (s *Store) ListTDDChecks(ctx context.Context, planID string, version int) ([]model.Record, error) {
+	return s.listRecords(ctx, listTDDChecksSQL, planID, version)
+}
+
+const listQuotaWaitCandidatesSQL = `SELECT rowid,id,version,data,updated_at FROM resources
+WHERE kind='execution_plans'
+AND (instr(data,'waiting_quota')>0 OR CAST(data AS TEXT) GLOB '*\u00[567][0-9A-Fa-f]*')
+ORDER BY updated_at,id`
+
+// ListQuotaWaitCandidates narrows the poll without making SQLite interpret
+// legacy JSON differently than Go. The caller still decodes and checks stage,
+// since the marker could occur in another field or be overridden by a later key.
+func (s *Store) ListQuotaWaitCandidates(ctx context.Context) ([]model.Record, error) {
+	return s.listRecords(ctx, listQuotaWaitCandidatesSQL)
+}
+
 func (s *Store) listRecords(ctx context.Context, query string, args ...any) ([]model.Record, error) {
 	rows, e := s.DB.QueryContext(ctx, query, args...)
 	if e != nil {

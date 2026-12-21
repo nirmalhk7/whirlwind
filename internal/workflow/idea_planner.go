@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"whirlwind/internal/github"
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
 	"whirlwind/internal/store"
@@ -96,6 +97,9 @@ func (step *taskStep) prepareIdeaPlanPublication() (string, error) {
 	}
 	plan, err := step.parseIdeaPlannerDocument(content)
 	if err != nil {
+		return "", fmt.Errorf("%s%w", invalidPlannerDocument, err)
+	}
+	if err := verifyPlannerMakefile(step.ctx, workspace.worktree, workspace.base, plan); err != nil {
 		return "", fmt.Errorf("%s%w", invalidPlannerDocument, err)
 	}
 	step.task.Plan, step.task.LastAttemptID = &plan, attemptID
@@ -207,7 +211,7 @@ func (step *taskStep) planningIdea() (model.Idea, error) {
 	return idea, nil
 }
 
-type ideaPlannerWorkspace struct{ worktree, publication, output string }
+type ideaPlannerWorkspace struct{ worktree, publication, output, base string }
 
 func (step *taskStep) prepareIdeaPlannerWorkspace() (ideaPlannerWorkspace, error) {
 	path, err := step.planningWorktree()
@@ -230,7 +234,11 @@ func (step *taskStep) prepareIdeaPlannerWorkspace() (ideaPlannerWorkspace, error
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return ideaPlannerWorkspace{}, errors.New("assigned Planner output must be a regular directory")
 	}
-	return ideaPlannerWorkspace{worktree: path, publication: publication, output: output}, nil
+	base, err := github.Run(step.ctx, path, "git", "rev-parse", "HEAD")
+	if err != nil {
+		return ideaPlannerWorkspace{}, err
+	}
+	return ideaPlannerWorkspace{worktree: path, publication: publication, output: output, base: base}, nil
 }
 
 func (step *taskStep) ideaPlannerInput(idea model.Idea, workspace ideaPlannerWorkspace) (provider.Input, func(), error) {

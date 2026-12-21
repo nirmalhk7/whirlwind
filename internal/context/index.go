@@ -77,19 +77,22 @@ func Build(ctx context.Context, cwd string, previous *Index, revision ...string)
 		}
 		idx.Version++
 		idx.EmbeddingValidated = false
-		paths, e = git(ctx, cwd, "diff", "--name-only", previous.Commit, head)
+		paths, e = git(ctx, cwd, "diff", "--no-renames", "--name-only", previous.Commit, head)
 	} else {
 		paths, e = git(ctx, cwd, "ls-tree", "-r", "--name-only", head)
 	}
 	if e != nil {
 		return idx, e
 	}
-	for _, p := range strings.Split(paths, "\n") {
+	changed := strings.Split(paths, "\n")
+	read, closeBatch := sourceReader(ctx, cwd, head, changed)
+	defer closeBatch()
+	for _, p := range changed {
 		if p == "" {
 			continue
 		}
 		delete(idx.Files, p)
-		entry, ok := readSourceEntry(ctx, cwd, head, p)
+		entry, ok := read(p)
 		if !ok {
 			continue
 		}

@@ -46,6 +46,9 @@ func removeProject(ctx context.Context, tx *sql.Tx, id string, expected int) err
 	if err = requireOneRow(res); err != nil {
 		return err
 	}
+	if err := deleteReviewRegressionLessons(ctx, tx, id); err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO events(kind,resource_id,data,created_at) VALUES('projects',?,?,?)", id, `{"deleted":true}`, time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }

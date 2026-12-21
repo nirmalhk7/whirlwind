@@ -32,6 +32,16 @@ func (a *agentRun) prepareHandoff() {
 	if branch, err := github.Run(a.ctx, a.input.CWD, "git", "branch", "--show-current"); err == nil {
 		a.task.Handoff.Branch = branch
 	}
+	if a.input.Role == "code" && a.task.Stage == "repair" && focusedHostRepair(a.task, a.task.Error, a.input.Purpose) {
+		return
+	}
+	// Repair already starts in the candidate worktree; bind the short resume
+	// hint to the exact reviewed HEAD, without reusing a check or authorizing writes.
+	if a.input.Role == "code" && a.task.Stage == "repair" && a.task.ReviewedCommit != "" {
+		if head, err := github.Run(a.ctx, a.input.CWD, "git", "rev-parse", "HEAD"); err == nil && head == a.task.ReviewedCommit {
+			a.input.Prompt += "\nRepair checkpoint: current HEAD is the reviewed candidate " + head + ". Preserve unaffected work; rerun required evidence for the repaired revision.\n"
+		}
+	}
 	a.input.Prompt += "\nPreserve completed work. If reporting progress, cite the changed path, result, or blocker and the next action. Label unverified claims.\nVersioned handoff:\n" + jsonText(a.task.Handoff)
 }
 
@@ -69,6 +79,7 @@ func (a *agentRun) buildContextPack() error {
 	if err != nil {
 		return err
 	}
+	advisory.Prompt += a.reviewRegressionPrompt(maxMemoryPromptBytes - len(advisory.Prompt))
 	pack, err := a.index.Pack(ctxengine.PackRequest{Required: a.input.Prompt, Advisory: advisory.Prompt, Query: a.task.Issue.Title + " " + a.task.Issue.Body, Role: a.input.Role, PolicyHash: a.project.PolicyHash, MaxInputTokens: a.project.Policy.ContextInputTokens, Additional: extra})
 	if err != nil {
 		return err

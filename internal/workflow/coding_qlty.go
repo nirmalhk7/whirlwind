@@ -312,11 +312,42 @@ func (a *agentRun) afterCoding() error {
 	return nil
 }
 
-func qltyRepairPrompt(issue error) string {
+func qltyRepairPrompt(issue error, plan *model.PlanSpecification, unitID string) string {
+	const head, tail = 1000, 3000
 	diagnostic := []rune(store.RedactText(issue.Error()))
-	if len(diagnostic) > 4000 {
-		diagnostic = diagnostic[len(diagnostic)-4000:]
+	detail := string(diagnostic)
+	if len(diagnostic) > head+tail {
+		detail = string(diagnostic[:head]) + "\n[Middle of diagnostic omitted]\n" + string(diagnostic[len(diagnostic)-tail:])
 	}
 	return "Repair only the following host check failures in the existing candidate. Preserve its other changes and the approved scope. Report the changed path and the finding addressed; do not claim the host recheck passed. Add comments only for non-obvious rationale. Return the completion response expected for this coding task. Whirlwind will rerun the checks.\n\n" +
-		string(diagnostic)
+		hostRepairScope(plan, unitID) + detail
+}
+
+func hostRepairScope(plan *model.PlanSpecification, unitID string) string {
+	if plan == nil {
+		return ""
+	}
+	type unitScope struct {
+		ID    string   `json:"id"`
+		Paths []string `json:"paths"`
+	}
+	scope := struct {
+		Objective  string      `json:"objective,omitempty"`
+		Scope      []string    `json:"scope,omitempty"`
+		Exclusions []string    `json:"exclusions,omitempty"`
+		Units      []unitScope `json:"units,omitempty"`
+	}{Objective: plan.Objective, Scope: plan.Scope, Exclusions: plan.Exclusions}
+	for _, unit := range plan.Units {
+		if unitID != "" && unit.ID != unitID {
+			continue
+		}
+		if unitID != "" && unit.Objective != "" {
+			scope.Objective = unit.Objective
+		}
+		scope.Units = append(scope.Units, unitScope{ID: unit.ID, Paths: unit.AllowedPaths})
+	}
+	if scope.Objective == "" && len(scope.Scope)+len(scope.Exclusions)+len(scope.Units) == 0 {
+		return ""
+	}
+	return "Approved scope (does not authorize work beyond the current failure): " + jsonText(scope) + "\n\n"
 }

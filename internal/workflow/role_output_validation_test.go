@@ -75,7 +75,7 @@ func TestReviewRejectsBlankFindingComment(t *testing.T) {
 }
 
 func TestQltyRepairCommentNamesFindingWithoutAssumingHostRecheck(t *testing.T) {
-	prompt := qltyRepairPrompt(errors.New("result.go:14: fixture failure"))
+	prompt := qltyRepairPrompt(errors.New("result.go:14: fixture failure"), nil, "")
 	for _, want := range []string{"changed path and the finding addressed", "do not claim the host recheck passed", "Return the completion response expected for this coding task", "result.go:14: fixture failure"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("repair prompt omitted %q", want)
