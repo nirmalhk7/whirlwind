@@ -88,3 +88,37 @@ func TestFlightRecorderRejectsStaleRunnerResult(t *testing.T) {
 		t.Fatal("different manifest was accepted for final commit")
 	}
 }
+
+func TestFlightRecorderRunnerIdentity(t *testing.T) {
+	receipt := model.LocalFinalization{ProjectID: "project", PolicyHash: "policy", Commit: "final", ReviewedCommit: "candidate"}
+	manifest := verification.JobManifest{CandidateCommit: receipt.ReviewedCommit, Commands: []verification.JobCommand{{Name: "test"}}}
+	report := verification.JobReport{CandidateCommit: manifest.CandidateCommit, Results: make([]verification.JobResult, 1)}
+	v := flightVerification{Manifest: &manifest, Runner: &report, Report: verification.Report{Results: make([]verification.Result, 1)}}
+	assertMatch := func(want bool) {
+		t.Helper()
+		report.ManifestHash = manifest.Digest()
+		if v.matchesRunner(receipt) != want {
+			t.Fatalf("expected runner match %v for manifest %+v and report %+v", want, manifest, report)
+		}
+	}
+	assertMatch(true)
+	manifest.OfflineDockerImage = "image"
+	assertMatch(false)
+	manifest.ProjectID, report.ProjectID = receipt.ProjectID, receipt.ProjectID
+	assertMatch(false)
+	manifest.PolicyHash = receipt.PolicyHash
+	assertMatch(true)
+	report.ProjectID = "other"
+	assertMatch(false)
+	report.ProjectID = receipt.ProjectID
+	report.Results = nil
+	assertMatch(false)
+	v.Report.Results = nil
+	assertMatch(false)
+	v.Runner = nil
+	assertMatch(false)
+	v.Manifest = nil
+	assertMatch(false)
+	receipt.Commit = receipt.ReviewedCommit
+	assertMatch(true)
+}

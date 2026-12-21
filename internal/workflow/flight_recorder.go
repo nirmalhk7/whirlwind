@@ -11,7 +11,6 @@ import (
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
-	"whirlwind/internal/verification"
 )
 
 const maxFlightAssociations = 64
@@ -122,15 +121,6 @@ func (e *Engine) flightDelivery(ctx context.Context, id string, version int) (mo
 	return finalizationIntent(task), nil
 }
 
-type flightVerification struct {
-	AttemptID  string                    `json:"attempt_id"`
-	Runner     *verification.JobReport   `json:"runner_report"`
-	Stage      string                    `json:"stage"`
-	Provenance model.Provenance          `json:"provenance"`
-	Report     verification.Report       `json:"report"`
-	Manifest   *verification.JobManifest `json:"runner_manifest"`
-}
-
 func (e *Engine) flightEvidence(ctx context.Context, receipt model.LocalFinalization) (model.Adherence, flightVerification, string, error) {
 	plan, reason, err := e.flightApprovedPlan(ctx, receipt)
 	if err != nil || reason != "" {
@@ -192,65 +182,6 @@ func (e *Engine) flightReview(ctx context.Context, receipt model.LocalFinalizati
 		return model.Adherence{}, flightVerification{}, "accepted_review_unavailable", nil
 	}
 	return adherence, v, "", nil
-}
-
-func (e *Engine) flightVerification(ctx context.Context, receipt model.LocalFinalization) (flightVerification, string, error) {
-	v, reason, err := e.flightVerificationRecord(ctx, receipt.VerificationID)
-	if err != nil || reason != "" {
-		return v, reason, err
-	}
-	if !flightProvenance(v.Provenance, receipt) || !flightOptionalIdentity(v.Provenance.ReviewID, receipt.ReviewID, false) || !v.matchesRunner(receipt) {
-		return v, "verification_provenance_mismatch", nil
-	}
-	if v.Stage != "complete" || !v.Report.Passed {
-		return v, "verification_incomplete", nil
-	}
-	return v, "", nil
-}
-
-func (e *Engine) flightVerificationRecord(ctx context.Context, id string) (flightVerification, string, error) {
-	if id == "" {
-		return flightVerification{}, "verification_unavailable", nil
-	}
-	record, err := e.Store.Get(ctx, "verification", id)
-	if errors.Is(err, store.ErrNotFound) {
-		return flightVerification{}, "verification_unavailable", nil
-	}
-	if err != nil {
-		return flightVerification{}, "", err
-	}
-	v, err := store.Decode[flightVerification](record)
-	return v, "", err
-}
-
-func flightProvenance(p model.Provenance, receipt model.LocalFinalization) bool {
-	return p.Task == receipt.PlanID && p.PlanVersion == receipt.PlanVersion && p.Head == receipt.ReviewedCommit &&
-		p.Base == receipt.Base && p.VerificationID == receipt.VerificationID && p.PolicyHash == receipt.PolicyHash
-}
-
-func (v flightVerification) matchesRunner(receipt model.LocalFinalization) bool {
-	m, report := v.Manifest, v.Runner
-	if m == nil {
-		return report == nil && receipt.Commit == receipt.ReviewedCommit
-	}
-	if report == nil || m.JobID != receipt.VerificationID || m.PlanID != receipt.PlanID ||
-		m.PlanVersion != receipt.PlanVersion || m.PlanHash != receipt.DocumentHash ||
-		m.ConfigurationHash != receipt.ConfigurationHash || m.CandidateCommit != receipt.ReviewedCommit ||
-		m.CandidateTree != receipt.Tree || m.BaseCommit != receipt.Base {
-		return false
-	}
-	if !flightOptionalIdentity(m.ProjectID, receipt.ProjectID, m.OfflineDockerImage != "") ||
-		!flightOptionalIdentity(m.PolicyHash, receipt.PolicyHash, m.OfflineDockerImage != "") {
-		return false
-	}
-	return report.ManifestHash == m.Digest() && report.ProjectID == m.ProjectID && report.PlanID == m.PlanID &&
-		report.PlanVersion == m.PlanVersion && report.PlanHash == m.PlanHash && report.ConfigurationHash == m.ConfigurationHash &&
-		report.CandidateCommit == m.CandidateCommit && report.CandidateTree == m.CandidateTree &&
-		len(report.Results) == len(v.Report.Results) && len(report.Results) == len(m.Commands)
-}
-
-func flightOptionalIdentity(value, expected string, required bool) bool {
-	return value == expected || (value == "" && !required)
 }
 
 func mapFlight(result model.FlightTrace, query model.FlightQuery, review model.Adherence, evidence flightVerification) model.FlightTrace {
@@ -318,55 +249,6 @@ func flightAssociation(feedback model.RequirementResult, trace model.Requirement
 		association.CheckStatus = "missing"
 	}
 	return association
-}
-
-func (v flightVerification) check(name string) model.FlightCheck {
-	result := model.FlightCheck{Name: name, Status: "missing"}
-	for index, check := range v.Report.Results {
-		if check.Name != name {
-			continue
-		}
-		if result.ResultIndex != nil {
-			return model.FlightCheck{Name: name, Status: "ambiguous"}
-		}
-		result.ResultIndex = &index
-		switch {
-		case check.ReusedFrom != "":
-			result.Status = "reused"
-		case !v.matchesRunnerResult(index, check):
-			result.Status = "stale"
-		case flightPassed(check) && v.runnerPassed(index):
-			result.Status = "passed"
-		default:
-			result.Status = "not_passed"
-		}
-		result.FinishedAt = check.FinishedAt
-	}
-	return result
-}
-
-func flightPassed(check verification.Result) bool {
-	return check.Passed && check.ExitCode != nil && *check.ExitCode == 0 && check.Error == "" && len(check.Command) != 0
-}
-
-func (v flightVerification) matchesRunnerResult(index int, check verification.Result) bool {
-	if v.Manifest == nil {
-		return true
-	}
-	raw, command := v.Runner.Results[index], v.Manifest.Commands[index]
-	return raw.Name == check.Name && raw.Name == command.Name &&
-		slices.Equal(raw.Command, check.Command) && slices.Equal(raw.Command, command.Command) &&
-		raw.ManifestHash == v.Runner.ManifestHash && raw.CandidateCommit == v.Manifest.CandidateCommit &&
-		raw.CandidateTree == v.Manifest.CandidateTree && raw.ConfigurationHash == v.Manifest.ConfigurationHash &&
-		raw.FinishedAt == check.FinishedAt
-}
-
-func (v flightVerification) runnerPassed(index int) bool {
-	if v.Runner == nil {
-		return true
-	}
-	raw := v.Runner.Results[index]
-	return raw.Status == "pass" && flightPassed(raw.Result) && raw.Runtime.CleanupVerified
 }
 
 func (e *Engine) attachFlightArtifacts(ctx context.Context, trace *model.FlightTrace, v flightVerification) {
