@@ -125,7 +125,7 @@ func (f flightDemo) git(args ...string) string {
 
 func (f flightDemo) open() *store.Store {
 	f.t.Helper()
-	db, err := store.Open(filepath.Join(f.state, "whirlwind.db"))
+	db, err := store.Open(store.StateDatabasePath(f.state))
 	requireWorkflowSuccess(f.t, err)
 	f.t.Cleanup(func() { _ = db.Close() })
 	return db
