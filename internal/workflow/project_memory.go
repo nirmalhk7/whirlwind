@@ -372,10 +372,9 @@ func (e *Engine) ClearProjectMemory(ctx context.Context, projectID, role string,
 	if view.Version != version {
 		return 0, store.ErrConflict
 	}
-	if version == 0 {
-		return 0, nil
+	err = e.Store.ClearProjectRoleMemory(ctx, projectID, role, version, store.VersionPrecondition("projects", projectID, project.Version))
+	if version == 0 || err != nil {
+		return version, err
 	}
-	memory := store.ProjectRoleMemory{Version: version, Lessons: []model.RoleLesson{}}
-	err = e.Store.SaveProjectRoleMemory(ctx, projectID, role, memory, store.VersionPrecondition("projects", projectID, project.Version))
-	return version + 1, err
+	return version + 1, nil
 }

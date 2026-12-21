@@ -77,7 +77,7 @@ func (a *agentRun) run() (provider.Output, error) {
 	if !errors.Is(err, errCodingQltyRepair) || a.ctx.Err() != nil {
 		return out, err
 	}
-	a.input.Prompt = qltyRepairPrompt(err)
+	a.input.Prompt = qltyRepairPrompt(err, a.task.Plan, a.input.UnitID)
 	out, err = a.routeChoices([]model.AgentChoice{a.codingRepairChoice})
 	if errors.Is(err, errCodingQltyRepair) {
 		err = fmt.Errorf("Coding remediation exhausted; resolve the check failures in %s and retry: %w", a.input.CWD, err)

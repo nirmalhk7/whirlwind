@@ -13,7 +13,7 @@ Handoff:
 {{.Handoff}}
 {{end}}
 
-{{define "repair"}}Correct unresolved verification and review findings. You may edit any project-policy-permitted file necessary for the correction. Explain why any additional files are needed. Preserve the approved requirements.
+{{define "repair"}}Correct unresolved verification and review findings. You may edit any project-policy-permitted file necessary for the correction. Explain why any additional files are needed. Preserve the approved requirements. Start from the current candidate and reproduce the unresolved counterexample if one is supplied. Inspect only the affected path and dependencies first; expand when the evidence requires it.
 {{template "coding evidence"}}
 If you strengthen an existing regression test, run the updated test on the original broken production snapshot before restoring the candidate and rerunning it. Use the base commit {{.Base}} if it is the original failing snapshot. Restore only the relevant files in the worktree and keep the new tests identical for both runs. Record fresh passing evidence before adding unrelated documentation. Leave the Git index and refs to Whirlwind.
 {{if .ReplayPaths}}Restore these non-test paths to the pinned base for red: {{.ReplayPaths}}
@@ -25,10 +25,11 @@ Plan:
 {{.VerificationFailure}}
 {{if .EvidenceReplay}}The candidate is already committed at HEAD. Keep all its tests unchanged and record red and green in this attempt. From the clean candidate, temporarily write the listed non-test files from git show {{.Base}}:<path> and call run_check with the approved regression test ID. After the check, restore each from git show HEAD:<path> and rerun that same check. Use HEAD to recover the originals without creating backup files, which would change the checked snapshot. Confirm red and green from the current runs. Leave the Git index and refs to Whirlwind. The supervisor separately reruns the other required checks.
 {{end}}
-{{end}}Findings:
+{{end}}For a blocker with a regression reference, reproduce its named test against the original reviewed buggy production (regression_origin) before changing it. Keep the named test identical from failing check to passing check. Run the exact committed check ID through run_check both times.
+Findings:
 {{.Findings}}
-Handoff:
-{{.Handoff}}
+{{if .Handoff}}Handoff:
+{{.Handoff}}{{end}}
 {{end}}
 
 {{define "integrate"}}Resolve the listed conflicts by editing only those files. Preserve both intended changes and report the resolution or blocker. The supervisor validates and stages the files, then continues the cherry-pick. Leave the Git index, refs, and sequencer state to the supervisor.

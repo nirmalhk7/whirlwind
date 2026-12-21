@@ -184,3 +184,59 @@ func TestRepairEvidenceRetryStartsFreshEvenAfterPreviousRepair(t *testing.T) {
 		t.Fatalf("reused evidence session %q from attempt %q", run.input.SessionID, run.resumeSource)
 	}
 }
+
+func TestHostCheckRepairKeepsApprovedScopeWithoutReplayingHistory(t *testing.T) {
+	e, task, repo := testEngine(t)
+	ctx := t.Context()
+	project, err := e.Project(ctx, task.ProjectID)
+	requireWorkflowSuccess(t, err)
+	task.Stage, task.Worktree = "repair", repo
+	task.Base = submissionGit(t, repo, "rev-parse", "HEAD")
+	task.Plan = &model.PlanSpecification{
+		Objective:     "Preserve the existing fallback",
+		Scope:         []string{"Correct only the readiness check"},
+		Exclusions:    []string{"Do not change retry policy"},
+		Specification: strings.Repeat("Long operator-approved plan prose. ", 500),
+		Units:         []model.Unit{{ID: "main", AllowedPaths: []string{"result.go"}}},
+	}
+	task.HostCheckFailures = 1
+	task.Error = "result.go:14: unused result\n" + strings.Repeat("Verbose tool output. ", 500) + "\nrun_check: exit status 1"
+	task.Handoff.CompletedWork = []string{strings.Repeat("Old handoff history must not be replayed. ", 120)}
+	stop := errors.New("stop after capturing host repair")
+	var prompt string
+	e.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
+			prompt = in.Prompt
+			return provider.Output{}, stop
+		})
+	}
+	step := taskStep{Engine: e, ctx: ctx, task: task, project: project}
+	if _, err := step.repair(); !errors.Is(err, stop) {
+		t.Fatalf("did not reach Coder with host check failure: %v", err)
+	}
+	for _, want := range []string{"Preserve the existing fallback", "Correct only the readiness check", "Do not change retry policy", "result.go", "result.go:14: unused result", "run_check: exit status 1"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("host repair omitted %q", want)
+		}
+	}
+	for _, omit := range []string{"Long operator-approved plan prose.", "Old handoff history must not be replayed"} {
+		if strings.Contains(prompt, omit) {
+			t.Errorf("host repair repeated %q", omit)
+		}
+	}
+	t.Logf("dispatched repair prompt: %d bytes", len(prompt))
+	if len(prompt) >= len(task.Error) {
+		t.Fatalf("host repair was not bounded: %d bytes for %d bytes of diagnostic", len(prompt), len(task.Error))
+	}
+}
+
+func TestHostRepairScopeDoesNotIncludeSiblingUnitPaths(t *testing.T) {
+	plan := &model.PlanSpecification{Units: []model.Unit{
+		{ID: "first", Objective: "Repair the parser", AllowedPaths: []string{"parse.go"}},
+		{ID: "second", AllowedPaths: []string{"unrelated.go"}},
+	}}
+	prompt := qltyRepairPrompt(errors.New("parse.go:14: fixture failure"), plan, "first")
+	if !strings.Contains(prompt, "Repair the parser") || strings.Contains(prompt, "unrelated.go") {
+		t.Fatalf("unit repair received incorrect scope: %s", prompt)
+	}
+}
