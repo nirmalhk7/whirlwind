@@ -69,6 +69,7 @@ func hookSnapshotIdentity(ctx context.Context, source string, target *os.Root) (
 	digest := sha256.New()
 	encoder := json.NewEncoder(digest)
 	_ = encoder.Encode(strings.TrimSpace(head))
+	buffer := make([]byte, 32*1024)
 	for _, name := range slices.Compact(names) {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -79,7 +80,7 @@ func hookSnapshotIdentity(ctx context.Context, source string, target *os.Root) (
 		if !filepath.IsLocal(name) || name == "." || name == ".git" || strings.HasPrefix(name, ".git/") {
 			return "", errors.New("invalid path in hook snapshot")
 		}
-		hash, err := hookSnapshotEntry(root, target, name)
+		hash, err := hookSnapshotEntry(root, target, name, buffer)
 		if err != nil {
 			return "", fmt.Errorf("hook snapshot %q: %w", name, err)
 		}
@@ -90,7 +91,7 @@ func hookSnapshotIdentity(ctx context.Context, source string, target *os.Root) (
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func hookSnapshotEntry(source, target *os.Root, name string) (fingerprint string, resultErr error) {
+func hookSnapshotEntry(source, target *os.Root, name string, buffer []byte) (fingerprint string, resultErr error) {
 	info, err := source.Lstat(name)
 	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		return "", nil
@@ -116,10 +117,10 @@ func hookSnapshotEntry(source, target *os.Root, name string) (fingerprint string
 	if !info.Mode().IsRegular() {
 		return "", errors.New("regular file or symlink required")
 	}
-	return copyHookRegularFile(source, target, name, info)
+	return copyHookRegularFile(source, target, name, info, buffer)
 }
 
-func copyHookRegularFile(source, target *os.Root, name string, info os.FileInfo) (fingerprint string, resultErr error) {
+func copyHookRegularFile(source, target *os.Root, name string, info os.FileInfo, buffer []byte) (fingerprint string, resultErr error) {
 	input, err := source.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return "", err
@@ -130,14 +131,16 @@ func copyHookRegularFile(source, target *os.Root, name string, info os.FileInfo)
 		return "", errors.Join(errors.New("file changed while freezing hook snapshot"), err)
 	}
 	hash := sha256.New()
+	// Hide File.WriteTo so io.CopyBuffer uses the traversal's buffer.
+	reader := struct{ io.Reader }{input}
 	if target == nil {
-		_, err = io.Copy(hash, input)
+		_, err = io.CopyBuffer(hash, reader, buffer)
 	} else {
 		output, openErr := target.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
 		if openErr != nil {
 			return "", openErr
 		}
-		_, err = io.Copy(io.MultiWriter(output, hash), input)
+		_, err = io.CopyBuffer(io.MultiWriter(output, hash), reader, buffer)
 		err = errors.Join(err, output.Chmod(info.Mode().Perm()), output.Close())
 	}
 	return fmt.Sprintf("%o:%x", info.Mode().Perm(), hash.Sum(nil)), err
