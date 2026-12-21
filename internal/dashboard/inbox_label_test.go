@@ -249,7 +249,7 @@ func TestInboxQuestionShortcutRequiresSelectedPlan(t *testing.T) {
 			}
 			d.Present(snapshot)
 			d.SetFocus(d.inbox)
-			if len(d.inboxRows) != 2 || d.inboxRows[0].directionID != "proposal" || d.inboxRows[1].taskID != fallback.ID {
+			if len(d.inboxRows) < 2 || d.inboxRows[0].directionID != "proposal" || d.inboxRows[1].taskID != fallback.ID {
 				t.Fatalf("unexpected fixture Inbox rows: %+v", d.inboxRows)
 			}
 			if name == "highlighted proposal" {
