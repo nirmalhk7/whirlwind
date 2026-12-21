@@ -461,7 +461,7 @@ func TestInboxPlanKeepsItsRowThroughReviewAndOpensCheckout(t *testing.T) {
 	for _, state := range []struct{ stage, status string }{
 		{"coding", "approved"}, {"review", "reviewing"}, {"repair", "coding"},
 		{"review", "reviewing"}, {"paused", "paused"}, {"submitting", "finalizing"},
-		{"complete", "ready"},
+		{"complete", "delivered"},
 	} {
 		plan.Stage = state.stage
 		if state.stage == "complete" {

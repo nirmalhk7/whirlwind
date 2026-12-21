@@ -300,7 +300,7 @@ def reopened_session(session, data):
     answer_fixture_question(session, data)
     step(
         session,
-        inbox_row_click(session, "Inspect completed fixture", "ready"),
+        inbox_row_click(session, "Inspect completed fixture", "delivered"),
         b"Checkout command",
     )
     see(session, b"switch -- 'delivery/fixture'")
@@ -382,7 +382,7 @@ def marquee_session(session):
 
 def checkout_session(session):
     see(session, b"Terminal Fixture")
-    click = inbox_row_click(session, "Completed checkout fixture", "ready")
+    click = inbox_row_click(session, "Completed checkout fixture", "delivered")
     step(session, click + ENTER, b"Approved document hash: approved-fixture-hash")
     step(session, b"G", b"git -C '/tmp/delivered-fixture' switch --detach 'delivered-fixture'")
     see(session, b"branch: delivery/fixture | commit: delivered-fixture")

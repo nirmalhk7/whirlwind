@@ -121,7 +121,7 @@ var inboxStyles = map[string]string{
 	"draft": "::b", "preapproved": "green", "awaiting_approval": "yellow::b",
 	"verifying": "#666666", "approved": "green", "pre_coding": "gray", "coding": "gray",
 	"post_coding": "gray", "reviewing": "magenta::b", "finalizing": "cyan::b",
-	"ready": "green::b", "paused": "red", "waiting": "#666666", "error": "#ff3333::b",
+	"delivered": "green::b", "paused": "red", "waiting": "#666666", "error": "#ff3333::b",
 }
 
 func inboxStatusLabel(status string) string {
@@ -244,7 +244,7 @@ func inboxPlanStatus(plan model.ExecutionPlan) string {
 		return ""
 	}
 	if hasCompletedDelivery(plan) {
-		return "ready"
+		return "delivered"
 	}
 	document := plan.PlanDocument
 	if plan.Stage == "plan_approval" {
