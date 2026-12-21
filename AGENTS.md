@@ -9,6 +9,7 @@
 ## Protect operator state and enforcement
 
 - Keep operator controls in the YAML selected by the launcher. A dashboard control must use the existing settings path. Permission to reset SQLite state does not extend to deleting or rewriting the operator's YAML. Use disposable settings, state, and checkouts for tests.
+- In Go fixtures that share state with the launcher, open `store.StateDatabasePath(dataDir)` so the fixture and supervisor use the same database. Hard-code a legacy filename only when testing legacy state.
 - Keep mandatory agent checks in the trusted runtime that owns the gate. Prove enforcement with an agent that omits the check entirely. A prompt instruction is insufficient evidence that completion is blocked on failure.
 
 ## Verify the operator's experience
