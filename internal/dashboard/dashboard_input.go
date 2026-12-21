@@ -210,6 +210,9 @@ func (d *Dashboard) closeModal() {
 		d.refreshRuns(false)
 	}
 	focused := d.focusedPanel()
+	if d.modal == d.plans {
+		d.restoreTaskChooserSelection()
+	}
 	if d.modal == d.directions {
 		d.directions.SetTitle(inboxTitle)
 	}

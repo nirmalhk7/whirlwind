@@ -37,6 +37,7 @@ type Dashboard struct {
 	runHistory                   *runHistoryView
 	runID                        string
 	taskView                     bool
+	taskChooserPlanID            string
 	stateUnavailable             bool
 	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
