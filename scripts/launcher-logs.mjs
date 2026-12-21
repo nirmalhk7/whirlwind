@@ -1,4 +1,3 @@
-import { once } from "node:events";
 import { constants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -8,10 +7,11 @@ import { localConfiguration } from "./local-supervisor.mjs";
 import { verificationLogPaths } from "./launcher-verification-logs.mjs";
 import { logFormatter } from "./launcher-log-format.mjs";
 
-const prefixLimit = 4 * 1024;
+const rotationSampleBytes = 4 * 1024;
 
-async function write(chunk) {
-  if (!process.stdout.write(chunk)) await once(process.stdout, "drain");
+async function matchesLogSample(file, offset, current, previous) {
+  const { bytesRead } = await file.read(current, 0, current.length, offset);
+  return bytesRead === current.length && current.equals(previous);
 }
 
 async function readLog(path, state, render, flush) {
@@ -27,14 +27,22 @@ async function readLog(path, state, render, flush) {
     if (!stat.isFile()) return false;
     const identity = `${stat.dev}:${stat.ino}`;
     let offset = state.identity === identity && stat.size >= state.offset ? state.offset : 0;
-    const prefix = Buffer.alloc(Math.min(stat.size, prefixLimit));
+    const prefix = Buffer.alloc(Math.min(stat.size, rotationSampleBytes));
     if (offset > 0) {
       // Copy-truncate rotation can refill the same inode before the next poll.
+      // Check the previous read boundary as well as the beginning of the file.
       const current = prefix.subarray(0, state.prefix.length);
-      const { bytesRead } = await file.read(current, 0, current.length, 0);
-      if (bytesRead !== current.length || !current.equals(state.prefix)) offset = 0;
+      const tailStart = offset - state.tail.length;
+      if (
+        !(await matchesLogSample(file, 0, current, state.prefix)) ||
+        (tailStart > 0 &&
+          !(await matchesLogSample(file, tailStart, Buffer.alloc(state.tail.length), state.tail)))
+      ) {
+        offset = 0;
+      }
     }
     if (offset === 0) await flush(path, state);
+    let tail = offset === 0 ? state.tail?.subarray(0, 0) : state.tail;
     const buffer = Buffer.alloc(Math.min(64 * 1024, stat.size - offset));
     while (offset < stat.size) {
       const { bytesRead } = await file.read(
@@ -47,42 +55,50 @@ async function readLog(path, state, render, flush) {
       if (offset < prefix.length) {
         buffer.copy(prefix, offset, 0, Math.min(bytesRead, prefix.length - offset));
       }
-      await render(path, state, buffer.subarray(0, bytesRead));
+      const chunk = buffer.subarray(0, bytesRead);
+      if (tail) {
+        const keep = rotationSampleBytes - chunk.length;
+        tail =
+          keep > 0
+            ? Buffer.concat([tail.subarray(-keep), chunk])
+            : Buffer.from(chunk.subarray(-rotationSampleBytes));
+      }
+      await render(path, state, chunk);
       offset += bytesRead;
     }
     state.identity = identity;
     state.offset = offset;
     state.prefix = prefix.subarray(0, offset);
+    state.tail = tail;
     return true;
   } finally {
     await file.close();
   }
 }
 
-export async function logDirectoryEntries(path) {
+async function logDirectoryEntries(path, reportReadError) {
   try {
-    if (!(await lstat(path)).isDirectory()) return [];
-    return (await readdir(path, { withFileTypes: true })).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    );
+    const entries = (await lstat(path)).isDirectory()
+      ? await readdir(path, { withFileTypes: true })
+      : [];
+    reportReadError(path);
+    return entries.sort((a, b) => a.name.localeCompare(b.name));
   } catch (error) {
-    if (error.code === "ENOENT") return [];
-    throw error;
+    reportReadError(path, error.code === "ENOENT" ? undefined : error);
+    return [];
   }
 }
 
-async function logPaths(config, reportReadError) {
+async function logPaths(config, reportReadError, signal) {
+  const entries = (path) => logDirectoryEntries(path, reportReadError);
   const paths = [config.log, join(config.data, "dashboard.log")];
   for (const directory of ["launcher", "run-logs"]) {
     const root = join(config.data, directory);
-    for (const entry of await logDirectoryEntries(root)) {
+    for (const entry of await entries(root)) {
       if (entry.isFile() && entry.name.endsWith(".log")) paths.push(join(root, entry.name));
     }
   }
-  return [
-    ...paths,
-    ...(await verificationLogPaths(config.data, logDirectoryEntries, reportReadError)),
-  ];
+  return [...paths, ...(await verificationLogPaths(config, entries, reportReadError, signal))];
 }
 
 export async function logs({ follow = false, raw = false } = {}) {
@@ -100,6 +116,22 @@ export async function logs({ follow = false, raw = false } = {}) {
   };
   const controller = new AbortController();
   const stop = () => controller.abort();
+  let outputError;
+  const failOutput = (error) => {
+    outputError ??= error;
+    stop();
+  };
+  const write = (chunk) =>
+    new Promise((resolve, reject) => {
+      process.stdout.write(chunk, (error) => {
+        if (error) {
+          failOutput(error);
+          reject(error);
+        } else {
+          resolve();
+        }
+      });
+    });
   let lastPath = "",
     found = false;
   const renderRaw = async (path, _state, chunk) => {
@@ -134,11 +166,17 @@ export async function logs({ follow = false, raw = false } = {}) {
     process.on("SIGINT", stop);
     process.on("SIGTERM", stop);
   }
+  process.stdout.on("error", failOutput);
   try {
     do {
-      for (const path of await logPaths(config, reportReadError)) {
+      for (const path of await logPaths(config, reportReadError, controller.signal)) {
         if (!positions.has(path)) {
-          positions.set(path, { offset: 0, pending: "", decoder: new StringDecoder("utf8") });
+          positions.set(path, {
+            offset: 0,
+            pending: "",
+            decoder: new StringDecoder("utf8"),
+            tail: follow ? Buffer.alloc(0) : undefined,
+          });
         }
         try {
           const state = positions.get(path);
@@ -146,6 +184,7 @@ export async function logs({ follow = false, raw = false } = {}) {
           if (!follow) await flush(path, state);
           reportReadError(path);
         } catch (error) {
+          if (outputError) throw outputError;
           reportReadError(path, error);
         }
       }
@@ -156,10 +195,15 @@ export async function logs({ follow = false, raw = false } = {}) {
         if (error.name !== "AbortError") throw error;
       }
     } while (!controller.signal.aborted);
+    if (outputError) throw outputError;
     for (const [path, state] of positions) await flush(path, state);
     if (!follow && !found) console.error(`No Whirlwind logs found in ${config.data}.`);
     return 0;
+  } catch (error) {
+    if (error === outputError && outputError?.code === "EPIPE") return 0;
+    throw error;
   } finally {
+    process.stdout.off("error", failOutput);
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
   }

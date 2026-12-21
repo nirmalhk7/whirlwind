@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -193,6 +204,49 @@ test("logs discovers external verification streams from the selected state datab
   );
 });
 
+test("logs discovers external jobs when Node SQLite is unavailable", async (t) => {
+  const { data, env } = await fixture(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const verify = join(data, "external/verify");
+  const setup = join(data, "external/setup");
+  for (const [path, content] of [
+    [join(verify, "streams/000.stdout"), "verification output\n"],
+    [join(setup, "streams/000.stderr"), "setup output\n"],
+  ]) {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, content);
+  }
+  const schema = await readFile(join(root, "internal/store/schema.sql"), "utf8");
+  const db = new DatabaseSync(join(data, "index.db"));
+  try {
+    db.exec(schema);
+    const insert = db.prepare("INSERT INTO resources VALUES (?, ?, 1, ?, '')");
+    insert.run(
+      "verification",
+      "verify",
+      JSON.stringify({ runner_manifest: { root: verify, job_id: "verify" } }),
+    );
+    insert.run(
+      "operations",
+      "setup",
+      JSON.stringify({
+        kind: "project_setup",
+        input: { manifest: { root: setup, job_id: "setup" } },
+      }),
+    );
+  } finally {
+    db.close();
+  }
+  const { stdout, stderr } = await exec(
+    process.execPath,
+    ["--no-experimental-sqlite", entry, "logs", "--raw"],
+    { env, cwd: tmpdir(), timeout: 310_000 },
+  );
+  assert.equal(stderr, "");
+  assert.match(stdout, /==> external\/verify\/streams\/000.stdout <==\nverification output/);
+  assert.match(stdout, /==> external\/setup\/streams\/000.stderr <==\nsetup output/);
+});
+
 function follow(t, env, ...flags) {
   const child = spawn(entry, ["logs", "--follow", ...flags], {
     env,
@@ -221,7 +275,7 @@ function follow(t, env, ...flags) {
     }
     assert.ok(output.includes(text), `missing ${text}; stdout=${output}; stderr=${errors}`);
   };
-  return { child, done, waitFor, output: () => output };
+  return { child, done, waitFor, output: () => output, errors: () => errors };
 }
 
 test("logs --follow prints history and follows every log without duplicating entries", async (t) => {
@@ -288,6 +342,49 @@ test("logs --follow waits for the first log file to be created", async (t) => {
   await stream.waitFor("first available log");
 });
 
+test("logs --follow exits cleanly when its output pipe closes", async (t) => {
+  const { data, env } = await fixture(t);
+  const path = join(data, "dashboard.log");
+  await writeFile(path, "first record\n");
+  const stream = follow(t, env, "--raw");
+  await stream.waitFor("first record\n");
+  stream.child.stdout.destroy();
+  await appendFile(path, "another record\n");
+
+  const deadline = new Promise((resolve) => {
+    AbortSignal.timeout(5000).addEventListener("abort", () => resolve("still running"));
+  });
+  assert.deepEqual(await Promise.race([stream.done, deadline]), { code: 0, signal: null });
+  assert.equal(stream.errors(), "");
+});
+
+test("logs --follow reads replacement records after an unchanged prefix", async (t) => {
+  const { data, env } = await fixture(t);
+  const path = join(data, "whirlwind-supervisor.log");
+  const prefix = "startup message\n".repeat(300);
+  const historical = `${prefix}previous session ended\n`;
+  await writeFile(path, historical);
+  const before = await stat(path);
+  const stream = follow(t, env, "--raw");
+  await stream.waitFor("previous session ended\n");
+
+  const replacement = `${prefix}replacement session started\nlast replacement record\n`;
+  writeFileSync(path, replacement);
+  const after = await stat(path);
+  assert.equal(after.ino, before.ino);
+  assert.ok(after.size > before.size);
+  await stream.waitFor("last replacement record\n");
+  await appendFile(path, "appended after replacement\n");
+  await stream.waitFor("appended after replacement\n");
+
+  stream.child.kill("SIGINT");
+  assert.deepEqual(await stream.done, { code: 0, signal: null });
+  assert.equal(
+    stream.output(),
+    `\n==> whirlwind-supervisor.log <==\n${historical}${replacement}appended after replacement\n`,
+  );
+});
+
 test("logs --follow discovers new run and verification logs and follows appends", async (t) => {
   const { data, env } = await fixture(t);
   await writeFile(join(data, "whirlwind-supervisor.log"), "ready\n");
@@ -329,4 +426,24 @@ test("logs joins long UTF-8 lines across reads and flushes the final fragment", 
     .map((value) => 'source="dashboard.log" message=' + JSON.stringify(value) + "\n")
     .join("");
   assert.equal(stdout.replace(/\x1b\[\d+m/g, ""), expected);
+});
+
+test("logs continues past an unreadable verification directory", async (t) => {
+  if (process.getuid() === 0) return t.skip("requires directory read permissions to be enforced");
+  const { data, run } = await fixture(t);
+  const blocked = join(data, "verification/blocked");
+  const readable = join(data, "verification/readable");
+  await mkdir(blocked, { recursive: true });
+  await mkdir(readable);
+  await writeFile(join(data, "dashboard.log"), "dashboard is available\n");
+  await writeFile(join(readable, "events.jsonl"), "verification is available\n");
+  await chmod(blocked, 0o000);
+  try {
+    const { stdout, stderr } = await run("logs", "--raw");
+    assert.match(stdout, /dashboard is available/);
+    assert.match(stdout, /verification is available/);
+    assert.match(stderr, /Cannot read verification\/blocked:/);
+  } finally {
+    await chmod(blocked, 0o700);
+  }
 });

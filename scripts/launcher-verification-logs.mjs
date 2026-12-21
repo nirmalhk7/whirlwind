@@ -1,19 +1,37 @@
+import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { releaseCommand } from "./launcher-paths.mjs";
 
-export async function verificationLogPaths(data, entries, reportReadError) {
+const exec = promisify(execFile);
+const nativeJobCache = new WeakMap();
+
+export async function verificationLogPaths(config, entries, reportReadError, signal) {
+  const { data } = config;
   let database = join(data, "index.db");
   let recorded = [];
   try {
-    try {
-      await lstat(database);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+    let stat = await databaseStat(database);
+    if (!stat) {
       database = join(data, "whirlwind.db");
+      stat = await databaseStat(database);
     }
-    recorded = await recordedJobs(database);
+    if (stat?.isFile()) {
+      const proposals = await recordedJobs(config, database, stat, signal);
+      recorded = proposals
+        .filter(
+          ({ root, id }) =>
+            typeof root === "string" &&
+            isAbsolute(root) &&
+            resolve(root) === root &&
+            basename(root) === id,
+        )
+        .map(({ root }) => root);
+    }
     reportReadError(database);
   } catch (error) {
+    if (signal?.aborted && error.name === "AbortError") return [];
     reportReadError(database, error);
   }
   const jobs = new Set(recorded);
@@ -39,17 +57,49 @@ export async function verificationLogPaths(data, entries, reportReadError) {
   return paths;
 }
 
-async function recordedJobs(path) {
+async function databaseStat(path) {
   try {
-    if (!(await lstat(path)).isFile()) return [];
+    return await lstat(path, { bigint: true });
   } catch (error) {
-    if (error.code === "ENOENT") return [];
+    if (error.code === "ENOENT") return null;
     throw error;
   }
-  const { DatabaseSync } = await import("node:sqlite");
+}
+
+function fileIdentity(stat) {
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":") : "";
+}
+
+async function nativeRecordedJobs(config, path, stat, signal) {
+  // An active supervisor may commit new manifests to the WAL without touching the main file.
+  const wal = await databaseStat(path + "-wal");
+  const identity = [fileIdentity(stat), fileIdentity(wal)].join(";");
+  const cached = nativeJobCache.get(config);
+  if (cached?.path === path && cached.identity === identity) return cached.jobs;
+
+  const bundled = await releaseCommand(config.root, "whirlwind");
+  const args = ["state", "verification-log-jobs", path];
+  const { stdout } = await exec(
+    bundled || "go",
+    bundled ? args : ["run", "-mod=readonly", "./cmd/whirlwind", ...args],
+    { cwd: config.root, timeout: 300_000, maxBuffer: Infinity, signal },
+  );
+  const jobs = JSON.parse(stdout);
+  nativeJobCache.set(config, { path, identity, jobs });
+  return jobs;
+}
+
+async function recordedJobs(config, path, stat, signal) {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch (error) {
+    if (error.code !== "ERR_UNKNOWN_BUILTIN_MODULE") throw error;
+    return nativeRecordedJobs(config, path, stat, signal);
+  }
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const proposals = db
+    return db
       .prepare(
         `SELECT json_extract(manifest, '$.root') AS root, json_extract(manifest, '$.job_id') AS id
            FROM (
@@ -62,15 +112,6 @@ async function recordedJobs(path) {
            ) WHERE json_valid(manifest)`,
       )
       .all();
-    return proposals
-      .filter(
-        ({ root, id }) =>
-          typeof root === "string" &&
-          isAbsolute(root) &&
-          resolve(root) === root &&
-          basename(root) === id,
-      )
-      .map(({ root }) => root);
   } finally {
     db.close();
   }

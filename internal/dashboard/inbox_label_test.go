@@ -228,3 +228,61 @@ func TestInboxOnlyShowsLatestPlanForIdea(t *testing.T) {
 		t.Fatal(label)
 	}
 }
+
+func TestInboxQuestionShortcutRequiresSelectedPlan(t *testing.T) {
+	for _, name := range []string{"highlighted proposal", "removed task selection", "removed open task selection"} {
+		t.Run(name, func(t *testing.T) {
+			d := New(t.TempDir())
+			fallback := model.ExecutionPlan{
+				ID: "paused", ProjectID: "p", IdeaID: "idea_paused", Stage: "paused",
+				Wait: &model.ExecutionPlanWait{AttemptID: "attempt"},
+			}
+			other := model.ExecutionPlan{ID: "other", ProjectID: "p", Stage: "coding"}
+			snapshot := control.Snapshot{
+				"projects":        {record("p", model.Project{ID: "p"})},
+				"directions":      {record("proposal", model.Direction{ID: "proposal", ProjectID: "p", Title: "Unrelated proposal"})},
+				"execution_plans": {record(fallback.ID, fallback), record(other.ID, other)},
+				"questions": {record("question-set", model.QuestionSet{
+					ID: "question-set", TaskID: fallback.ID, AttemptID: fallback.Wait.AttemptID, Status: "pending",
+					Questions: []model.Question{{ID: "question", Text: "Which encoding?"}},
+				})},
+			}
+			d.Present(snapshot)
+			d.SetFocus(d.inbox)
+			if len(d.inboxRows) != 2 || d.inboxRows[0].directionID != "proposal" || d.inboxRows[1].taskID != fallback.ID {
+				t.Fatalf("unexpected fixture Inbox rows: %+v", d.inboxRows)
+			}
+			if name == "highlighted proposal" {
+				d.inbox.SetCurrentItem(1)
+				if d.selectInboxPlan(1) < 0 {
+					t.Fatal("could not select the fixture's paused plan")
+				}
+				d.inbox.SetCurrentItem(0)
+			} else {
+				d.plans.SetCurrentItem(1)
+				d.taskView = true
+				if name == "removed open task selection" {
+					d.modal = d.detail
+				}
+				snapshot["execution_plans"] = snapshot["execution_plans"][:1]
+				d.Present(snapshot)
+				if d.modal != nil {
+					d.closeModal()
+				}
+			}
+			key := tcell.NewEventKey(tcell.KeyRune, 'c', tcell.ModNone)
+			d.input(key)
+			if d.modal != nil {
+				t.Fatalf("question shortcut opened a modal for the unrelated plan %q", d.planID)
+			}
+			if status := d.status.GetText(false); !strings.Contains(status, "highlight a plan in Inbox") {
+				t.Fatalf("missing plan selection guidance: %q", status)
+			}
+			d.inbox.SetCurrentItem(1)
+			d.input(key)
+			if d.modal == nil || d.planID != fallback.ID {
+				t.Fatal("question shortcut did not open the highlighted plan's questions")
+			}
+		})
+	}
+}

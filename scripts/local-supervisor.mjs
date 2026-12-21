@@ -114,6 +114,10 @@ export async function request(config, operation, fields = {}) {
           reject(error);
         }
       });
+      const rejectIncomplete = () =>
+        reject(new Error("Supervisor socket closed before a complete response"));
+      socket.once("end", rejectIncomplete);
+      socket.once("close", rejectIncomplete);
       socket.once("error", reject);
       socket.end(message + "\n");
     });
