@@ -120,10 +120,15 @@ func (i Index) Search(query string, limit int) []Entry {
 	var lowerBuffer [256]byte
 	lowerText := lowerBuffer[:0]
 	for _, e := range i.Files {
+		var normalized []byte
 		if len(e.Text) <= maxSourceBlobBytes {
-			lowerText = appendLowerText(lowerText[:0], e.Text)
+			if offset := lexicalLowercaseOffset(e.Text); offset < len(e.Text) {
+				lowerText = append(lowerText[:0], e.Text[:offset]...)
+				lowerText = appendLowerText(lowerText, e.Text[offset:])
+				normalized = lowerText
+			}
 		}
-		score := e.searchScore(words, lowerText)
+		score := e.searchScore(words, normalized)
 		if score > 0 {
 			hits = append(hits, hit{e, score})
 		}
@@ -165,21 +170,33 @@ func (i Index) Category() string {
 func (e Entry) searchScore(words []string, lowerText []byte) float64 {
 	score := 0.0
 	hay := strings.ToLower(e.Path + " " + strings.Join(e.Symbols, " "))
-	var largeText string
-	if len(e.Text) > maxSourceBlobBytes {
-		largeText = strings.ToLower(e.Text)
+	text := e.Text
+	if len(text) > maxSourceBlobBytes {
+		text = strings.ToLower(text)
 	}
 	for _, w := range words {
 		if strings.Contains(hay, w) {
 			score += 5
 		}
-		if len(e.Text) > maxSourceBlobBytes {
-			score += float64(strings.Count(largeText, w))
+		if lowerText == nil {
+			score += float64(strings.Count(text, w))
 		} else {
 			score += float64(bytes.Count(lowerText, []byte(w)))
 		}
 	}
 	return score
+}
+
+// lexicalLowercaseOffset locates the first byte that needs case conversion
+// or Unicode decoding. A lowercase ASCII source string can be searched as is.
+func lexicalLowercaseOffset(text string) int {
+	for offset := 0; offset < len(text); offset++ {
+		c := text[offset]
+		if c >= utf8.RuneSelf || ('A' <= c && c <= 'Z') {
+			return offset
+		}
+	}
+	return len(text)
 }
 
 // appendLowerText uses the same simple Unicode mapping as strings.ToLower.
