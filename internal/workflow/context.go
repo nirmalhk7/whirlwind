@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/model"
@@ -16,14 +15,11 @@ func jsonText(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // latestReview returns the most recently updated review payload for a task and plan version, or an empty JSON array.
 func (e *Engine) latestReview(ctx context.Context, id string) string {
-	rs, _ := e.Store.List(ctx, "reviews")
-	value := "[]"
-	for _, r := range rs {
-		if strings.HasPrefix(r.ID, id+":") {
-			value = string(r.Data)
-		}
+	data, err := e.Store.LatestPlanReview(ctx, id)
+	if err != nil {
+		return "[]"
 	}
-	return value
+	return string(data)
 }
 
 // index refreshes the project index against its current base commit and persists changed snapshots.

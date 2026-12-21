@@ -39,7 +39,7 @@ func hasExecutableChange(files []string) bool {
 }
 
 func (e *Engine) loadTDDEvidence(ctx context.Context, t model.ExecutionPlan) ([]tddPair, map[string]string, error) {
-	rows, err := e.Store.List(ctx, "tdd_checks")
+	rows, err := e.Store.ListTDDChecks(ctx, t.ID, t.PlanVersion)
 	if err != nil {
 		return nil, nil, err
 	}

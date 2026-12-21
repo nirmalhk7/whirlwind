@@ -92,6 +92,28 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 		strings.Contains(focused, prior.Summary) || strings.Contains(focused, "already-passed") {
 		t.Fatalf("repair handoff omitted the witness or included unrelated history: %s", focused)
 	}
+	step.task.Stage = "repair"
+	const handoffMarker = "Keep unaffected workout logs."
+	step.task.Handoff.CompletedWork = []string{handoffMarker}
+	basePrompt, err := step.reviewRepairPrompt("", "")
+	requireWorkflowSuccess(t, err)
+	run := agentRun{Engine: e, ctx: ctx, task: step.task, input: provider.Input{Role: "code", CWD: repo, Prompt: basePrompt}}
+	run.prepareHandoff()
+	for _, want := range []string{f.Regression.Test, "required-retry", "regression_origin", "Repair checkpoint: current HEAD"} {
+		if !strings.Contains(run.input.Prompt, want) {
+			t.Fatalf("combined repair prompt lost %q", want)
+		}
+	}
+	if strings.Count(run.input.Prompt, handoffMarker) != 1 || strings.Contains(run.input.Prompt, "already-passed") {
+		t.Fatalf("combined repair prompt repeated or reopened work: %s", run.input.Prompt)
+	}
+	run.task.HostCheckFailures, run.task.Error = 1, "focused host finding"
+	run.input.Prompt = "focused host finding"
+	run.prepareHandoff()
+	if run.input.Prompt != "focused host finding" {
+		t.Fatal("focused host repair received unrelated handoff or checkpoint guidance")
+	}
+
 	claim := f
 	claim.Resolved, claim.Blocking, claim.Regression = true, false, nil
 	write("counter_test.go", "package workout\nimport \"testing\"\nfunc TestRetryLogsOnce(t *testing.T) { if Logs() != 1 { t.Fatal(\"expected a single workout entry\") } }\n")

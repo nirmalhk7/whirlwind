@@ -59,7 +59,7 @@ func TestPromptsRequirePreciseAgentComments(t *testing.T) {
 		{"idea-plan.md", []string{"concrete action at a file or symbol", "do not present planned checks as completed"}},
 		{"implement", []string{"non-obvious constraints, invariants, or tradeoffs", "check IDs with observed results", "Mark checks not run"}},
 		{"repair", []string{"non-obvious constraints, invariants, or tradeoffs", "check IDs with observed results", "Mark checks not run"}},
-		{"review.md", []string{"triggering condition", "concrete impact", "distinguish unverified from failed"}},
+		{"review.md", []string{"triggering condition", "concrete impact", "distinguish unverified from failed", "A hypothetical alone does not establish failure"}},
 		{"submit.md", []string{"verified check names and results", "label checks not run"}},
 	} {
 		t.Run(tc.prompt, func(t *testing.T) {
