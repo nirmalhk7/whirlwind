@@ -250,6 +250,9 @@ func (step *taskStep) retainPilotObservation(key string, receipt pilotCheckRecei
 		pilotCtx, cancel := context.WithTimeout(ctx, pilotTimeout)
 		defer cancel()
 		candidate.Measurement, candidate.Result = measurePilot(pilotCtx, step.candidatePilot, receipt, candidate.Revision, receipt.Case.Expected)
+		if candidate.Result == "unexpected_value" && candidate.Measurement.Value == receipt.Case.ExpectedBase {
+			candidate.Result = "bug_persists"
+		}
 	}
 	candidate.At = time.Now().UTC()
 	journal.Candidates = append(journal.Candidates, candidate)
