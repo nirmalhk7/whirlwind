@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,4 +148,22 @@ func (s *agentHookSettingsSource) Refresh(ctx context.Context) error {
 
 func (*agentHookSettingsSource) Persist(_ context.Context, _ []store.Change, commit func() error) error {
 	return commit()
+}
+
+func TestCancelledCodingHookRetainsCompletedQltyReport(t *testing.T) {
+	e, task, _ := testEngine(t)
+	attempt := &agentAttempt{agentRun: &agentRun{Engine: e, task: task,
+		project: model.Project{ID: task.ProjectID}, input: provider.Input{Role: "code"}}, id: "interrupted"}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	const finding = `{"ruleId":"retained","message":{"text":"Fix the check"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"app.go"}}}]}`
+	report := codingFixtureResult(model.Check{}, finding, 1)
+	if err := attempt.saveCodingQlty(ctx, "pre_coding", "quality", []byte(report.Output)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost hook cancellation: %v", err)
+	}
+	rows, err := e.Store.List(t.Context(), "coding_hook_findings")
+	requireWorkflowSuccess(t, err)
+	if len(rows) != 1 || !strings.Contains(string(rows[0].Data), `"rule":"retained"`) {
+		t.Fatalf("missing completed report after cancellation: %v", rows)
+	}
 }
