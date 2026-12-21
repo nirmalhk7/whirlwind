@@ -202,6 +202,9 @@ func (e *Engine) refreshLocalApprovals(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
+		if completedPlanRecord(r) {
+			continue
+		}
 		t, err := store.Decode[model.ExecutionPlan](r)
 		if err != nil || localPlanFinished(t) || !localPlanApproved(t) {
 			continue

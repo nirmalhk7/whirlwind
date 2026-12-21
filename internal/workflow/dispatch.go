@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -31,6 +32,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 }
 
 func dispatchQueues(records []model.Record) ([]string, map[string][]model.ExecutionPlan) {
+	records = omitCompletedDispatchRecords(records)
 	sort.SliceStable(records, func(i, j int) bool { return roleQueueRowBefore(records[i], records[j]) })
 	queues := map[string][]model.ExecutionPlan{}
 	var projects []string
@@ -45,6 +47,33 @@ func dispatchQueues(records []model.Record) ([]string, map[string][]model.Execut
 	}
 	sort.Strings(projects)
 	return projects, queues
+}
+
+func omitCompletedDispatchRecords(records []model.Record) []model.Record {
+	for i, row := range records {
+		if completedPlanRecord(row) {
+			remaining := slices.Clone(records[:i])
+			for _, row := range records[i+1:] {
+				if !completedPlanRecord(row) {
+					remaining = append(remaining, row)
+				}
+			}
+			return remaining
+		}
+	}
+	return records
+}
+
+// Probe the common persisted form before decoding just its stage. The marker
+// alone is not proof: a nested or duplicate key can leave a plan runnable.
+func completedPlanRecord(row model.Record) bool {
+	if !bytes.Contains(row.Data, []byte(`"stage":"complete"`)) {
+		return false
+	}
+	stage, err := store.Decode[struct {
+		Stage string `json:"stage"`
+	}](row)
+	return err == nil && stage.Stage == "complete"
 }
 
 func (e *Engine) loadDispatchCursor(ctx context.Context) (dispatchCursor, error) {
