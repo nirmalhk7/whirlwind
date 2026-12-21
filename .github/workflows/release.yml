@@ -2,7 +2,7 @@ name: Whirlwind CI and release
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -14,13 +14,13 @@ on:
 permissions:
   contents: read
 
-# Free runners from superseded commits, but never cancel main or a manual release.
+# Cancel obsolete checks for the same PR, not main or manual releases.
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main'))
-        && format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref)
+    ${{ github.event_name == 'pull_request'
+        && format('{0}-pr-{1}', github.workflow, github.ref)
         || format('{0}-{1}', github.workflow, github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
