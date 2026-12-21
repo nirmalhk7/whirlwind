@@ -23,3 +23,21 @@ WHERE kind='execution_plans' AND EXISTS (
 )
 ORDER BY updated_at,id`, string(filter))
 }
+
+// ListLocalApprovalCandidates skips records with one unambiguous complete
+// stage. Ambiguous and legacy records still go through the caller's Go decoder.
+func (s *Store) ListLocalApprovalCandidates(ctx context.Context) ([]model.Record, error) {
+	// SQLite can accept a raw NUL suffix that Go rejects. Also account for Go's
+	// Unicode case folding, which matches a long s against the s in stage.
+	return s.listRecords(ctx, `
+SELECT rowid,id,version,data,updated_at FROM resources
+WHERE kind='execution_plans' AND CASE
+WHEN CAST(data AS TEXT) NOT GLOB '*"stage":"complete"*' THEN 1
+WHEN instr(data, '"stage":"complete"') = 0 THEN 1
+WHEN instr(data, char(0)) > 0 OR NOT json_valid(CAST(data AS TEXT)) THEN 1
+ELSE (SELECT count(*) <> 1 OR COALESCE(max(field.type='text' AND field.value='complete'),0)=0
+      FROM json_each(CAST(resources.data AS TEXT)) AS field
+      WHERE lower(field.key) IN ('stage','ſtage'))
+END
+ORDER BY updated_at,id`)
+}
