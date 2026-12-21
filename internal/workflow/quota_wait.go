@@ -12,7 +12,7 @@ import (
 
 // refreshQuotaWaits performs metadata-only wake checks. Optimistic task versions fence a concurrent pause.
 func (e *Engine) refreshQuotaWaits(ctx context.Context) {
-	records, err := e.Store.List(ctx, "execution_plans")
+	records, err := e.Store.ListQuotaWaitCandidates(ctx)
 	if err != nil {
 		return
 	}

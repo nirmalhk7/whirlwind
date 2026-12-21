@@ -10,6 +10,12 @@ CREATE TABLE IF NOT EXISTS resources (
 CREATE INDEX IF NOT EXISTS tdd_checks_plan_version
 ON resources(json_extract(data,'$.plan_id'),json_extract(data,'$.plan_version'),updated_at,id)
 WHERE kind='tdd_checks' AND json_valid(data);
+-- A waiting_quota value contains either the literal text or an escaped ASCII
+-- character between U+0050 and U+007F. Keep these candidates in polling order.
+CREATE INDEX IF NOT EXISTS execution_plans_quota_wait
+ON resources(kind,updated_at,id)
+WHERE kind='execution_plans'
+AND (instr(data,'waiting_quota')>0 OR CAST(data AS TEXT) GLOB '*\u00[567][0-9A-Fa-f]*');
 CREATE TABLE IF NOT EXISTS projects (
     project_id TEXT PRIMARY KEY NOT NULL,
     project_name TEXT NOT NULL,
