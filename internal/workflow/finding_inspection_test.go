@@ -151,6 +151,42 @@ func TestFindingInspectionDiscardsConfiguredReadRoots(t *testing.T) {
 	}
 }
 
+func TestFindingInspectionRejectsAliasedDependencyRoot(t *testing.T) {
+	parent := t.TempDir()
+	candidate := filepath.Join(parent, "candidate")
+	requireWorkflowSuccess(t, os.Mkdir(candidate, 0700))
+	alias := filepath.Join(t.TempDir(), "alias")
+	requireWorkflowSuccess(t, os.Symlink(parent, alias))
+	if err := validateInspectionRoots([]string{alias}, candidate); err == nil {
+		t.Fatal("inspection accepted an aliased dependency containing the candidate")
+	}
+}
+
+func TestFindingInspectionScopesProviderRuntimeDependency(t *testing.T) {
+	t.Setenv("WHIRLWIND_EXECUTION_LAUNCHER", "")
+	checkout, candidate, view := t.TempDir(), t.TempDir(), t.TempDir()
+	dependency := filepath.Join(t.TempDir(), "dependency.txt")
+	excluded := filepath.Join(candidate, "candidate.txt")
+	for _, file := range []string{dependency, excluded} {
+		requireWorkflowSuccess(t, os.WriteFile(file, []byte("fixture"), 0600))
+	}
+	run := agentRun{
+		project: model.Project{Path: checkout},
+		task:    model.ExecutionPlan{Worktree: candidate},
+		input:   provider.Input{CWD: view, Purpose: findingInspectionPurpose, ReadOnly: true},
+	}
+	profile, err := run.scopedExecutionProfile(nil, []string{"git", dependency})
+	requireWorkflowSuccess(t, err)
+	resolved, err := canonicalPath(dependency)
+	requireWorkflowSuccess(t, err)
+	if !profile.ReadOnly || !slices.Contains(profile.ReadRoots, resolved) {
+		t.Fatalf("inspection lost the allowed runtime dependency: %+v", profile)
+	}
+	if _, err := run.scopedExecutionProfile(nil, []string{"git", excluded}); err == nil {
+		t.Fatal("inspection accepted a runtime dependency inside the candidate")
+	}
+}
+
 func TestFindingInspectionDismissalRequiresExplicitPrimaryResolution(t *testing.T) {
 	for _, variant := range []string{"inspection-dismissed", "inspection-omitted", "inspection-downgraded"} {
 		t.Run(variant, func(t *testing.T) {
