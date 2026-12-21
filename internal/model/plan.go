@@ -25,6 +25,7 @@ func (i Issue) Eligible() bool {
 }
 
 type ExecutionPlan struct {
+	ReviewInspection       *ReviewInspection       `json:"review_inspection,omitempty"`
 	PlannerRetryDiagnostic string                  `json:"planner_retry_diagnostic,omitempty"`
 	IdeaID                 string                  `json:"idea_id,omitempty"`
 	IdeationRunID          string                  `json:"ideation_run_id,omitempty"`

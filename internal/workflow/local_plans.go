@@ -155,6 +155,7 @@ func (e *Engine) refreshLocalPlanApproval(ctx context.Context, record model.Reco
 }
 
 func clearLocalPlanExecution(task *model.ExecutionPlan) {
+	task.ReviewInspection = nil
 	task.Approval, task.Submission, task.Wait = nil, nil, nil
 	task.ChecksPassed, task.Approved, task.Score = false, false, 0
 	task.VerificationID, task.ReviewID, task.ReviewedCommit = "", "", ""

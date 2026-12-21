@@ -11,7 +11,7 @@ Host execution evidence (pinned baseline, implementation checks, TDD red/green s
 {{.Evidence}}
 Evaluate this execution evidence against the specification; agent-written claims are insufficient.
 Previous findings:
-{{.Previous}}
+{{.Previous}}{{.Inspection}}
 Additional changed files: {{.AdditionalFiles}}
 Inspect those files against the full pinned diff with git diff {{.FullDiff}} when the supplied patch is a repair delta.
 Diff:

@@ -7,7 +7,7 @@ import (
 
 var roleOutputValidators = map[string]func(string, string) error{
 	"plan":      validatePlanOutput,
-	"review":    func(_, text string) error { return validateReviewOutput(text) },
+	"review":    validateReviewerOutput,
 	"finalizer": validateFinalizerOutput,
 	"code":      func(_, text string) error { return validateCodeOutput(text) },
 	"ideate":    validateIdeationOutput,

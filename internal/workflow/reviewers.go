@@ -16,6 +16,7 @@ import (
 
 func (step *taskStep) primaryReview(prompt, commit string) (model.Review, error) {
 	prompt += step.reviewCheckInstructions()
+	prompt += step.findingInspectionInstructions()
 	var review model.Review
 	cwd, err := step.reviewerWorktree(commit, "primary")
 	if err != nil {

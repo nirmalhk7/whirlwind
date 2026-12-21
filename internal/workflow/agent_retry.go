@@ -37,20 +37,6 @@ func (a *agentRun) prepareChoice(source model.Provider) (model.Provider, error) 
 	return source, nil
 }
 
-func (a *agentRun) executeChoiceAttempts(source model.Provider, choice model.AgentChoice) (provider.Output, bool, error) {
-	restarts, retryAt, err := a.persistedRestartState(choice)
-	if err != nil {
-		return provider.Output{}, false, fmt.Errorf("%w: load recovery budget: %w", store.ErrPersistence, err)
-	}
-	if restarts > 3 {
-		return provider.Output{}, true, fmt.Errorf("%s/%s: restart budget exhausted after 3 restarts", source.ID, choice.Model)
-	}
-	if err := a.resumeChoiceRetry(source, choice, retryAt); err != nil {
-		return provider.Output{}, false, err
-	}
-	return a.runRemainingChoiceAttempts(source, choice, restarts)
-}
-
 func (a *agentRun) resumeChoiceRetry(source model.Provider, choice model.AgentChoice, retryAt string) error {
 	if retryAt == "" {
 		return nil

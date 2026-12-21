@@ -48,7 +48,7 @@ func (step *taskStep) review() (bool, error) {
 	if err = step.saveReview(review); err != nil {
 		return true, err
 	}
-	return false, step.applyReview(review)
+	return false, step.applyReviewOrQueueInspection(review)
 }
 
 func (step *taskStep) verifyReviewReadiness() error {
@@ -154,7 +154,7 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 	if err != nil {
 		return reviewSnapshot{}, err
 	}
-	values := map[string]string{"Plan": step.approvedPlanPrompt(), "Requirements": jsonText(step.task.Plan.Requirements), "Previous": previous, "Diff": intro + diff, "Evidence": evidence, "Source": jsonText(step.task.Issue), "AdditionalFiles": jsonText(additionalFiles), "FullDiff": fullDiff}
+	values := map[string]string{"Plan": step.approvedPlanPrompt(), "Requirements": jsonText(step.task.Plan.Requirements), "Previous": previous, "Inspection": step.findingInspectionEvidence(commit), "Diff": intro + diff, "Evidence": evidence, "Source": jsonText(step.task.Issue), "AdditionalFiles": jsonText(additionalFiles), "FullDiff": fullDiff}
 	prompt, err := agents.Render("review.md", values)
 	if err != nil {
 		return reviewSnapshot{}, err

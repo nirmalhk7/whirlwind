@@ -190,7 +190,7 @@ func (step *taskStep) run() error {
 		"planning":   step.planning,
 		"plan_ready": step.planReady,
 		"coding":     step.coding,
-		"review":     step.review,
+		"review":     step.reviewOrInspect,
 		"repair":     step.repair,
 		"publishing": step.publishing,
 		"submitting": step.submitting,
@@ -199,7 +199,7 @@ func (step *taskStep) run() error {
 	if !ok {
 		return nil
 	}
-	finished, err := handler()
+	finished, err := step.runWithInspectionGuard(handler)
 	if errors.Is(err, ErrHumanDecisionPending) {
 		return step.pauseForHumanDecision()
 	}

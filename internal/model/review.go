@@ -26,7 +26,37 @@ type AdditionalFileReview struct {
 	Reason string `json:"reason"`
 }
 
+// ReviewInspection records one delegated lookup and its conditional Coder handoff.
+type ReviewInspection struct {
+	State     string            `json:"state"`
+	Finding   Finding           `json:"finding"`
+	PlanHash  string            `json:"plan_hash"`
+	Source    Provenance        `json:"source"`
+	AttemptID string            `json:"attempt_id,omitempty"`
+	Result    *InspectionResult `json:"result,omitempty"`
+}
+
+type InspectionResult struct {
+	Disposition string `json:"disposition"`
+	Line        int    `json:"line"`
+	Text        string `json:"text"`
+	Summary     string `json:"summary"`
+}
+
+func (inspection *ReviewInspection) Open() bool {
+	if inspection == nil {
+		return false
+	}
+	switch inspection.State {
+	case "confirmed", "dismissed", "unavailable":
+		return false
+	default:
+		return true
+	}
+}
+
 type Review struct {
+	InspectFinding  string                 `json:"inspect_finding,omitempty"`
 	AdditionalFiles []AdditionalFileReview `json:"additional_files,omitempty"`
 	Adherence       *Adherence             `json:"adherence,omitempty"`
 	Requirements    []RequirementResult    `json:"requirements,omitempty"`

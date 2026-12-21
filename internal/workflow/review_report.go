@@ -104,13 +104,7 @@ func (e *Engine) loadReviewTask(ctx context.Context, taskID string) (model.Execu
 	if err != nil {
 		return model.ExecutionPlan{}, err
 	}
-	if !taskHasApprovedReview(task) {
-		if task.PlanDocument != nil && task.PlanDocument.ApprovedHash != "" && task.VerificationID == "" {
-			return model.ExecutionPlan{}, errors.New("approved candidate has no saved verification ID; run approved verification before finalization")
-		}
-		return model.ExecutionPlan{}, errors.New("task lacks an approved plan and completed review evidence")
-	}
-	return task, nil
+	return task, validateReviewAcceptance(task)
 }
 
 func taskHasApprovedReview(task model.ExecutionPlan) bool {

@@ -83,8 +83,11 @@ func (step *taskStep) reviewRepairPrompt(blocker, purpose string) (string, error
 		"VerificationFailure": blocker, "EvidenceReplay": purpose,
 		"Findings": step.repairFindings(purpose),
 	})
-	if err == nil && purpose == repairTDDEvidencePurpose {
-		prompt += step.repairEvidenceCheckIDs()
+	if err == nil {
+		prompt += step.findingInspectionEvidence(step.task.ReviewedCommit)
+		if purpose == repairTDDEvidencePurpose {
+			prompt += step.repairEvidenceCheckIDs()
+		}
 	}
 	return prompt, err
 }

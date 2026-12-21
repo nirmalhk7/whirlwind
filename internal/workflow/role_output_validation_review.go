@@ -36,3 +36,32 @@ func validateRequirementJudgments(requirements []model.RequirementResult) error 
 	}
 	return nil
 }
+
+func validateReviewerOutput(purpose, text string) error {
+	if purpose == findingInspectionPurpose {
+		_, err := decodeInspectionResult(text)
+		return err
+	}
+	return validateReviewOutput(text)
+}
+
+func decodeInspectionResult(text string) (model.InspectionResult, error) {
+	var result model.InspectionResult
+	if len(text) > 4096 {
+		return result, errors.New("inspection output exceeds the response limit")
+	}
+	if err := provider.JSON(text, &result); err != nil {
+		return result, err
+	}
+	if result.Disposition != "confirmed" && result.Disposition != "dismissed" {
+		return result, errors.New("inspection disposition is invalid")
+	}
+	if result.Line < 1 || !inspectionTextFits(result.Text, 512) || !inspectionTextFits(result.Summary, 1024) {
+		return result, errors.New("inspection requires a file line, its verbatim text and a short summary")
+	}
+	return result, nil
+}
+
+func inspectionTextFits(value string, limit int) bool {
+	return len(value) <= limit && strings.TrimSpace(value) != ""
+}
