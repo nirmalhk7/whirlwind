@@ -211,7 +211,7 @@ func TestInboxSelectionHighlightsFullWidth(t *testing.T) {
 	for column := 0; column < width; column++ {
 		_, _, style, _ := screen.GetContent(x+column, y)
 		_, background, _ := style.Decompose()
-		if background != tcell.ColorWhite {
+		if background != tcell.NewHexColor(0x1b3046) {
 			t.Fatalf("Inbox selection ends at column %d of %d: background %v", column, width, background)
 		}
 	}

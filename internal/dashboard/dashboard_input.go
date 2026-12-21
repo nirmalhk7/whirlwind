@@ -122,7 +122,7 @@ func (d *Dashboard) handleGlobalPanelAction(event *tcell.EventKey) bool {
 	case 'x':
 		d.toggleRunners()
 	case '!':
-		return d.showDispatchBlock()
+		return d.openStateReadError() || d.showDispatchBlock()
 	default:
 		return false
 	}

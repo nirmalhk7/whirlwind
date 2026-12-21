@@ -15,7 +15,10 @@ func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 	d := New(t.TempDir())
 	screen := dashboardScreen(t, d)
 	d.Present(control.Snapshot{
-		"projects": {record("p", model.Project{ID: "p", Name: "Fixture"})},
+		"projects": {record("p", model.Project{ID: "p", Name: "Fixture with a long project name"})},
+		"directions": {record("idea", model.Direction{
+			ID: "idea", ProjectID: "p", Title: "Compact approval title", Category: "expand",
+		})},
 		"providers": {
 			record("a", model.Provider{ID: "a", Name: "Alpha"}),
 			record("b", model.Provider{ID: "b", Name: "Bravo"}),
@@ -26,7 +29,7 @@ func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 			record("b", model.ProviderStatus{ID: "b", Status: "failed"}),
 		},
 		"sessions": {
-			record("3", model.Attempt{AttemptID: "3", ProjectID: "p", Role: "code", Provider: "a", Model: "model-one", Status: "running", StartedAt: time.Date(2026, 12, 6, 11, 30, 0, 0, time.Local).Format(time.RFC3339)}),
+			record("3", model.Attempt{AttemptID: "3", ProjectID: "p", Role: "code", Provider: "a", ProviderName: "Long configured provider display name", Model: "model-one", Status: "running", StartedAt: time.Date(2026, 12, 6, 11, 30, 0, 0, time.Local).Format(time.RFC3339)}),
 			record("2", model.Attempt{AttemptID: "2", ProjectID: "p", Role: "plan", Provider: "b", Model: "model-two", Status: "interrupted", StartedAt: time.Date(2026, 12, 6, 11, 29, 0, 0, time.Local).Format(time.RFC3339)}),
 			record("1", model.Attempt{AttemptID: "1", ProjectID: "p", Role: "review", Provider: "c", Model: "model-three", Status: "failed"}),
 		},
@@ -35,7 +38,7 @@ func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 	screen.SetSize(80, 24)
 	d.ForceDraw()
 	view := screenText(screen)
-	for _, item := range []string{"CD · a · running", "2026-12-06 11:30", "2026-12-06 11:29", "Alpha · ■ up", "Bravo · ■ down", "unverified"} {
+	for _, item := range []string{"CD · running", "PL · interrupted", "2026-12-06 11:30", "2026-12-06 11:29", "Alpha · ■ up", "Bravo · ■ down", "unverified"} {
 		if !strings.Contains(view, item) {
 			t.Errorf("80×24 screen hid %q:\n%s", item, view)
 		}
@@ -57,6 +60,11 @@ func TestCompactLayoutPreservesRunAndAgentRowsAndKeyboardHelp(t *testing.T) {
 		t.Fatal("question mark did not open complete keyboard help")
 	}
 	d.input(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+	screen.SetSize(60, 20)
+	d.ForceDraw()
+	if view := screenText(screen); !strings.Contains(view, "draft · Compact approval title") {
+		t.Fatalf("compact Inbox hid the idea title behind its metadata:\n%s", view)
+	}
 	screen.SetSize(160, 50)
 	d.ForceDraw()
 	if view := screenText(screen); strings.Contains(view, "x stop/resume runners") {

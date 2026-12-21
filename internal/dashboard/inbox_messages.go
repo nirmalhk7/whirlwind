@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"whirlwind/internal/model"
@@ -16,6 +17,7 @@ type inboxRow struct {
 	ideaID                             string
 	status, kind, title, message       string
 	prefix                             string
+	compactPrefix, compactSuffix       string
 	at                                 time.Time
 	setup                              bool
 }
@@ -68,27 +70,39 @@ func (d *Dashboard) renderInboxRows(selectedID string, selected int) {
 	}
 	for i, row := range d.inboxRows {
 		var prefix string
+		var compactPrefix, compactSuffix string
+		project := tview.Escape(d.projectName(row.projectID))
 		if row.kind == "" {
 			prefix = d.inboxProjectLabel(row.projectID)
+			compactPrefix = prefix
 		} else {
-			project := tview.Escape(d.projectName(row.projectID))
-			prefix = inboxTimestamp(row.at) + " · "
+			timestamp := inboxTimestamp(row.at)
+			kind := tview.Escape(row.kind)
+			prefix = timestamp + " · "
+			compactSuffix = " · " + kind + " · " + timestamp
+			if project != "" {
+				compactSuffix = " · " + project + compactSuffix
+			}
 			status := row.status
 			if row.taskID != "" && row.taskID == d.verifyingPlan && status == "awaiting_approval" {
 				status = "verifying"
 			}
 			if label := inboxStatusLabel(status); label != "" {
-				prefix += label + " · "
+				compactPrefix = label + " · "
+				prefix += compactPrefix
 			}
-			prefix += tview.Escape(row.kind) + " · "
+			prefix += kind + " · "
 			if width > 0 {
 				prefix = project + strings.Repeat(" ", width-tview.TaggedStringWidth(project)) + " · " + prefix
 			}
 		}
 		if strings.HasPrefix(row.ideaID, "idea_") {
-			prefix += model.IdeaCRC32(row.ideaID) + " · "
+			tag := model.IdeaCRC32(row.ideaID)
+			prefix += tag + " · "
+			compactSuffix += " · " + tag
 		}
 		d.inboxRows[i].prefix = prefix
+		d.inboxRows[i].compactPrefix, d.inboxRows[i].compactSuffix = compactPrefix, compactSuffix
 		d.inbox.AddItem(prefix+tview.Escape(row.title), "", 0, nil)
 		if row.id == selectedID {
 			selected = i
@@ -96,6 +110,9 @@ func (d *Dashboard) renderInboxRows(selectedID string, selected int) {
 	}
 	if len(d.inboxRows) == 0 {
 		d.inbox.AddItem("No inbox items", "", 0, nil)
+		d.inbox.SetSelectedBackgroundColor(tcell.ColorDefault)
+	} else {
+		d.inbox.SetSelectedBackgroundColor(tcell.NewHexColor(0x1b3046))
 	}
 	selected = max(0, min(selected, d.inbox.GetItemCount()-1))
 	d.inbox.SetCurrentItem(selected)
@@ -118,10 +135,10 @@ func ideaInboxStatus(status string) string {
 }
 
 var inboxStyles = map[string]string{
-	"draft": "::b", "preapproved": "green", "awaiting_approval": "yellow::b",
-	"verifying": "#666666", "approved": "green", "pre_coding": "gray", "coding": "gray",
-	"post_coding": "gray", "reviewing": "magenta::b", "finalizing": "cyan::b",
-	"delivered": "green::b", "paused": "red", "waiting": "#666666", "error": "#ff3333::b",
+	"draft": "::b", "preapproved": "#5eead4", "awaiting_approval": "#fbbf24::b",
+	"verifying": "#a8b8cc", "approved": "#5eead4", "pre_coding": "#a8b8cc", "coding": "#a8b8cc",
+	"post_coding": "#a8b8cc", "reviewing": "#a78bfa::b", "finalizing": "#38bdf8::b",
+	"delivered": "#5eead4::b", "paused": "#fda4af", "waiting": "#a8b8cc", "error": "#fda4af::b",
 }
 
 func inboxStatusLabel(status string) string {

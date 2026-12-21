@@ -430,7 +430,7 @@ def mouse_inspection_session(session):
     hover_text(session, "Keyboard and mouse help")
     step(session, ENTER, b"Keyboard instructions")
     click_text(session, "[Close]")
-    see(session, b"Projects")
+    see(session, b"[Menu]")
     hover_text(session, "Agents")
     click_text(session, "[Menu]")
     see(session, b"Agents actions")

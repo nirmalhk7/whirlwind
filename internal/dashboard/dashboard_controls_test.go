@@ -67,7 +67,7 @@ func TestDashboardStatusBoxReflectsRunnerAvailability(t *testing.T) {
 		color           tcell.Color
 	}{
 		{"enabled", true, false, "OK", tcell.ColorGreen},
-		{"stopped", true, true, "DOWN", tcell.ColorRed},
+		{"stopped", true, true, "PAUSED", tcell.ColorYellow},
 		{"offline", false, false, "DOWN", tcell.ColorRed},
 		{"resumed", true, false, "OK", tcell.ColorGreen},
 	} {

@@ -267,7 +267,11 @@ func (d *Dashboard) showMouseMenu() {
 	}
 	key("All runs (Shift+R)", 'R')
 	key("Stop or resume runners", 'x')
-	key("Dispatch block details", '!')
+	if d.stateReadError != nil {
+		key("Live refresh error", '!')
+	} else {
+		key("Dispatch block details", '!')
+	}
 	key("Keyboard and mouse help", '?')
 	key("Quit dashboard", 'q')
 	menu.SetBorder(true).SetTitle(" " + title + " actions ")

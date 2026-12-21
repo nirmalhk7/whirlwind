@@ -27,24 +27,24 @@ func TestInboxRendersIdeaAndPlanStatuses(t *testing.T) {
 	d.SetFocus(d.inbox)
 	d.inbox.SetCurrentItem(0)
 	d.ForceDraw()
-	assertInboxStageStyles(t, screen, tcell.ColorBlack)
+	assertInboxStageStyles(t, screen)
 	d.inbox.SetCurrentItem(1)
 	d.ForceDraw()
-	assertInboxStageStyles(t, screen, tcell.ColorWhite)
+	assertInboxStageStyles(t, screen)
 }
 
-func assertInboxStageStyles(t *testing.T, screen tcell.SimulationScreen, draftColor tcell.Color) {
+func assertInboxStageStyles(t *testing.T, screen tcell.SimulationScreen) {
 	t.Helper()
 	for _, want := range []struct {
 		label string
 		color tcell.Color
 		bold  bool
 	}{
-		{"draft", draftColor, true},
-		{"preapproved", tcell.ColorGreen, false},
+		{"draft", tcell.ColorWhite, true},
+		{"preapproved", tcell.NewHexColor(0x5eead4), false},
 
-		{"error", tcell.NewHexColor(0xff3333), true},
-		{"awaiting_approval", tcell.ColorYellow, true},
+		{"error", tcell.NewHexColor(0xfda4af), true},
+		{"awaiting_approval", tcell.NewHexColor(0xfbbf24), true},
 	} {
 		cells, width, _ := screen.GetContents()
 		for start := 0; start < len(cells); start += width {
@@ -224,7 +224,7 @@ func TestInboxOnlyShowsLatestPlanForIdea(t *testing.T) {
 	dashboard.verifyingPlan = "latest"
 	dashboard.renderInboxRows("", 0)
 	label, _ := dashboard.inbox.GetItemText(0)
-	if !strings.Contains(label, "[#666666]verifying[-::-]") {
+	if !strings.Contains(label, "[#a8b8cc]verifying[-::-]") {
 		t.Fatal(label)
 	}
 }

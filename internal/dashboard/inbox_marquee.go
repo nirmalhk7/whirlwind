@@ -24,12 +24,17 @@ func (d *Dashboard) drawInboxMarquee(_ tcell.Screen, x, y, width, height int) (i
 	for i := offset; i < min(offset+height, len(d.inboxRows)); i++ {
 		row := d.inboxRows[i]
 		title := row.title
-		space := width - tview.TaggedStringWidth(row.prefix)
+		prefix, suffix := row.prefix, ""
+		if width < 60 && !row.setup {
+			prefix, suffix = row.compactPrefix, row.compactSuffix
+		}
+		space := width - tview.TaggedStringWidth(prefix)
 		if space > 0 && uniseg.StringWidth(title) > space {
 			active = true
 			title = inboxMarqueeTitle(title, frame)
+			suffix = ""
 		}
-		d.inbox.SetItemText(i, row.prefix+tview.Escape(title), "")
+		d.inbox.SetItemText(i, prefix+tview.Escape(title)+suffix, "")
 	}
 	d.inboxMarqueeActive.Store(active)
 	if !active {

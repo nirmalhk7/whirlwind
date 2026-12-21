@@ -122,7 +122,7 @@ func (d *Dashboard) supervisorStatus(snapshot control.Snapshot) string {
 		}
 		return "Whirlwind | local supervisor connected"
 	}
-	return "Whirlwind | supervisor offline · read-only database inspection"
+	return "Whirlwind | read-only database inspection · supervisor offline"
 }
 
 func (d *Dashboard) finalizationView() {

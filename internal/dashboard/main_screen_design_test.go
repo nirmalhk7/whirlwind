@@ -38,7 +38,7 @@ func TestDashboardShowsCompactRoleLabels(t *testing.T) {
 	for _, want := range []string{
 		"ID (optimize) · Improve indexing", "awaiting_approval · PL · Improve catalog",
 		"RE · Reviewer needs permission", "FZ · Local delivery ready",
-		"CD · Codex · running", "ID · failed",
+		"CD · running · Codex", "ID · failed",
 	} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("dashboard omitted %q", want)

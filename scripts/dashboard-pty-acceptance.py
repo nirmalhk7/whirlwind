@@ -75,7 +75,7 @@ def check_live_settings(env, settings):
         save(True, "after-edit")
         session.wait_for_render("Agent queues and connections", "after-edit")
         os.write(session.master, b"\x1b")
-        session.wait_for_render("Projects", "[ DOWN ]")
+        session.wait_for_render("Projects", "[PAUSED]")
         save(False, "after-edit")
         session.wait_for_render("Projects", "[  OK  ]")
         save(False, "after-edit", disk_resume_gib=100001)

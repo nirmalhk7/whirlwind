@@ -7,11 +7,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
+
+const runsTitle = " Runs · R all "
 
 type runRow struct {
 	id        string
@@ -35,6 +38,7 @@ func (d *Dashboard) refreshRuns(updateDetail bool) {
 		d.runRows = nil
 		d.runID = ""
 		d.runs.Clear().AddItem("Cannot read run history", "", 0, nil)
+		d.runs.SetSelectedBackgroundColor(tcell.ColorDefault)
 		d.updating = false
 		d.detail.SetText("Cannot read run history: " + err.Error())
 		return
@@ -127,9 +131,9 @@ func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 	d.updating = true
 	d.runs.Clear()
 	if d.runHistory != nil {
-		d.runs.SetTitle(fmt.Sprintf(" All runs (%d) · Enter/click to open · Esc back ", len(rows)))
+		d.runs.SetTitle(fmt.Sprintf(" All runs (%d) · Enter opens · Esc back ", len(rows)))
 	} else {
-		d.runs.SetTitle(" Runs ")
+		d.runs.SetTitle(runsTitle)
 	}
 	d.runRows = rows
 	selected := 0
@@ -146,7 +150,9 @@ func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 	if len(rows) == 0 {
 		d.runID = ""
 		d.runs.AddItem("No runs", "", 0, nil)
+		d.runs.SetSelectedBackgroundColor(tcell.ColorDefault)
 	} else {
+		d.runs.SetSelectedBackgroundColor(tcell.NewRGBColor(32, 32, 32))
 		d.runID = rows[selected].id
 		d.runs.SetCurrentItem(selected)
 	}
@@ -202,7 +208,11 @@ func runRowText(row runRow) (string, string) {
 	if thinking != nil {
 		effort = thinking.Value
 	}
-	return fmt.Sprintf("%s · %s · %s", role, tview.Escape(name), runStatusLabel(runStatus(attempt))), details + " · " + modelName + " · " + effort
+	label := role + " · " + runStatusLabel(runStatus(attempt))
+	if name != "" {
+		label += " · " + tview.Escape(name)
+	}
+	return label, details + " · " + modelName + " · " + effort
 }
 
 func runStatusLabel(status string) string {

@@ -156,7 +156,7 @@ func TestRunsRenderWhiteDetailsAndBoldStatusColors(t *testing.T) {
 			status string
 			color  tcell.Color
 		}{
-			{0, "CD · Codex · ", "running", tcell.ColorGreen},
+			{0, "CD · ", "running", tcell.ColorGreen},
 			{1, "ID · ", "failed", tcell.ColorRed},
 		} {
 			top := y + 2*run.row

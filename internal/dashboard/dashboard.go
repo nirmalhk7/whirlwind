@@ -38,6 +38,7 @@ type Dashboard struct {
 	runID                        string
 	taskView                     bool
 	stateUnavailable             bool
+	stateReadError               error
 	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
 	status                       *dashboardStatus
@@ -90,10 +91,10 @@ func New(dataDirectories ...string) *Dashboard {
 	d.initializeInbox()
 	d.projects.SetSelectedBackgroundColor(tcell.ColorDefault).SetSelectedTextColor(tcell.ColorWhite)
 	d.runs = tview.NewList().ShowSecondaryText(true).SetSecondaryTextColor(tcell.ColorWhite)
-	d.runs.SetBorder(true).SetTitle(" Runs ")
+	d.runs.SetBorder(true).SetTitle(runsTitle)
 	d.runs.AddItem("No runs", "", 0, nil)
 	d.runs.SetChangedFunc(d.selectRun)
-	d.runs.SetHighlightFullLine(true).SetSelectedBackgroundColor(tcell.NewRGBColor(32, 32, 32)).SetSelectedTextColor(tcell.ColorWhite)
+	d.runs.SetHighlightFullLine(true).SetSelectedBackgroundColor(tcell.ColorDefault).SetSelectedTextColor(tcell.ColorWhite)
 	d.runs.SetSelectedFunc(func(index int, _, _ string, _ rune) { d.showRunLogs(index) })
 	d.projects.SetBorder(true).SetTitle(" Projects ")
 	d.directions.SetBorder(true).SetTitle(inboxTitle)
@@ -107,10 +108,15 @@ func New(dataDirectories ...string) *Dashboard {
 	d.detail.SetText("Select a project, then a run to inspect agent history.")
 	d.status = &dashboardStatus{TextView: tview.NewTextView().SetText("Whirlwind | waiting for local supervisor state")}
 	d.runnerStatus = tview.NewTextView().SetTextAlign(tview.AlignCenter)
-	d.updateRunnerStatus(nil)
+	d.setRunnerStatus("[ WAIT ]", tcell.ColorBlack, tcell.ColorYellow)
 	navigation := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(d.projects, 0, 1, true).AddItem(d.agents, 0, 1, false).AddItem(&runListView{List: d.runs, open: d.showRunLogs}, 0, 1, false)
 	d.detail.SetBorder(true).SetTitle(inboxTitle)
 	panels := tview.NewFlex().AddItem(navigation, 0, 3, true).AddItem(d.inbox, 0, 10, false)
+	panels.SetDrawFunc(func(_ tcell.Screen, x, y, width, height int) (int, int, int, int) {
+		// Keep the Inbox wide while giving run and provider state room on compact screens.
+		panels.ResizeItem(navigation, max(width*3/13, min(30, width*3/10)), 0)
+		return x, y, width, height
+	})
 	d.mouseMenuButton = tview.NewTextView().SetText(mouseMenuLabel).SetTextColor(tcell.ColorAqua)
 	statusRow := tview.NewFlex().AddItem(d.status, 0, 1, false).AddItem(d.mouseMenuButton, 7, 0, false).AddItem(d.runnerStatus, 8, 0, false)
 	d.SetMouseCapture(d.captureDashboardMouse).SetAfterDrawFunc(d.drawMouseControls)
@@ -139,7 +145,9 @@ func New(dataDirectories ...string) *Dashboard {
 }
 
 func (d *Dashboard) initializeInbox() {
-	d.inbox = tview.NewList().ShowSecondaryText(false).SetHighlightFullLine(true).SetSelectedBackgroundColor(tcell.ColorWhite).SetSelectedTextColor(tcell.ColorBlack)
+	d.inbox = tview.NewList().ShowSecondaryText(false).SetHighlightFullLine(true)
+	d.inbox.SetSelectedTextColor(tcell.ColorWhite).SetSelectedBackgroundColor(tcell.ColorDefault)
+	d.inbox.AddItem("Waiting for local state", "", 0, nil)
 	d.inbox.SetMouseCapture(d.captureInboxClick)
 	d.inbox.SetBorder(true).SetTitle(inboxTitle)
 	d.inbox.SetDrawFunc(d.drawInboxMarquee)
@@ -192,10 +200,24 @@ func (d *Dashboard) SetActionLogger(logger *log.Logger) {
 
 type dashboardStatus struct {
 	*tview.TextView
-	logger *log.Logger
+	logger    *log.Logger
+	stateText string
+	actionAt  time.Time
 }
 
 func (s *dashboardStatus) SetText(text string) *tview.TextView {
+	s.actionAt = time.Now()
+	return s.display(text)
+}
+
+func (s *dashboardStatus) showState(text string) {
+	if s.stateText != text || time.Since(s.actionAt) >= 5*time.Second {
+		s.display(text)
+	}
+	s.stateText = text
+}
+
+func (s *dashboardStatus) display(text string) *tview.TextView {
 	if s.logger != nil && s.GetText(false) != text {
 		s.logger.Printf("status %q", store.RedactText(text))
 	}

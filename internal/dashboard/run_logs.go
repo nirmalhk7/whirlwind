@@ -28,9 +28,7 @@ func (d *Dashboard) showRunLogs(index int) {
 		err = fmt.Errorf("terminal cannot be suspended")
 	}
 	if err != nil {
-		if d.runHistory != nil {
-			d.showRunDetail("Run logs unavailable", err.Error())
-		}
+		d.showRunDetail("Run logs unavailable", "Run: "+row.id+"\n\n"+err.Error())
 		d.status.SetText("Whirlwind | run logs failed: " + err.Error())
 	} else {
 		d.status.SetText("Whirlwind | returned from run logs")
@@ -55,7 +53,7 @@ func (d *Dashboard) showRunHistory() {
 }
 
 func (d *Dashboard) showRunDetail(title, content string) {
-	view := tview.NewTextView().SetText(content)
+	view := tview.NewTextView().SetScrollable(true).SetText(content)
 	view.SetBorder(true).SetTitle(" " + title + " · Esc back ")
 	d.modal = view
 	d.SetRoot(view, true).SetFocus(view)
