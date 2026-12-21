@@ -35,7 +35,7 @@ async function readLog(path, state, render, flush) {
       if (bytesRead !== current.length || !current.equals(state.prefix)) offset = 0;
     }
     if (offset === 0) await flush(path, state);
-    const buffer = Buffer.alloc(64 * 1024);
+    const buffer = Buffer.alloc(Math.min(64 * 1024, stat.size - offset));
     while (offset < stat.size) {
       const { bytesRead } = await file.read(
         buffer,
