@@ -25,7 +25,7 @@ func (a *agentRun) prepareExecutionProfile(chosen model.Provider) error {
 			return err
 		}
 	}
-	profile, err := execution.ForProvider(a.input.CWD, a.input.ReadOnly, a.project.PolicyHash, policy, effective.Command)
+	profile, err := a.scopedExecutionProfile(policy, effective.Command)
 	if err != nil {
 		return fmt.Errorf("sandbox setup required: %w", err)
 	}

@@ -42,14 +42,22 @@ func MergeFindings(previous, current []model.Finding) []model.Finding {
 		}
 	}
 	for _, f := range current {
-		if _, ok := byID[f.ID]; !ok {
+		prior, exists := byID[f.ID]
+		if !exists {
 			order = append(order, f.ID)
 		}
-		byID[f.ID] = f
+		byID[f.ID] = retainUnresolvedBlocker(prior, f)
 	}
 	out := []model.Finding{}
 	for _, id := range order {
 		out = append(out, byID[id])
 	}
 	return out
+}
+
+func retainUnresolvedBlocker(prior, reported model.Finding) model.Finding {
+	if prior.Blocking && !prior.Resolved && !reported.Blocking && !reported.Resolved {
+		return prior
+	}
+	return reported
 }

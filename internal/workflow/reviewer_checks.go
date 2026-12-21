@@ -34,8 +34,8 @@ func (a *agentAttempt) runCheck(ctx context.Context, id string) (checkResult pro
 }
 
 func (a *agentAttempt) reviewCheckIdentity(ctx context.Context, id string) (model.Check, model.Project, string, error) {
-	if !a.input.ReadOnly || a.input.Role != "review" {
-		return model.Check{}, model.Project{}, "", errors.New("check broker requires read-only reviewer role")
+	if !a.input.ReadOnly || a.input.Role != "review" || a.input.Purpose == findingInspectionPurpose {
+		return model.Check{}, model.Project{}, "", errors.New("check broker requires full read-only review")
 	}
 	check, err := committedCheck(a.project.Policy, id)
 	if err != nil {

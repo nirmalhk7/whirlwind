@@ -93,6 +93,90 @@ func assertInspectionHandoff(t *testing.T, e *Engine, pending model.ExecutionPla
 	}
 }
 
+func TestFindingInspectionScopeOnSharedCheckout(t *testing.T) {
+	e, task, project := pendingInspection(t, "inspection-dismissed")
+	ctx := t.Context()
+	task.SharedWorktree = true
+	_, version := localStoredTask(t, e, task.ID)
+	requireWorkflowSuccess(t, e.Store.Put(ctx, "execution_plans", task.ID, task, version))
+	called := false
+	e.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(func(_ context.Context, in provider.Input, hooks provider.Hooks) (provider.Output, error) {
+			called = true
+			if in.CWD == task.Worktree || !in.ReadOnly || !in.Execution.ReadOnly {
+				t.Error("inspection shared the candidate checkout or received a writable profile")
+			}
+			if hooks.RunCheck != nil || in.MCPBroker != nil || in.Execution.MCPBroker != nil {
+				t.Error("inspection received a generic Reviewer broker")
+			}
+			if slices.Contains(in.Execution.ReadRoots, project.Path) || strings.Contains(in.Prompt, deliveryFixturePath) ||
+				strings.Contains(in.Prompt, "Versioned handoff:") {
+				t.Error("inspection received unrelated checkout access or context")
+			}
+			files, err := os.ReadDir(in.CWD)
+			if err != nil || len(files) != 1 || files[0].IsDir() {
+				t.Errorf("inspection view should contain only one file: %v, %v", files, err)
+				return provider.Output{}, errors.New("inspection view is expanded")
+			}
+			data, err := os.ReadFile(filepath.Join(in.CWD, files[0].Name()))
+			if err != nil || string(data) != "reviewed candidate\n" {
+				t.Errorf("inspection view lacks the pinned file: %q, %v", data, err)
+			}
+			return provider.Output{Text: `{"disposition":"dismissed","line":1,"text":"reviewed candidate","summary":"Compared the pinned line."}`}, nil
+		})
+	}
+	requireWorkflowSuccess(t, e.Step(ctx, task.ID))
+	if after, _ := localStoredTask(t, e, task.ID); !called || after.ReviewInspection.State != "dismissed" {
+		t.Fatalf("the scoped inspection did not complete: called=%t inspection=%+v", called, after.ReviewInspection)
+	}
+}
+
+func TestFindingInspectionDiscardsConfiguredReadRoots(t *testing.T) {
+	checkout, candidate, view := t.TempDir(), t.TempDir(), t.TempDir()
+	otherRepository := t.TempDir()
+	submissionGit(t, otherRepository, "init")
+	t.Setenv("GIT_DIR", filepath.Join(otherRepository, ".git"))
+	run := agentRun{
+		project: model.Project{Path: checkout},
+		task:    model.ExecutionPlan{Worktree: candidate},
+		input:   provider.Input{CWD: view, Purpose: findingInspectionPurpose, ReadOnly: true},
+	}
+	profile, err := run.scopedExecutionProfile(&model.SandboxPolicy{ReadRoots: []string{checkout, candidate}}, nil)
+	requireWorkflowSuccess(t, err)
+	if !profile.ReadOnly || len(profile.ReadRoots) != 0 {
+		t.Fatalf("inspection inherited the configured checkout grants: %+v", profile)
+	}
+	if err := validateInspectionRoots([]string{filepath.Dir(candidate)}, candidate); err == nil {
+		t.Fatal("inspection accepted a runtime dependency that contains the candidate")
+	}
+}
+
+func TestFindingInspectionDismissalRequiresExplicitPrimaryResolution(t *testing.T) {
+	for _, variant := range []string{"inspection-dismissed", "inspection-omitted", "inspection-downgraded"} {
+		t.Run(variant, func(t *testing.T) {
+			e, pending, _ := pendingInspection(t, variant)
+			requireWorkflowSuccess(t, e.Step(t.Context(), pending.ID))
+			dismissed, _ := localStoredTask(t, e, pending.ID)
+			if dismissed.ReviewInspection.State != "dismissed" {
+				t.Fatalf("fixture did not dismiss the conditional repair: %+v", dismissed.ReviewInspection)
+			}
+			current, err := persistFixturePrimaryReview(t, e, dismissed)
+			requireWorkflowSuccess(t, err)
+			review, _, accepted, err := e.LoadAcceptedReviewReport(t.Context(), pending.ID)
+			requireWorkflowSuccess(t, err)
+			wantAccepted := variant == "inspection-dismissed"
+			if accepted != wantAccepted || (current.Stage == "submitting") != wantAccepted {
+				t.Fatalf("review acceptance=%t stage=%s for %s", accepted, current.Stage, variant)
+			}
+			if !wantAccepted && !slices.ContainsFunc(review.Findings, func(f model.Finding) bool {
+				return f.ID == "result" && f.Blocking && !f.Resolved && f.Message == "Check the approved text."
+			}) {
+				t.Fatalf("original blocker disappeared: %+v", review.Findings)
+			}
+		})
+	}
+}
+
 func TestFindingInspectionClaimOnceAndRestartFallsBack(t *testing.T) {
 	e, task, _ := pendingInspection(t, "inspection-dismissed")
 	ctx := t.Context()
@@ -147,7 +231,12 @@ func TestFindingInspectionRejectsMutationOfReviewerSnapshot(t *testing.T) {
 		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
 			// The fixture adapter runs in-process. Force a dirty read-only snapshot
 			// to exercise the host integrity check even if enforcement fails.
-			err := os.WriteFile(filepath.Join(in.CWD, localPlanResultFile), []byte("unexpected write"), 0600)
+			path := filepath.Join(in.CWD, inspectionFileName)
+			if err := os.Remove(path); err != nil {
+				t.Errorf("fixture could not replace evidence: %v", err)
+				return provider.Output{}, err
+			}
+			err := os.WriteFile(path, []byte("unexpected write"), 0600)
 			return provider.Output{Text: `{"disposition":"dismissed","line":1,"text":"reviewed candidate","summary":"Dismiss."}`}, err
 		})
 	}
@@ -214,17 +303,27 @@ func pendingInspection(t *testing.T, variant string) (*Engine, model.ExecutionPl
 	}
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "execution_plans", task.ID, task, record.Version))
 	e.Adapter = func(model.Provider) provider.Adapter {
-		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
+		return connectionAdapterFunc(func(_ context.Context, in provider.Input, hooks provider.Hooks) (provider.Output, error) {
 			if !in.ReadOnly || in.Role != "review" || in.SessionID != "" || in.CWD == task.Worktree {
 				return provider.Output{}, errors.New("inspection did not use a fresh read-only Reviewer snapshot")
 			}
 			if in.Purpose == "primary" {
+				if hooks.RunCheck == nil {
+					return provider.Output{}, errors.New("primary Reviewer lost its check broker")
+				}
 				resolved := strings.Contains(in.Prompt, "Independent inspection of finding")
 				finding := model.Finding{ID: "result", File: localPlanResultFile, Message: "Check the approved text.", Blocking: true, Resolved: resolved}
 				review := model.Review{Summary: "Reviewed the approved text.", InspectFinding: finding.ID, Findings: []model.Finding{finding},
 					AdditionalFiles: []model.AdditionalFileReview{{Path: deliveryFixturePath, Status: "needed", Reason: "Candidate records the approved result."}},
 					Requirements: []model.RequirementResult{{ID: "REQ-RESULT", Status: "pass", Code: []string{localPlanResultFile},
 						Evidence: []string{"Exact candidate verification passed."}, Explanation: "The output is correct."}}}
+				if resolved && variant == "inspection-omitted" {
+					review.Findings = nil
+				}
+				if resolved && variant == "inspection-downgraded" {
+					review.Findings[0].Blocking = false
+					review.Findings[0].Resolved = false
+				}
 				return provider.Output{Text: jsonText(review)}, nil
 			}
 			if in.Purpose != findingInspectionPurpose {

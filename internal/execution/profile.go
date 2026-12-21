@@ -80,26 +80,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var ErrSandbox = errors.New("sandbox setup required")
 
 func ForPolicy(cwd string, readOnly bool, hash string, policy *model.SandboxPolicy) (Profile, error) {
-	root, err := boundedWorktreeRoot(cwd)
-	if err != nil {
-		return Profile{}, err
-	}
-	p := Profile{Version: "nono-0.81.0-v2", CWD: root, ReadOnly: readOnly, PolicyHash: hash, ReadRoots: []string{}, Domains: []string{}, Environment: []string{}}
-	if err := applyPolicy(&p, policy); err != nil {
-		return Profile{}, err
-	}
-	for _, values := range [][]string{p.ReadRoots, p.Domains, p.Environment} {
-		slices.Sort(values)
-	}
-	p.Launcher = defaultLauncher()
-	// Linked worktrees keep object/index metadata outside their source directory.
-	// Grant those Git metadata directories read-only, never their parent repository.
-	p.ReadRoots = append(p.ReadRoots, gitMetadataReadRoots(root)...)
-	slices.Sort(p.ReadRoots)
-	if err := validateCredentialGrants(p); err != nil {
-		return Profile{}, err
-	}
-	return p, nil
+	return forPolicy(cwd, readOnly, hash, policy, true)
 }
 
 func boundedWorktreeRoot(cwd string) (string, error) {

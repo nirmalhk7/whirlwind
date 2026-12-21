@@ -1,10 +1,10 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"whirlwind/internal/model"
@@ -34,21 +34,18 @@ func (a *agentRun) executeChoiceAttempts(source model.Provider, choice model.Age
 }
 
 func (step *taskStep) runFindingInspection(id string, work *model.ReviewInspection) (*model.InspectionResult, string, error) {
-	cwd, err := step.reviewerWorktree(work.Source.Head, findingInspectionPurpose)
-	if err != nil {
-		return nil, "", err
-	}
 	ctx, cancel := context.WithTimeout(step.ctx, findingInspectionTimeout)
 	defer cancel()
-	prompt := "Independently inspect this provisional blocking finding in the named file on this immutable candidate. " +
-		"Stay within the approved plan. Return JSON {disposition,line,text,summary}. Use confirmed or dismissed, the exact " +
-		"1-based file line number and its verbatim text, and a short explanation of whether this finding needs a correction. " +
-		"Use the committed file as evidence and leave the source untouched. If uncertain, use confirmed.\nFinding: " +
-		jsonText(work.Finding) + "\nApproved plan: " + step.approvedPlanPrompt()
+	view, err := step.openInspectionView(ctx, work)
+	if err != nil || view.directory == "" {
+		return nil, "", err
+	}
+	defer os.RemoveAll(view.directory)
 	out, runErr := step.agent(ctx, step.project, step.task, provider.Input{
-		Role: "review", Purpose: findingInspectionPurpose, OperationID: id, CWD: cwd, Prompt: prompt, ReadOnly: true,
+		Role: "review", Purpose: findingInspectionPurpose, OperationID: id,
+		CWD: view.directory, Prompt: inspectionPrompt(work), ReadOnly: true,
 	})
-	if err := step.freshInspectionSnapshot(cwd, work.Source.Head); err != nil {
+	if err := step.verifyInspectionView(view, work.Source.Head); err != nil {
 		return nil, "", err
 	}
 	if errors.Is(runErr, ErrHumanDecisionPending) || errors.Is(runErr, store.ErrPersistence) {
@@ -69,36 +66,6 @@ func (step *taskStep) checkedInspectionResult(ctx context.Context, work *model.R
 		return nil
 	}
 	return &result
-}
-
-func (step *taskStep) freshInspectionSnapshot(cwd, commit string) error {
-	if err := step.ensureReadOnly(commit); err != nil {
-		return err
-	}
-	if cwd == step.task.Worktree {
-		return nil
-	}
-	return validateReviewerSnapshot(step.ctx, step.task.Worktree, cwd, commit)
-}
-
-func (step *taskStep) inspectionLineMatches(ctx context.Context, work *model.ReviewInspection, result model.InspectionResult) bool {
-	head, file := work.Source.Head, work.Finding.File
-	meta, err := flightGit(ctx, step.task.Worktree, head, "ls-tree", head, "--", file)
-	if err != nil || !bytes.HasPrefix(meta, []byte("100")) {
-		return false
-	}
-	blob, err := flightGit(ctx, step.task.Worktree, head, "cat-file", "blob", head+":"+file)
-	if err != nil || !bytes.Equal(bytes.ToValidUTF8(blob, nil), blob) || bytes.ContainsRune(blob, 0) {
-		return false
-	}
-	line := 0
-	for source := range bytes.SplitSeq(blob, []byte("\n")) {
-		line++
-		if line == result.Line {
-			return string(source) == result.Text
-		}
-	}
-	return false
 }
 
 func (step *taskStep) findingInspectionEvidence(head string) string {

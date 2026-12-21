@@ -11,6 +11,9 @@ import (
 )
 
 func (a *agentRun) prepare() error {
+	if a.input.Purpose == findingInspectionPurpose {
+		return a.prepareInspectionContext()
+	}
 	if err := a.prepareAutofixHandoff(); err != nil {
 		return err
 	}

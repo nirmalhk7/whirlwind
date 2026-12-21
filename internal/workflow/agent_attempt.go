@@ -64,7 +64,7 @@ func (a *agentAttempt) execute() (provider.Output, error) {
 	if input.DiscoverConnected {
 		input.Prompt += "\nScope overrides for this provider only (unlisted connected sources remain discoverable):\n" + jsonText(input.IntegrationScopes)
 	}
-	input.Policy = a.project.Policy
+	input.Policy = a.adapterPolicy()
 	if input.Role == "code" {
 		if err := a.codingPhase("coding"); err != nil {
 			return a.finishExecution(provider.Output{}, err, persistedAttemptStart(a.state))
@@ -101,7 +101,7 @@ func persistedAttemptStart(state model.Attempt) time.Time {
 }
 
 func (a *agentAttempt) executionHooks() provider.Hooks {
-	hooks := provider.Hooks{Questions: a.questions, Event: a.event, Permission: a.permission, RunCheck: a.runCheck}
+	hooks := provider.Hooks{Questions: a.questions, Event: a.event, Permission: a.permission, RunCheck: a.checkHook()}
 	if a.input.Role == "code" {
 		hooks.SaveCodingQlty = a.saveCodingQlty
 		if a.browserPreview != nil {

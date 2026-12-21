@@ -88,7 +88,7 @@ func (a *agentAttempt) saveCapabilityManifest() error {
 		Network: capabilityNetwork{
 			AllowedDomains: append([]string{}, profile.Domains...), CredentialRouteCount: len(profile.Credentials),
 		},
-		CommittedCheckIDs: capabilityCheckIDs(a.project.Policy),
+		CommittedCheckIDs: a.manifestCheckIDs(),
 		BrowserPreview:    a.browserPreview != nil,
 		Integrations:      a.capabilityIntegrations(),
 	}
