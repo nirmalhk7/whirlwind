@@ -152,8 +152,9 @@ func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 		d.runs.SetCurrentItem(selected)
 	}
 	d.updating = false
-	// A background run refresh must not replace the selection used by plan review.
-	if updateDetail && !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
+	// Leave the task chooser highlight and the plan selections for inspections to the operator.
+	if updateDetail && !d.taskView && d.modal != d.plans &&
+		d.planReviewRequest == "" && d.planReviewForm == nil && d.finalizationRequest == "" {
 		d.selectRun(selected, "", "", 0)
 	}
 }

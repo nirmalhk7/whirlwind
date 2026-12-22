@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { writeFileSync } from "node:fs";
 import {
   appendFile,
@@ -356,6 +357,45 @@ test("logs --follow exits cleanly when its output pipe closes", async (t) => {
   });
   assert.deepEqual(await Promise.race([stream.done, deadline]), { code: 0, signal: null });
   assert.equal(stream.errors(), "");
+});
+
+test("logs --follow stops on SIGTERM while its output reader is paused", async (t) => {
+  const { data, env } = await fixture(t);
+  const path = join(data, "dashboard.log");
+  await writeFile(path, "first record\n");
+  const preload = join(data, "output-fixture.cjs");
+  await writeFile(
+    preload,
+    `const write = process.stdout.write;
+    process.stdout.write = function (chunk, callback) {
+      if (!Buffer.isBuffer(chunk) || chunk.length < 65536) return write.call(this, chunk, callback);
+      const timer = setTimeout(() => process.stderr.write("fixture output blocked\\n"), 200);
+      return write.call(this, chunk, (error) => {
+        clearTimeout(timer);
+        callback(error);
+      });
+    };`,
+  );
+  const stream = follow(t, { ...env, NODE_OPTIONS: `--require ${preload}` }, "--raw");
+  try {
+    await stream.waitFor("first record\n");
+    stream.child.stdout.pause();
+    const outputBlocked = once(stream.child.stderr, "data", {
+      signal: AbortSignal.timeout(5000),
+    });
+    await appendFile(path, "buffered fixture record\n".repeat(400_000));
+    assert.deepEqual(await outputBlocked, ["fixture output blocked\n"]);
+
+    const exited = once(stream.child, "exit");
+    stream.child.kill("SIGTERM");
+    const deadline = new Promise((resolve) => {
+      AbortSignal.timeout(5000).addEventListener("abort", () => resolve("still running"));
+    });
+    assert.deepEqual(await Promise.race([exited, deadline]), [0, null]);
+    assert.equal(stream.errors(), "fixture output blocked\n");
+  } finally {
+    stream.child.stdout.destroy();
+  }
 });
 
 test("logs --follow reads replacement records after an unchanged prefix", async (t) => {

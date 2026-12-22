@@ -62,6 +62,7 @@ type Dashboard struct {
 	verifyingPlan                string
 	planReviewForm               *tview.Form
 	planReviewRequest            string
+	finalizationRequest          string
 	planReviewVim                func()
 	directionChoiceFromRationale bool
 	commands                     func(context.Context, control.Request) (json.RawMessage, error)
@@ -157,6 +158,7 @@ func (d *Dashboard) initializeInbox() {
 		if d.updating {
 			return
 		}
+		d.finalizationRequest = ""
 		d.taskView = false
 		d.syncInboxDirection(index)
 	})

@@ -242,13 +242,14 @@ func TestInboxTaskInspectionRemainsSelectedAcrossRunRefresh(t *testing.T) {
 	snapshot := control.Snapshot{
 		"projects":        {record("p", model.Project{ID: "p", Name: "Repo"})},
 		"execution_plans": {record("first", model.ExecutionPlan{ID: "first", ProjectID: "p"}), record("second", model.ExecutionPlan{ID: "second", ProjectID: "p"})},
-		"sessions":        {record("run", model.Attempt{AttemptID: "run", ProjectID: "p", Task: "first", Role: "code"})},
+		"sessions":        {record("run", model.Attempt{AttemptID: "run", ProjectID: "p", Task: "first", Role: "code", Status: "running"})},
 	}
 	d.Present(snapshot)
 	d.focus = 3
 	d.input(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
 	chooser := d.modal.(*tview.List)
 	chooser.SetCurrentItem(1)
+	d.Present(snapshot)
 	chooser.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {
 		// This fixture drives list selection without a tview focus dispatcher.
 	})

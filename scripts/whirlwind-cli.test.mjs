@@ -634,6 +634,55 @@ chmod 700 "$3"
   await assert.rejects(access(join(data, "control/supervisor.json")), { code: "ENOENT" });
 });
 
+test(
+  "start stops its native child when recording ownership fails",
+  {
+    skip: process.getuid() === 0,
+  },
+  async (t) => {
+    const { env, data, runAt } = await fixture(t, 8000);
+    const release = join(data, "release");
+    const control = join(data, "control");
+    const fixturePID = join(data, "fixture.pid");
+    await mkdir(release);
+    await writeFile(join(release, "WHIRLWIND_RELEASE"), "test release\n");
+    await writeFile(
+      join(release, "whirlwind"),
+      '#!/bin/sh\nprintf "%s\\n" "$$" > "$WHIRLWIND_DATA_DIR/fixture.pid"\nexec /bin/sleep 30\n',
+      { mode: 0o700 },
+    );
+    await mkdir(control, { mode: 0o500 });
+    let pid;
+    try {
+      const result = await runAt(
+        entry,
+        {
+          ...env,
+          WHIRLWIND_ROOT: release,
+          WHIRLWIND_VERIFY_BIN: "/bin/true",
+        },
+        "start",
+      );
+      pid = await readFile(fixturePID, "utf8")
+        .then(Number)
+        .catch((error) => {
+          if (error.code === "ENOENT") return undefined;
+          throw error;
+        });
+      assert.equal(result.code, 1, result.output);
+      assert.match(result.output, /EACCES.*supervisor\.json/);
+      await assert.rejects(access(join(control, "supervisor.json")), { code: "ENOENT" });
+      if (pid !== undefined) await waitGone(pid);
+    } finally {
+      if (pid !== undefined && processAlive(pid)) {
+        process.kill(pid, "SIGTERM");
+        await waitGone(pid);
+      }
+      await chmod(control, 0o700);
+    }
+  },
+);
+
 test("a stale PID cannot signal an unrelated process", async (t) => {
   const { run, data } = await fixture(t);
   const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {

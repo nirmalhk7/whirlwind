@@ -199,6 +199,7 @@ func (d *Dashboard) handleInboxPanelAction(event *tcell.EventKey) bool {
 }
 
 func (d *Dashboard) closeModal() {
+	d.finalizationRequest = ""
 	if d.runHistory != nil {
 		if d.modal != d.runHistory {
 			d.modal = d.runHistory

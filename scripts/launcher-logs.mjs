@@ -115,15 +115,25 @@ export async function logs({ follow = false, raw = false } = {}) {
     }
   };
   const controller = new AbortController();
-  const stop = () => controller.abort();
+  const interruptedOutput = new Error("Log output interrupted");
+  let cancelWrite;
+  const stop = () => {
+    controller.abort();
+    cancelWrite?.();
+  };
   let outputError;
   const failOutput = (error) => {
     outputError ??= error;
-    stop();
+    controller.abort();
   };
   const write = (chunk) =>
     new Promise((resolve, reject) => {
-      process.stdout.write(chunk, (error) => {
+      cancelWrite = () => {
+        failOutput(interruptedOutput);
+        reject(interruptedOutput);
+      };
+      const ready = process.stdout.write(chunk, (error) => {
+        cancelWrite = undefined;
         if (error) {
           failOutput(error);
           reject(error);
@@ -131,6 +141,7 @@ export async function logs({ follow = false, raw = false } = {}) {
           resolve();
         }
       });
+      if (!ready && controller.signal.aborted) cancelWrite?.();
     });
   let lastPath = "",
     found = false;
@@ -201,10 +212,13 @@ export async function logs({ follow = false, raw = false } = {}) {
     return 0;
   } catch (error) {
     if (error === outputError && outputError?.code === "EPIPE") return 0;
-    throw error;
+    if (error !== interruptedOutput) throw error;
   } finally {
     process.stdout.off("error", failOutput);
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
   }
+  // Node's inherited stdout can keep a blocked write alive after cleanup.
+  // The operator has interrupted the stream, so discard that pending write.
+  process.exit(0);
 }
