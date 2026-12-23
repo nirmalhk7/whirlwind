@@ -15,9 +15,17 @@ import (
 	"github.com/rivo/tview"
 )
 
+type finalizationOrigin struct {
+	modal          tview.Primitive
+	requestID      string
+	plan           model.ExecutionPlan
+	version        int
+	visitedOffsets []int64
+}
+
 func (d *Dashboard) loadFinalizationReport(plan model.ExecutionPlan, version int, diffOffset int64, visitedOffsets []int64) {
-	origin := d.modal
-	requestID := store.ID()
+	origin := finalizationOrigin{modal: d.modal, requestID: store.ID(), plan: plan, version: version, visitedOffsets: visitedOffsets}
+	requestID := origin.requestID
 	d.finalizationRequest = requestID
 	d.status.SetText("Whirlwind | loading accepted review, exact candidate diff, and adherence report…")
 	go func() {
@@ -25,38 +33,43 @@ func (d *Dashboard) loadFinalizationReport(plan model.ExecutionPlan, version int
 		defer cancel()
 		response, err := d.commands(ctx, control.Request{RequestID: requestID, Operation: "finalization.inspect", PlanID: plan.ID, ExpectedVersion: version, DiffOffset: diffOffset})
 		d.QueueUpdateDraw(func() {
-			if d.finalizationRequest != requestID {
-				return
-			}
-			d.finalizationRequest = ""
-			if d.modal != origin || !d.planStillCurrent(plan.ID, version, "") {
-				return
-			}
-			if err != nil {
-				d.status.SetText("Whirlwind | finalization report unavailable")
-				d.showFinalizationText("Finalization report unavailable", err.Error())
-				return
-			}
-			var report control.FinalizationReport
-			if json.Unmarshal(response, &report) != nil {
-				d.status.SetText("Whirlwind | finalization report invalid")
-				return
-			}
-			if plan.Stage == "approval" {
-				d.showFinalizationApproval(plan, version, report, visitedOffsets)
-				return
-			}
-			diff := report.Diff.Content
-			report.Diff.Content = ""
-			pretty, _ := json.MarshalIndent(report, "", "  ")
-			body := string(pretty)
-			if diff != "" {
-				body = "Exact reviewed candidate diff\n" + diff + "\n\n" + body
-			}
-			d.status.SetText("Whirlwind | finalization report loaded")
-			d.showFinalizationText("Finalization report", body)
+			d.renderFinalizationReport(origin, response, err)
 		})
 	}()
+}
+
+func (d *Dashboard) renderFinalizationReport(origin finalizationOrigin, response json.RawMessage, err error) {
+	plan, version, visitedOffsets := origin.plan, origin.version, origin.visitedOffsets
+	if d.finalizationRequest != origin.requestID {
+		return
+	}
+	d.finalizationRequest = ""
+	if d.modal != origin.modal || !d.planStillCurrent(plan.ID, version, "") {
+		return
+	}
+	if err != nil {
+		d.status.SetText("Whirlwind | finalization report unavailable")
+		d.showFinalizationText("Finalization report unavailable", err.Error())
+		return
+	}
+	var report control.FinalizationReport
+	if json.Unmarshal(response, &report) != nil {
+		d.status.SetText("Whirlwind | finalization report invalid")
+		return
+	}
+	if plan.Stage == "approval" {
+		d.showFinalizationApproval(plan, version, report, visitedOffsets)
+		return
+	}
+	diff := report.Diff.Content
+	report.Diff.Content = ""
+	pretty, _ := json.MarshalIndent(report, "", "  ")
+	body := string(pretty)
+	if diff != "" {
+		body = "Exact reviewed candidate diff\n" + diff + "\n\n" + body
+	}
+	d.status.SetText("Whirlwind | finalization report loaded")
+	d.showFinalizationText("Finalization report", body)
 }
 
 func (d *Dashboard) showFinalizationText(title, body string) {

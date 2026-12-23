@@ -153,10 +153,16 @@ func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 	}
 	d.updating = false
 	// Leave the task chooser highlight and the plan selections for inspections to the operator.
-	if updateDetail && !d.taskView && d.modal != d.plans &&
-		d.planReviewRequest == "" && d.planReviewForm == nil && d.finalizationRequest == "" {
+	if updateDetail && d.canRefreshRunSelection() {
 		d.selectRun(selected, "", "", 0)
 	}
+}
+
+func (d *Dashboard) canRefreshRunSelection() bool {
+	if d.taskView || d.modal == d.plans {
+		return false
+	}
+	return d.planReviewRequest == "" && d.planReviewForm == nil && d.finalizationRequest == ""
 }
 
 func runRowText(row runRow) (string, string) {
