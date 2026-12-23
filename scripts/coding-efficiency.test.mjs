@@ -318,6 +318,29 @@ test("launcher accepts stdin and rejects unknown versions and missing arguments"
   assert.match(run([], "").stderr, /Use eval coding-efficiency FILE/);
 });
 
+test("launcher evaluates repeated snapshots without newer Node collection methods", () => {
+  const input = fixture();
+  input.attempts.push(attempt("repeated-tree"));
+  input.observations.push(
+    series("repeated-tree", [snapshot(1, "a", "pass"), snapshot(2, "a", "fail")]),
+  );
+  const preload = `
+    delete Map.groupBy;
+    Object.defineProperty(Object.getPrototypeOf([].keys()), "filter", { value: undefined });
+    require(process.argv[1]);
+  `;
+  const run = spawnSync(process.execPath, ["-e", preload, cli, "eval", "coding-efficiency", "-"], {
+    input: JSON.stringify(input),
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stderr, "");
+  const report = JSON.parse(run.stdout);
+  assert.deepEqual(report, buildCodingEfficiency(input));
+  assert.equal(result(report, "repeated-tree").final.verified, null);
+  assert.equal(report.summary.coding_usage_delta_by_basis[0].metrics.total_tokens.median, 25);
+});
+
 test("held-out changes require complete independent evidence on both snapshots", () => {
   const cases = ["rounding", "empty-list"];
   const first = snapshot(1, "a", "pass", {

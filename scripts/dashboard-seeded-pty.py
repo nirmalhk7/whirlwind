@@ -151,6 +151,8 @@ def initial_session(session, data):
     see(session, b"Draft export idea")
     if "Changes requested" in session.screen_text():
         raise AssertionError("automatic reviewer handoff appeared in Inbox")
+    send(session, b"\t\t\t")
+    select_plan(session, 2, b"Which fixture encoding?")
     (data / "block-snapshot").touch()
     try:
         checked_wait(
@@ -162,6 +164,22 @@ def initial_session(session, data):
         if "Run ID (Projects)" in session.screen_text():
             raise AssertionError("keyboard help offers manual ideation")
         close_modal(session)
+        click_text(session, "Decline fixture proposal", button=2)
+        see(session, b"Inbox actions")
+        close_modal(session)
+        start = send(session, b"c")
+        checked_wait(
+            session,
+            lambda: len(session.output) > start
+            and any(
+                text in session.screen_text()
+                for text in ("highlight a plan in Inbox", "Save answers")
+            ),
+            "guidance for a plan shortcut on an unrelated Inbox proposal",
+        )
+        if "Save answers" in session.screen_text():
+            raise AssertionError("Inbox proposal opened a different plan's questions")
+        send(session, b"\t")
     finally:
         (data / "block-snapshot-release").touch()
     send(session, b"i")

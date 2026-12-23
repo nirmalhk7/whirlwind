@@ -242,13 +242,14 @@ func TestInboxTaskInspectionRemainsSelectedAcrossRunRefresh(t *testing.T) {
 	snapshot := control.Snapshot{
 		"projects":        {record("p", model.Project{ID: "p", Name: "Repo"})},
 		"execution_plans": {record("first", model.ExecutionPlan{ID: "first", ProjectID: "p"}), record("second", model.ExecutionPlan{ID: "second", ProjectID: "p"})},
-		"sessions":        {record("run", model.Attempt{AttemptID: "run", ProjectID: "p", Task: "first", Role: "code"})},
+		"sessions":        {record("run", model.Attempt{AttemptID: "run", ProjectID: "p", Task: "first", Role: "code", Status: "running"})},
 	}
 	d.Present(snapshot)
 	d.focus = 3
 	d.input(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
 	chooser := d.modal.(*tview.List)
 	chooser.SetCurrentItem(1)
+	d.Present(snapshot)
 	chooser.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {
 		// This fixture drives list selection without a tview focus dispatcher.
 	})
@@ -256,6 +257,79 @@ func TestInboxTaskInspectionRemainsSelectedAcrossRunRefresh(t *testing.T) {
 	task, _, ok := d.selectedPlanRecord()
 	if !ok || task.ID != "second" {
 		t.Fatalf("refresh switched Inbox task: %+v", task)
+	}
+}
+
+func TestTaskChooserClosesWhenItsPlansDisappear(t *testing.T) {
+	d := New()
+	snapshot := control.Snapshot{
+		"projects":        {record("p", model.Project{ID: "p"})},
+		"execution_plans": {record("task", model.ExecutionPlan{ID: "task", ProjectID: "p"})},
+	}
+	d.Present(snapshot)
+	d.SetFocus(d.inbox)
+	d.input(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+	chooser, ok := d.modal.(*tview.List)
+	if !ok {
+		t.Fatalf("opening tasks showed %T", d.modal)
+	}
+	delete(snapshot, "execution_plans")
+	d.Present(snapshot)
+	chooser.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {})
+	if d.modal != nil || !strings.Contains(d.status.GetText(false), "task no longer available") {
+		t.Fatalf("selecting a removed task left %T and status %q", d.modal, d.status.GetText(false))
+	}
+}
+
+func TestTaskChooserKeepsTheExplicitSelectionUntilAnotherTaskIsChosen(t *testing.T) {
+	for _, name := range []string{"cancel", "cancel after reorder", "cancel after removal", "confirm new task"} {
+		t.Run(name, func(t *testing.T) {
+			d := New(t.TempDir())
+			alpha := record("alpha", model.ExecutionPlan{ID: "alpha", ProjectID: "p"})
+			beta := record("beta", model.ExecutionPlan{ID: "beta", ProjectID: "p"})
+			snapshot := control.Snapshot{
+				"projects":        {record("p", model.Project{ID: "p"})},
+				"execution_plans": {alpha, beta},
+			}
+			d.Present(snapshot)
+			d.SetFocus(d.inbox)
+			// Alpha is the plan explicitly chosen before reopening the chooser.
+			d.taskView = true
+			d.input(tcell.NewEventKey(tcell.KeyRune, 't', tcell.ModNone))
+			chooser, ok := d.modal.(*tview.List)
+			if !ok {
+				t.Fatalf("opening tasks showed %T", d.modal)
+			}
+			chooser.SetCurrentItem(1)
+			switch name {
+			case "cancel after reorder":
+				snapshot["execution_plans"] = []model.Record{beta, alpha}
+				d.Present(snapshot)
+			case "cancel after removal":
+				snapshot["execution_plans"] = []model.Record{beta}
+				d.Present(snapshot)
+			}
+			if index := chooser.GetCurrentItem(); d.planRows[index].ID != "beta" {
+				t.Fatalf("chooser highlight moved to %q", d.planRows[index].ID)
+			}
+			if name == "confirm new task" {
+				chooser.InputHandler()(tcell.NewEventKey(tcell.KeyEnter, 0, tcell.ModNone), func(tview.Primitive) {})
+				if !d.taskView || d.planID != "beta" {
+					t.Fatalf("confirmed task %q did not replace the prior selection", d.planID)
+				}
+				return
+			}
+			d.input(tcell.NewEventKey(tcell.KeyEscape, 0, tcell.ModNone))
+			if name == "cancel after removal" {
+				if d.taskView {
+					t.Fatalf("cancel silently made %q the explicit selection", d.planID)
+				}
+				return
+			}
+			if !d.taskView || d.planID != "alpha" || d.planRows[d.plans.GetCurrentItem()].ID != "alpha" {
+				t.Fatalf("cancel did not restore the previous selection: %q", d.planID)
+			}
+		})
 	}
 }
 

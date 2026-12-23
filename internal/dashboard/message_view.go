@@ -28,6 +28,10 @@ func messageText(message any) string {
 }
 
 func (d *Dashboard) viewMessage(index int) {
+	if index < 0 || index >= len(d.inboxRows) {
+		return
+	}
+	d.taskView = false
 	if d.openProjectSetupNotice(index) {
 		return
 	}
@@ -41,13 +45,11 @@ func (d *Dashboard) viewMessage(index int) {
 		d.directionChoiceFromRationale = true
 		return
 	}
-	if index >= 0 && index < len(d.inboxRows) {
-		row := d.inboxRows[index]
-		task := d.inboxPlans[row.taskID]
-		if row.id == "plan:"+row.taskID || (task.Stage == "plan_approval" && task.PlanDocument != nil) {
-			d.openInboxSelection(index)
-			return
-		}
+	row := d.inboxRows[index]
+	task := d.inboxPlans[row.taskID]
+	if row.id == "plan:"+row.taskID || (task.Stage == "plan_approval" && task.PlanDocument != nil) {
+		d.openInboxSelection(index)
+		return
 	}
 	d.viewSavedMessage(index)
 }

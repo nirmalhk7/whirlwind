@@ -37,6 +37,7 @@ type Dashboard struct {
 	runHistory                   *runHistoryView
 	runID                        string
 	taskView                     bool
+	taskChooserPlanID            string
 	stateUnavailable             bool
 	taskRecovery                 *taskRecoveryRead
 	detail                       *tview.TextView
@@ -61,6 +62,7 @@ type Dashboard struct {
 	verifyingPlan                string
 	planReviewForm               *tview.Form
 	planReviewRequest            string
+	finalizationRequest          string
 	planReviewVim                func()
 	directionChoiceFromRationale bool
 	commands                     func(context.Context, control.Request) (json.RawMessage, error)
@@ -144,6 +146,7 @@ func (d *Dashboard) initializeInbox() {
 	d.inbox.SetBorder(true).SetTitle(inboxTitle)
 	d.inbox.SetDrawFunc(d.drawInboxMarquee)
 	d.inbox.SetSelectedFunc(func(index int, _, _ string, _ rune) {
+		d.taskView = false
 		if d.inboxDirectionIndex(index) >= 0 {
 			d.syncInboxDirection(index)
 			d.confirmDirection()
@@ -155,6 +158,7 @@ func (d *Dashboard) initializeInbox() {
 		if d.updating {
 			return
 		}
+		d.finalizationRequest = ""
 		d.taskView = false
 		d.syncInboxDirection(index)
 	})

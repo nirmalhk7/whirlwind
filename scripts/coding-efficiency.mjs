@@ -222,9 +222,20 @@ function endpointUsage(first, final) {
   return Object.keys(delta).length ? { basis: a.basis, delta } : null;
 }
 
+export function groupBy(items, keyFor) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = keyFor(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return groups;
+}
+
 function gateConflicts(snapshots, required) {
   const conflicts = new Map();
-  const exact = Map.groupBy(snapshots, (snapshot) => JSON.stringify(identity(snapshot)));
+  const exact = groupBy(snapshots, (snapshot) => JSON.stringify(identity(snapshot)));
   for (const [id, copies] of exact) {
     if (id === "null" || copies.length < 2) continue;
     const merged = copies.flatMap((snapshot) =>
@@ -237,10 +248,11 @@ function gateConflicts(snapshots, required) {
       if (check.result === "pass") pass.add(check.id);
       if (check.result === "fail") fail.add(check.id);
     }
-    conflicts.set(
-      id,
-      new Set(required.keys().filter((i) => pass.has(required[i]) && fail.has(required[i]))),
-    );
+    const conflictingGates = new Set();
+    for (const [index, gate] of required.entries()) {
+      if (pass.has(gate) && fail.has(gate)) conflictingGates.add(index);
+    }
+    conflicts.set(id, conflictingGates);
   }
   return conflicts;
 }
@@ -360,14 +372,12 @@ function measurement(values, total) {
 }
 
 function frequencies(rows, key) {
-  return Object.fromEntries(
-    [...Map.groupBy(rows, key)].map(([name, sample]) => [name, sample.length]),
-  );
+  return Object.fromEntries([...groupBy(rows, key)].map(([name, sample]) => [name, sample.length]));
 }
 
 function summarize(rows) {
   const pairs = rows.filter((r) => r.comparison === "paired");
-  const byBasis = Map.groupBy(
+  const byBasis = groupBy(
     pairs.filter((r) => r.coding_usage_delta),
     (r) => r.coding_usage_delta.basis,
   );
