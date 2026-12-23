@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -15,7 +17,7 @@ func (e *Engine) dispatch(ctx context.Context) {
 	}
 	e.dispatchProjectSetup(ctx)
 	e.intakeApprovedIdeas(ctx)
-	records, err := e.Store.List(ctx, "execution_plans")
+	records, err := e.Store.ListDispatchCandidates(ctx, e.dispatchRunningIDs())
 	if err != nil {
 		return
 	}
@@ -26,6 +28,14 @@ func (e *Engine) dispatch(ctx context.Context) {
 		return
 	}
 	e.dispatchProjectQueues(ctx, rotateDispatchProjects(projects, cursor.ProjectID), queues, counts, rotatedDispatchRoles(cursor.RoleQueue))
+}
+
+func (e *Engine) dispatchRunningIDs() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	// Admissions run serially in the supervisor loop. Workers may release slots
+	// during the read, so runningCounts checks which IDs are still running.
+	return slices.Collect(maps.Keys(e.running))
 }
 
 func (e *Engine) loadDispatchCursor(ctx context.Context) (dispatchCursor, error) {
