@@ -54,3 +54,15 @@ func assertResourceVersionTx(ctx context.Context, tx *sql.Tx, kind, id string, e
 	}
 	return nil
 }
+
+func assertVersionPreconditions(ctx context.Context, tx *sql.Tx, preconditions []Change) error {
+	for _, check := range preconditions {
+		if !check.isVersionPrecondition() {
+			return ErrConflict
+		}
+		if err := assertResourceVersionTx(ctx, tx, check.Kind, check.ID, check.Expected); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -129,7 +129,8 @@ func repairConcurrentCandidate(t *testing.T, ctx context.Context, engine *Engine
 	if plan.Stage != "repair" {
 		t.Fatalf("%s resumed at %s, want repair", id, plan.Stage)
 	}
-	repairScope, err := repairProject(project, plan.Plan)
+	step := taskStep{Engine: engine, ctx: ctx, project: project, task: plan}
+	repairScope, err := step.repairProject()
 	requireWorkflowSuccess(t, err)
 	priorReview := engine.latestReview(ctx, fmt.Sprintf("%s:%d", plan.ID, plan.PlanVersion))
 	out, err := engine.agent(ctx, repairScope, plan, provider.Input{Role: "code", CWD: plan.Worktree, Prompt: priorReview})

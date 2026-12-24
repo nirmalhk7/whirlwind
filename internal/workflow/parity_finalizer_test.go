@@ -24,22 +24,32 @@ const (
 // replacing it with legacy in-process runtime rows would hide this handoff bug.
 func acceptedParityDeliveryFixture(t *testing.T, extraChecks ...model.Check) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
 	t.Helper()
+	return parityDeliveryFixture(t, nil, extraChecks...)
+}
+
+func parityDeliveryFixture(t *testing.T, contract *model.PatchContract, extraChecks ...model.Check) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
+	t.Helper()
 	e, idea := approvedIdeaPlannerFixture(t)
 	checks := append([]model.Check{cleanQltyFixtureCheck(t)}, extraChecks...)
 	project := configureFixtureChecks(t, e, idea.ProjectID, checks)
 	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
 	project = qualifyConfiguredFixtureChecks(t, e, project, checks)
+	if contract != nil {
+		draft = addFixturePatchContract(t, e, draft, contract)
+	}
 	plan := approveCodingPair(t, e, draft)
 	ctx := context.Background()
-	plan.Worktree = project.Path
-	plan.Base = submissionGit(t, project.Path, finalizerFixtureRevParse, "HEAD")
-	if err := os.WriteFile(filepath.Join(project.Path, finalizerFixtureResultPath), []byte("accepted result\n"), 0600); err != nil {
-		t.Fatal(err)
+	if contract == nil {
+		plan.Worktree = project.Path
+		plan.Base = submissionGit(t, project.Path, finalizerFixtureRevParse, "HEAD")
+		requireWorkflowSuccess(t, writeFinalizerFixtureResult(project.Path))
+		submissionGit(t, project.Path, "add", finalizerFixtureResultPath)
+		submissionGit(t, project.Path, "commit", "-m", "tested code version")
+	} else {
+		runContractFinalizerCodingFixture(t, e, project, &plan)
 	}
-	submissionGit(t, project.Path, "add", finalizerFixtureResultPath)
-	submissionGit(t, project.Path, "commit", "-m", "tested code version")
-	plan.ReviewedCommit = submissionGit(t, project.Path, finalizerFixtureRevParse, "HEAD")
+	plan.ReviewedCommit = submissionGit(t, plan.Worktree, finalizerFixtureRevParse, "HEAD")
 	if err := e.verify(ctx, project, &plan); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +68,24 @@ func acceptedParityDeliveryFixture(t *testing.T, extraChecks ...model.Check) (*E
 		t.Fatal(err)
 	}
 	return e, plan, project, record
+}
+
+func writeFinalizerFixtureResult(worktree string) error {
+	return os.WriteFile(filepath.Join(worktree, finalizerFixtureResultPath), []byte("accepted result\n"), 0600)
+}
+
+func runContractFinalizerCodingFixture(t *testing.T, e *Engine, project model.Project, plan *model.ExecutionPlan) {
+	t.Helper()
+	ctx := t.Context()
+	e.Adapter = func(model.Provider) provider.Adapter {
+		return connectionAdapterFunc(runNativeContractCoder)
+	}
+	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, plan))
+	completed := map[string]bool{}
+	ready := readyUnits(plan.Plan.Units, completed)
+	requireWorkflowSuccess(t, e.runUnits(ctx, project, plan, ready))
+	requireWorkflowSuccess(t, e.integrateUnits(ctx, project, plan, ready, completed))
+	validateIntegratedUnitCommits(t, *plan)
 }
 
 func TestParityFinalizerAcceptsStandaloneVerificationEvidence(t *testing.T) {

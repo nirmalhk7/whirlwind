@@ -18,7 +18,7 @@ const repairTDDEvidencePurpose = "repair_tdd_evidence"
 var errRepairTDDEvidence = errors.New("dedicated TDD evidence replay did not produce current evidence")
 
 func (step *taskStep) repair() (bool, error) {
-	project, err := repairProject(step.project, step.task.Plan)
+	project, err := step.repairProject()
 	if err != nil {
 		return true, err
 	}
@@ -126,14 +126,15 @@ func (step *taskStep) repairReplayPaths() (string, error) {
 	return jsonText(paths), nil
 }
 
-func repairProject(project model.Project, plan *model.PlanSpecification) (model.Project, error) {
+func (step *taskStep) repairProject() (model.Project, error) {
+	project, plan := step.project, step.task.Plan
 	if plan == nil {
 		return project, errors.New("repair requires an approved plan")
 	}
 	if err := ValidateUnitScopes(project, plan.Units); err != nil {
 		return project, err
 	}
-	return project, nil
+	return project, step.validateContractCandidateUnits(step.ctx, project, step.task)
 }
 
 func (step *taskStep) verifyRepair() error {
