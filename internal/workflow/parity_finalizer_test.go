@@ -24,12 +24,20 @@ const (
 // replacing it with legacy in-process runtime rows would hide this handoff bug.
 func acceptedParityDeliveryFixture(t *testing.T, extraChecks ...model.Check) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
 	t.Helper()
+	return parityDeliveryFixture(t, nil, extraChecks...)
+}
+
+func parityDeliveryFixture(t *testing.T, contract *model.PatchContract, extraChecks ...model.Check) (*Engine, model.ExecutionPlan, model.Project, model.Record) {
+	t.Helper()
 	e, idea := approvedIdeaPlannerFixture(t)
 	checks := append([]model.Check{cleanQltyFixtureCheck(t)}, extraChecks...)
 	project := configureFixtureChecks(t, e, idea.ProjectID, checks)
 	draft := pendingCodingPairForIdea(t, e, idea)
 	installNativeParityVerifier(t)
 	project = qualifyConfiguredFixtureChecks(t, e, project, checks)
+	if contract != nil {
+		draft = addFixturePatchContract(t, e, draft, contract)
+	}
 	plan := approveCodingPair(t, e, draft)
 	ctx := context.Background()
 	plan.Worktree = project.Path

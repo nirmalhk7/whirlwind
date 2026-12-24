@@ -18,7 +18,7 @@ func sameDocumentPlan(left, right model.PlanSpecification) bool {
 	if !reflect.DeepEqual(left.Requirements, right.Requirements) || !reflect.DeepEqual(left.Checks, right.Checks) || !reflect.DeepEqual(left.RepositoryTestCommands, right.RepositoryTestCommands) || !reflect.DeepEqual(left.RepositoryBuildCommands, right.RepositoryBuildCommands) || !reflect.DeepEqual(left.Scope, right.Scope) || !reflect.DeepEqual(left.Exclusions, right.Exclusions) || !reflect.DeepEqual(left.Steps, right.Steps) || left.RepositoryTestInventory != right.RepositoryTestInventory || left.RepositoryBuildInventory != right.RepositoryBuildInventory {
 		return false
 	}
-	return sameDocumentUnits(left.Units, right.Units)
+	return reflect.DeepEqual(left.PatchContract, right.PatchContract) && sameDocumentUnits(left.Units, right.Units)
 }
 
 func documentRationale(plan model.PlanSpecification) (what, why, benefit string) {

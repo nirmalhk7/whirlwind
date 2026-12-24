@@ -16,6 +16,7 @@ type PatchScopeReport struct {
 	ApprovedPlan    string           `json:"approved_plan"`
 	Review          string           `json:"review"`
 	Verification    string           `json:"verification"`
+	PatchContract   string           `json:"patch_contract,omitempty"`
 	Paths           []PatchScopePath `json:"paths"`
 }
 

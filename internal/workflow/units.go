@@ -180,7 +180,7 @@ func (r *unitRun) validateCheckpointCommit(previous model.Unit) error {
 			return fmt.Errorf("integrated unit checkpoint is not in the task candidate history: %w", err)
 		}
 	}
-	return nil
+	return r.validateContractUnit(previous)
 }
 
 func (e *Engine) validateIntegratedUnitCheckpoints(ctx context.Context, p model.Project, task model.ExecutionPlan) error {
@@ -218,11 +218,7 @@ func (r *unitRun) implement(p model.Project) error {
 	if err != nil {
 		return err
 	}
-	r.unit.AttemptID = out.AttemptID
-	r.unit.Stage = "complete"
-	key := unitKey(r.task.ID, r.task.PlanVersion, r.unit.ID)
-	record, _ := r.Store.Get(r.ctx, "units", key)
-	return r.Store.Write(r.ctx, []store.Change{{Kind: "units", ID: key, Value: *r.unit, Expected: record.Version}, {Kind: "checkpoints", ID: store.ID(), Value: map[string]any{"plan_id": r.task.ID, "unit": r.unit.ID, "commit": r.unit.Commit, "session": out.SessionID, "attempt_id": out.AttemptID, "plan_version": r.task.PlanVersion}}}, nil)
+	return r.saveCompletedUnit(out)
 }
 
 func (e *Engine) validateIntegratedUnitCheckpoint(ctx context.Context, p model.Project, task model.ExecutionPlan, unit model.Unit) error {

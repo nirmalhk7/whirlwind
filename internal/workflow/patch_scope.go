@@ -174,6 +174,7 @@ func (e *Engine) patchScopeEvidence(ctx context.Context, receipt model.LocalFina
 		return nil, flightVerification{}, err
 	}
 	report.Verification = scopeRecordState(verifyReason)
+	report.PatchContract = scopeContractStatus(plan, proof.PatchReceipt, receipt, verifyReason)
 	if receipt.ReviewID == "" {
 		report.Review = "review_unavailable"
 		return nil, proof, nil

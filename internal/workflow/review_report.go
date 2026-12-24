@@ -42,7 +42,7 @@ func (e *Engine) acceptedReviewReport(ctx context.Context, evidence acceptedRevi
 		err = validatePlanCommandReferences(evidence.project.Policy, evidence.frozen)
 		if err == nil {
 			var files, patch string
-			files, patch, err = checkedDiff(ctx, evidence.project.Policy, &evidence.task)
+			files, patch, err = evidence.verificationDiff(ctx)
 			if err == nil {
 				_, checks = verification.Select(evidence.project.Policy, strings.Split(files, "\n"), patch)
 			}
@@ -193,12 +193,7 @@ func (e *Engine) loadVerificationEvidence(ctx context.Context, task model.Execut
 	if err != nil {
 		return verification.Report{}, model.Provenance{}, err
 	}
-	var evidence struct {
-		Stage      string              `json:"stage"`
-		Error      string              `json:"error"`
-		Report     verification.Report `json:"report"`
-		Provenance model.Provenance    `json:"provenance"`
-	}
+	var evidence storedVerificationEvidence
 	if err := json.Unmarshal(record.Data, &evidence); err != nil {
 		return verification.Report{}, model.Provenance{}, err
 	}
@@ -208,13 +203,7 @@ func (e *Engine) loadVerificationEvidence(ctx context.Context, task model.Execut
 	if evidence.Stage != "complete" {
 		return verification.Report{}, model.Provenance{}, verificationPrerequisiteError(evidence.Stage, evidence.Error, evidence.Report)
 	}
-	if project.Policy.OfflineDockerImage != "" {
-		step := taskStep{Engine: e, ctx: ctx, task: task, project: project}
-		if err := step.validateReviewRunnerReport(evidence.Provenance.Head); err != nil {
-			return verification.Report{}, model.Provenance{}, err
-		}
-	}
-	if err := e.validateQltyEvidence(ctx, task, evidence.Report); err != nil {
+	if err := e.verifyStoredEvidence(ctx, task, project, evidence); err != nil {
 		return verification.Report{}, model.Provenance{}, err
 	}
 	return evidence.Report, evidence.Provenance, nil

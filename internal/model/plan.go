@@ -112,6 +112,8 @@ type PlanSpecification struct {
 	AcceptanceCriteria       []string      `json:"acceptance_criteria"`
 	Questions                []Question    `json:"questions"`
 	Units                    []Unit        `json:"units"`
+
+	PatchContract *PatchContract `json:"patch_contract,omitempty"`
 }
 
 type Unit struct {

@@ -88,6 +88,26 @@ See [local integration transports](API.md) and [product boundaries](PRODUCT.md).
 
 SQLite retains execution records, fenced ownership, pending decisions, mutation receipts, ordered events, and proposal history. Recoverable failures use persisted restart budgets and the same role's fallback queue. Unknown legacy runtime ownership remains paused until it can be verified safely.
 
+### Machine-checked patch contracts
+
+For a plan created from a Whirlwind idea, add an optional section to the editable plan before approving it:
+
+```markdown
+## Patch contract
+
+- enforce
+- protect src/sensitive/**
+- check REQ-READY result-ready
+```
+
+`enforce` is required. Each `protect` entry names a repository path or glob that the patch may never change. Each `check` entry binds a requirement ID in the plan to a check ID in the project's baseline policy. The supervisor requires one fresh passing execution of that exact configured command. It pins the base at approval using the configured Git base. Shared files must appear in `Where` and in each unit that changes them.
+
+The supervisor checks committed changes against the approved paths and project policy. A move counts as a deletion and an addition. Deletions and executable-bit changes on permitted regular files are supported. Changes to symlinks and Git submodule links are declined by this contract. Other requirements still use the normal review and verification workflow. Plans without the section use their existing gates.
+
+The host stores a compact receipt with verification for the exact candidate commit and tree. Repairs that change the candidate need fresh evidence. Missing, stale, or failed evidence blocks delivery. Use `./bin/whirlwind evidence scope PLAN VERSION COMMIT` to inspect whether the saved receipt matches. An out-of-scope diagnostic identifies the path to correct or bring back for plan approval. A matching receipt proves the host checked scope and recorded the named checks for that snapshot. Behavioral coverage depends on those checks and the approved requirements.
+
+`python3 .github/scripts/patch-contract-model.py` explores a small state model in source CI. It checks publication safety and completion after failures stop and the approved work can progress. It includes intentional failures for stale evidence, a missing check, and a substituted tree. The model covers two versions, two dependent units, two checks, and one ownership loss. Go fixtures exercise the verification journal and Git/SQLite publication separately.
+
 ## Configuration and naming
 
 - CLI executable: `bin/whirlwind`; backend-only executable: `go run ./cmd/whirlwind`.

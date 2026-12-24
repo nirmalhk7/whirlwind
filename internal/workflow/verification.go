@@ -18,25 +18,9 @@ import (
 
 // verify reserves capacity, checks diff scope, runs baseline and risk-specific checks, and stores diagnostics in the task handoff.
 func (e *Engine) verify(ctx context.Context, p model.Project, t *model.ExecutionPlan) (resultErr error) {
-	if p.Policy.OfflineDockerImage != "" && (t.IdeaID == "" || t.PlanDocument == nil) {
-		return errors.Join(verification.ErrJobSetup, errors.New("offline verification requires an approved canonical idea plan"))
-	}
-	var plan model.PlanSpecification
-	if t.Plan != nil {
-		plan = *t.Plan
-	}
-	var checks []model.Check
-	var err error
-	if t.IdeaID != "" {
-		if err := validatePlanCommandReferences(p.Policy, plan); err != nil {
-			return err
-		}
-		checks = append([]model.Check{}, p.Policy.Checks...)
-	} else {
-		checks, err = planVerificationChecks(p.Policy, plan)
-		if err != nil {
-			return err
-		}
+	checks, err := e.verificationChecks(ctx, p, t)
+	if err != nil {
+		return err
 	}
 	p.Policy.Checks = checks
 	if err := e.acquire(ctx, p); err != nil {
@@ -53,7 +37,7 @@ func (e *Engine) verify(ctx context.Context, p model.Project, t *model.Execution
 	if err != nil {
 		return err
 	}
-	files, patch, err := checkedDiff(ctx, p.Policy, t)
+	files, patch, err := run.candidateDiff(p)
 	if err != nil {
 		run.value["stage"] = "failed"
 		run.value["error"] = err.Error()
@@ -99,6 +83,7 @@ func (run *verificationRun) checkDiff(p model.Policy, files, patch string) error
 	}
 	stored := verification.Report{Passed: false, Results: []verification.Result{}}
 	report, observeErr := run.runChecks(p, checks, nil)
+	observeErr = run.contractCheckError(report, observeErr)
 	if observeErr == nil {
 		report = verification.CompareBaselineForChecks(baseline, report, checks)
 	}
@@ -133,6 +118,10 @@ func verificationOutputPreview(output string) string {
 }
 
 func (run *verificationRun) finish(stored, report verification.Report, observeErr error) error {
+	delete(run.value, "patch_contract_receipt")
+	if report.Passed {
+		observeErr = run.contractCheckError(stored, observeErr)
+	}
 	stored.Passed = report.Passed && observeErr == nil
 	run.value["report"] = stored
 	run.value["stage"] = "complete"
@@ -155,6 +144,9 @@ func (run *verificationRun) finish(stored, report verification.Report, observeEr
 			observeErr = errors.Join(observeErr, errors.New("checks changed verified commit"))
 		}
 		run.value["error"] = observeErr.Error()
+	}
+	if stored.Passed && run.patchReceipt != nil {
+		run.value["patch_contract_receipt"] = run.patchReceipt
 	}
 	if err := run.save(); err != nil {
 		return err

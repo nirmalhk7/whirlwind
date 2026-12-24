@@ -47,6 +47,7 @@ func RenderPlanDocument(plan model.PlanSpecification) string {
 		encoded, _ := json.Marshal(requirement)
 		fmt.Fprintf(&body, "- %s: %s — Evidence: %s <!-- %s -->\n", requirement.ID, requirement.Outcome, requirement.EvidenceMethod, encoded)
 	}
+	writePatchContract(&body, plan.PatchContract)
 	body.WriteString("\n## Checks\n\n")
 	writePlanDocumentChecks(&body, plan.Checks)
 	body.WriteString("\n## Repository test commands\n\n")
@@ -112,7 +113,7 @@ func ParsePlanDocument(text string) (model.PlanSpecification, error) {
 		plan.Requirements, err = parseDocumentJSONList[model.Requirement](sections["requirements"])
 	}
 	if err == nil {
-		plan.Checks, err = parseDocumentJSONList[model.Check](sections["checks"])
+		err = readDocumentChecks(&plan, sections)
 	}
 	if err == nil {
 		plan.RepositoryTestCommands, err = parsePlanCommands(sections[planTestCommandsSection])

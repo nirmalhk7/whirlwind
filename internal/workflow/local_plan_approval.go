@@ -101,14 +101,10 @@ func (e *Engine) approveLocalPlan(ctx context.Context, task *model.ExecutionPlan
 	if err := e.freshLocalPlanVersion(ctx, task, content); err != nil {
 		return nil, err
 	}
-	references, guards, err := e.approvalConfiguration(ctx, task.ProjectID)
+	guards, err := e.freezeApproval(ctx, approvedPlanInput{task: task, plan: &plan, project: project, version: projectVersion, hash: hash})
 	if err != nil {
 		return nil, err
 	}
-	if project.ManagedPolicy && references[0].Version != projectVersion {
-		return nil, store.ErrConflict
-	}
-	plan.Approval = &model.PlanApproval{DocumentHash: hash, PlanVersion: task.PlanVersion, References: references, ConfigurationHash: evidenceDigest(references)}
 	plan.Specification = content
 	task.Plan = &plan
 	task.PlanDocument.Hash, task.PlanDocument.ApprovedHash = hash, hash
