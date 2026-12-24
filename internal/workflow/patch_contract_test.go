@@ -170,7 +170,9 @@ func TestPatchContractPublicationTrace(t *testing.T) {
 	requireWorkflowSuccess(t, err)
 
 	tree := f.git("rev-parse", "HEAD^{tree}")
-	worktree := filepath.Join(f.state, "delivery")
+	root, err := canonicalPath(f.state)
+	requireWorkflowSuccess(t, err)
+	worktree := filepath.Join(root, "delivery")
 	requireWorkflowSuccess(t, ensureDetachedDeliveryWorktree(ctx, f.repo, worktree, f.head))
 	intent := model.LocalFinalization{PlanID: f.plan.ID, ProjectID: f.plan.ProjectID, PlanVersion: 1,
 		ReviewedCommit: f.head, Tree: tree, Base: f.base, Commit: f.head, Branch: "codex/delivery/patch-contract-test"}
