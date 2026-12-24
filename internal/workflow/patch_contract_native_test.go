@@ -1,11 +1,16 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"testing"
 
+	"whirlwind/internal/execution"
 	"whirlwind/internal/model"
+	"whirlwind/internal/process"
 	"whirlwind/internal/provider"
 )
 
@@ -24,6 +29,26 @@ func addFixturePatchContract(t *testing.T, e *Engine, draft model.ExecutionPlan,
 	}
 	draft, _ = localStoredTask(t, e, draft.ID)
 	return draft
+}
+
+// This peer makes the fixture edit inside the same owned runtime used by
+// Coding so that the supervisor can verify process cleanup at completion.
+func runNativeContractCoder(ctx context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
+	if in.Execution == nil || !execution.IsNonoLauncher(in.Execution.Launcher) {
+		return provider.Output{}, errors.New("native Coding fixture requires a nono execution profile")
+	}
+	command, err := execution.Command(ctx, []string{
+		"/bin/sh", "-c", `printf '%s\n' 'accepted result' > "$1"`, "write-contract-result", finalizerFixtureResultPath,
+	}, *in.Execution)
+	if err != nil {
+		return provider.Output{}, err
+	}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err := process.Run(command); err != nil {
+		return provider.Output{}, fmt.Errorf("write contract result in native Coding sandbox: %w: %s", err, stderr.String())
+	}
+	return provider.Output{Text: "done"}, nil
 }
 
 func TestPatchContractStandaloneVerificationAndScopedDelivery(t *testing.T) {

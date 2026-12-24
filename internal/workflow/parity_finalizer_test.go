@@ -78,9 +78,7 @@ func runContractFinalizerCodingFixture(t *testing.T, e *Engine, project model.Pr
 	t.Helper()
 	ctx := t.Context()
 	e.Adapter = func(model.Provider) provider.Adapter {
-		return connectionAdapterFunc(func(_ context.Context, in provider.Input, _ provider.Hooks) (provider.Output, error) {
-			return provider.Output{Text: "done"}, writeFinalizerFixtureResult(in.CWD)
-		})
+		return connectionAdapterFunc(runNativeContractCoder)
 	}
 	requireWorkflowSuccess(t, e.prepareWorkspace(ctx, project, plan))
 	completed := map[string]bool{}
