@@ -40,6 +40,16 @@ func BenchmarkPatchContractInventory(b *testing.B) {
 				Units: []model.Unit{{AllowedPaths: []string{"**"}}}, Approval: &model.PlanApproval{DocumentHash: doc.Hash, PlanVersion: 1, PatchBase: base}}
 			task := &model.ExecutionPlan{ID: "fixture", PlanVersion: 1, Base: base, Worktree: repo, PlanDocument: doc, Plan: plan, VerificationID: "fixture-verification"}
 			run := verificationRun{ctx: b.Context(), task: task, head: git("rev-parse", "HEAD"), id: task.VerificationID}
+			unit := plan.Units[0]
+			unit.Base, unit.Commit, unit.Worktree = base, run.head, repo
+			unitGate := unitRun{ctx: b.Context(), project: p, task: *task}
+			b.Run("unit", func(b *testing.B) {
+				for b.Loop() {
+					if err := unitGate.validateContractUnit(unit); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
 			b.Run("legacy", func(b *testing.B) {
 				for b.Loop() {
 					if _, _, err := checkedDiff(b.Context(), p.Policy, task); err != nil {

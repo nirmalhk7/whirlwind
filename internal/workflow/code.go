@@ -32,7 +32,7 @@ func (e *Engine) executeUnits(ctx context.Context, p model.Project, t *model.Exe
 	if err := e.checkCodingBundle(ctx, p, *t); err != nil {
 		return err
 	}
-	if err := e.validateIntegratedUnitCheckpoints(ctx, p, *t); err != nil {
+	if err := e.validateIntegratedUnitCheckpoints(ctx, p, *t, false); err != nil {
 		return err
 	}
 	completed := e.restoreUnits(ctx, t)
@@ -95,8 +95,10 @@ func dependenciesComplete(dependencies []string, completed map[string]bool) bool
 	return true
 }
 func (e *Engine) runUnits(ctx context.Context, p model.Project, t *model.ExecutionPlan, ready []int) error {
-	snapshot := *t
-	snapshot.Plan = nil
+	snapshot, err := e.approvedUnitWorkerSnapshot(ctx, *t)
+	if err != nil {
+		return err
+	}
 	var units errgroup.Group
 	for _, n := range ready {
 		plan := jsonText(planForUnit(*t.Plan, n))

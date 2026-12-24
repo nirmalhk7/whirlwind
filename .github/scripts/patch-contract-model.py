@@ -17,6 +17,7 @@ class State:
     version: int = 0
     approved: bool = False
     units: int = 0
+    attributed: int = 0
     head: int = 0
     checks: int = 0
     scope: bool = False
@@ -53,7 +54,7 @@ PROGRESS = (
     Rule(
         "integrate unit",
         lambda s: s.editing and s.units < 2,
-        lambda s: replace(s, units=s.units + 1),
+        lambda s: replace(s, units=s.units + 1, attributed=s.attributed + 1),
     ),
     Rule("check scope", lambda s: s.candidate and not s.scope, lambda s: replace(s, scope=True)),
     Rule(
@@ -104,6 +105,11 @@ INTERFERENCE = (
 
 BROKEN = (
     Rule(
+        "complete unit with sibling path",
+        lambda s: s.editing and s.units == 0,
+        lambda s: replace(s, units=1),
+    ),
+    Rule(
         "repair retains evidence",
         lambda s: s.candidate and s.checks != 0,
         lambda s: replace(s, head=1),
@@ -142,7 +148,7 @@ def safe(before, after):
     )
     changed = before.version == after.version and before.head != after.head
     retained_evidence = any((after.checks, after.scope, after.review))
-    return publication and not (changed and retained_evidence)
+    return all((after.units == after.attributed, publication, not (changed and retained_evidence)))
 
 
 def explore(rules):

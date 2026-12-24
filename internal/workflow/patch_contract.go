@@ -13,7 +13,7 @@ import (
 	"whirlwind/internal/verification"
 )
 
-const patchReceiptVersion = 1
+const patchReceiptVersion = 2
 
 type patchContractReceipt struct {
 	Version        int              `json:"version"`

@@ -55,10 +55,8 @@ func (e *Engine) verificationChecks(ctx context.Context, project model.Project, 
 	if task.Plan != nil {
 		plan = *task.Plan
 	}
-	if plan.PatchContract != nil {
-		if err := e.validateContractVerificationApproval(ctx, *task); err != nil {
-			return nil, err
-		}
+	if err := e.validateContractCandidateUnits(ctx, project, *task); err != nil {
+		return nil, fmt.Errorf("%w: %w", verification.ErrJobSetup, err)
 	}
 	if task.IdeaID == "" {
 		return planVerificationChecks(project.Policy, plan)
@@ -71,4 +69,14 @@ func (e *Engine) validateContractVerificationApproval(ctx context.Context, task 
 		return err
 	}
 	return e.validateApprovalConfiguration(ctx, task)
+}
+
+func (e *Engine) validateContractCandidateUnits(ctx context.Context, project model.Project, task model.ExecutionPlan) error {
+	if task.Plan == nil || task.Plan.PatchContract == nil {
+		return nil
+	}
+	if err := e.validateContractVerificationApproval(ctx, task); err != nil {
+		return err
+	}
+	return e.validateIntegratedUnitCheckpoints(ctx, project, task, true)
 }

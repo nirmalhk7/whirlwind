@@ -41,6 +41,7 @@ func (e *Engine) codeUnit(ctx context.Context, p model.Project, t model.Executio
 	}
 	defer func() { _ = e.Store.Release(context.Background(), key, e.owner, lease.Fence) }()
 	e.renewLease(ctx, cancel, key, lease.Fence, nil)
+	run.ctx = store.WithLeaseFence(ctx, key, lease)
 	restored, err := run.restoreCheckpoint()
 	if restored || err != nil {
 		return err
@@ -183,9 +184,9 @@ func (r *unitRun) validateCheckpointCommit(previous model.Unit) error {
 	return r.validateContractUnit(previous)
 }
 
-func (e *Engine) validateIntegratedUnitCheckpoints(ctx context.Context, p model.Project, task model.ExecutionPlan) error {
+func (e *Engine) validateIntegratedUnitCheckpoints(ctx context.Context, p model.Project, task model.ExecutionPlan, required bool) error {
 	for _, unit := range task.Plan.Units {
-		if err := e.validateIntegratedUnitCheckpoint(ctx, p, task, unit); err != nil {
+		if err := e.validateIntegratedUnitCheckpoint(ctx, p, task, unit, required || unit.Stage == "integrated"); err != nil {
 			return err
 		}
 	}
@@ -207,7 +208,11 @@ func (r *unitRun) implement(p model.Project) error {
 	if err != nil {
 		return err
 	}
-	out, err := r.agent(r.ctx, p, r.task, provider.Input{UnitID: r.unit.ID, Role: "code", CWD: r.unit.Worktree, Prompt: prompt})
+	// The host retains the frozen plan for checkpoint validation. The agent
+	// still receives only its unit prompt and uses the existing broker lookup.
+	agentTask := r.task
+	agentTask.Plan = nil
+	out, err := r.agent(r.ctx, p, agentTask, provider.Input{UnitID: r.unit.ID, Role: "code", CWD: r.unit.Worktree, Prompt: prompt})
 	if err != nil {
 		return err
 	}
@@ -221,13 +226,13 @@ func (r *unitRun) implement(p model.Project) error {
 	return r.saveCompletedUnit(out)
 }
 
-func (e *Engine) validateIntegratedUnitCheckpoint(ctx context.Context, p model.Project, task model.ExecutionPlan, unit model.Unit) error {
+func (e *Engine) validateIntegratedUnitCheckpoint(ctx context.Context, p model.Project, task model.ExecutionPlan, unit model.Unit, required bool) error {
 	record, err := e.Store.Get(ctx, "units", unitKey(task.ID, task.PlanVersion, unit.ID))
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("load durable unit checkpoint %s: %w", unit.ID, err)
 		}
-		if unit.Stage == "integrated" {
+		if required {
 			return fmt.Errorf("integrated unit %s has no durable checkpoint", unit.ID)
 		}
 		return nil
@@ -237,7 +242,7 @@ func (e *Engine) validateIntegratedUnitCheckpoint(ctx context.Context, p model.P
 		return fmt.Errorf("decode durable unit checkpoint %s: %w", unit.ID, err)
 	}
 	if previous.Stage != "integrated" {
-		if unit.Stage == "integrated" {
+		if required {
 			return fmt.Errorf("approved unit %s claims integration without a matching durable checkpoint", unit.ID)
 		}
 		return nil
