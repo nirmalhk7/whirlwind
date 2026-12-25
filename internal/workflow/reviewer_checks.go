@@ -188,3 +188,21 @@ func (a *agentAttempt) persistReviewerResult(ctx context.Context, evidence revie
 func committedCheck(projectPolicy model.Policy, id string) (model.Check, error) {
 	return policy.CommittedCheck(projectPolicy, id)
 }
+
+// verifiedReviewCommit binds the review snapshot to the host-verified tree.
+func (step *taskStep) verifiedReviewCommit() (string, error) {
+	commit, err := github.Run(step.ctx, step.task.Worktree, "git", "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if step.task.IdeaID != "" {
+		tree, err := submissionGitRun(step.ctx, step.task.Worktree, "rev-parse", "--verify", commit+"^{tree}")
+		if err != nil || tree != step.task.VerifiedQltyTree {
+			return "", errors.Join(errCodingQlty, errors.New("Reviewer source differs from host-verified Qlty tree"), err)
+		}
+		if err := step.validateReviewRunnerReport(commit); err != nil {
+			return "", err
+		}
+	}
+	return commit, nil
+}

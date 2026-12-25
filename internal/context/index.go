@@ -70,7 +70,7 @@ func Build(ctx context.Context, cwd string, previous *Index, revision ...string)
 		return Index{}, e
 	}
 	idx := Index{Commit: head, Version: 1, Files: map[string]Entry{}}
-	var paths string
+	var paths []byte
 	if previous != nil {
 		idx.Version = previous.Version
 		maps.Copy(idx.Files, previous.Files)
@@ -80,14 +80,14 @@ func Build(ctx context.Context, cwd string, previous *Index, revision ...string)
 		}
 		idx.Version++
 		idx.EmbeddingValidated = false
-		paths, e = git(ctx, cwd, "diff", "--no-renames", "--name-only", previous.Commit, head)
+		paths, e = exec.CommandContext(ctx, "git", "-C", cwd, "diff", "--no-renames", "--name-only", "-z", previous.Commit, head).Output()
 	} else {
-		paths, e = git(ctx, cwd, "ls-tree", "-r", "--name-only", head)
+		paths, e = exec.CommandContext(ctx, "git", "-C", cwd, "ls-tree", "-r", "--name-only", "-z", head).Output()
 	}
 	if e != nil {
 		return idx, e
 	}
-	changed := strings.Split(paths, "\n")
+	changed := strings.Split(string(paths), "\x00")
 	read, closeBatch := sourceReader(ctx, cwd, head, changed)
 	defer closeBatch()
 	for _, p := range changed {

@@ -48,7 +48,7 @@ func (s *Source) SaveFile(ctx context.Context, content, expected string, commit 
 		return err
 	}
 	next := []byte(content)
-	if err := atomicWrite(s.path, next); err != nil {
+	if err := s.writeIfCurrent(expected, next); err != nil {
 		return err
 	}
 	if err := s.commitDocument(func() error { return commit(changes) }, next, previous); err != nil {
@@ -57,6 +57,18 @@ func (s *Source) SaveFile(ctx context.Context, content, expected string, commit 
 	s.raw = append([]byte{}, next...)
 	s.doc = doc
 	return nil
+}
+
+// writeIfCurrent detects external edits made while database changes were prepared.
+func (s *Source) writeIfCurrent(expected string, next []byte) error {
+	current, err := os.ReadFile(s.path)
+	if err != nil {
+		return err
+	}
+	if revision(current) != expected {
+		return store.ErrConflict
+	}
+	return atomicWrite(s.path, next)
 }
 
 func (s *Source) prepareSave(ctx context.Context, content, expected string) (Document, []byte, []store.Change, error) {

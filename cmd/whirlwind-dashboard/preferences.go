@@ -21,6 +21,7 @@ func watchDashboardPreferences(ctx context.Context, path string, setHoverSelect 
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			lastError = ""
+			setHoverSelect(false)
 			return
 		}
 		if message := err.Error(); message != lastError {
