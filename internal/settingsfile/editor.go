@@ -47,6 +47,13 @@ func (s *Source) SaveFile(ctx context.Context, content, expected string, commit 
 	if err != nil {
 		return err
 	}
+	current, err := os.ReadFile(s.path)
+	if err != nil {
+		return err
+	}
+	if revision(current) != expected {
+		return store.ErrConflict
+	}
 	next := []byte(content)
 	if err := atomicWrite(s.path, next); err != nil {
 		return err
