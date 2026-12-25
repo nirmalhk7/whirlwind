@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS resources (
     updated_at TEXT NOT NULL,
     PRIMARY KEY(kind, id)
 );
+-- Order each resource kind by rowid for bounded inspection pages.
+CREATE INDEX IF NOT EXISTS resources_kind_rowid ON resources(kind);
 -- Legacy layouts may lack the JSON constraint; leave invalid receipts unindexed.
 CREATE INDEX IF NOT EXISTS tdd_checks_plan_version
 ON resources(json_extract(data,'$.plan_id'),json_extract(data,'$.plan_version'),updated_at,id)
