@@ -60,10 +60,10 @@ func (d SupervisorDispatcher) readRecords(ctx context.Context, request Request, 
 	query := "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? AND rowid>? AND (?='' OR CASE WHEN kind='operations' THEN json_extract(data,'$.subject') ELSE json_extract(data,'$.project_id') END=?) ORDER BY rowid LIMIT ?"
 	args := []any{kind, request.EventCursor, request.ProjectID, request.ProjectID, limit + 1}
 	if request.ProjectID == "" {
-		// Page the covering (kind, id) index before loading potentially large JSON
-		// bodies. Only the selected rows and the lookahead need their payloads.
+		// Page the inspection index before loading potentially large JSON bodies.
+		// Keep the kind predicate in sync with resources_kind_rowid in schema.sql.
 		query = `SELECT rowid,id,version,data,updated_at FROM resources WHERE rowid IN (
-			SELECT rowid FROM resources WHERE kind=? AND rowid>? ORDER BY rowid LIMIT ?
+			SELECT rowid FROM resources WHERE kind=? AND kind IN ('projects','execution_plans','ideas','operations','directions','sessions','questions','permissions','verification','reviews','inbox','plan_versions','artifacts','agents','providers','project_status','settings') AND rowid>? ORDER BY rowid LIMIT ?
 		) ORDER BY rowid`
 		args = []any{kind, request.EventCursor, limit + 1}
 	}

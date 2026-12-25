@@ -89,3 +89,49 @@ func TestModeCancellationKeepsResourceEventOrder(t *testing.T) {
 		t.Fatalf("cancellation event order = %v, want %v", got, want)
 	}
 }
+
+func TestModeCancellationPreservesAnalyzedScanOrder(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	for _, item := range []struct{ kind, id string }{
+		{"questions", "z"}, {"permissions", "z"}, {"questions", "a"}, {"permissions", "a"},
+	} {
+		if err := db.Put(ctx, item.kind, item.id, map[string]string{"status": "pending", "decision": "pending"}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cursor int64
+	if err := db.DB.QueryRow("SELECT max(id) FROM events").Scan(&cursor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.Exec("ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ActivateMode(ctx, model.AgenticMode); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.DB.Query("SELECT kind,resource_id FROM events WHERE id>? ORDER BY id", cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var kind, id string
+		if err := rows.Scan(&kind, &id); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, kind+":"+id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"questions:z", "permissions:z", "questions:a", "permissions:a", "workflow_config:global"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("analyzed cancellation event order = %v, want %v", got, want)
+	}
+}

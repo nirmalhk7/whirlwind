@@ -6,8 +6,10 @@ CREATE TABLE IF NOT EXISTS resources (
     updated_at TEXT NOT NULL,
     PRIMARY KEY(kind, id)
 );
--- Order each resource kind by rowid for bounded inspection pages.
-CREATE INDEX IF NOT EXISTS resources_kind_rowid ON resources(kind);
+-- Order inspectable kinds by rowid for bounded inspection pages. The predicate
+-- must match the unscoped query in internal/control/inspection_records.go.
+CREATE INDEX IF NOT EXISTS resources_kind_rowid ON resources(kind)
+WHERE kind IN ('projects','execution_plans','ideas','operations','directions','sessions','questions','permissions','verification','reviews','inbox','plan_versions','artifacts','agents','providers','project_status','settings');
 -- Legacy layouts may lack the JSON constraint; leave invalid receipts unindexed.
 CREATE INDEX IF NOT EXISTS tdd_checks_plan_version
 ON resources(json_extract(data,'$.plan_id'),json_extract(data,'$.plan_version'),updated_at,id)

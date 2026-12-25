@@ -10,7 +10,7 @@ import (
 )
 
 func cancelModeWork(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "SELECT kind,id,data,version FROM resources WHERE kind IN ('execution_plans','sessions','operations','mutations','verification','publications','questions','permissions','budget_reservations') ORDER BY kind,id")
+	rows, err := tx.QueryContext(ctx, "SELECT kind,id,data,version FROM resources WHERE kind IN ('execution_plans','sessions','operations','mutations','verification','publications','questions','permissions','budget_reservations')")
 	if err != nil {
 		return err
 	}

@@ -89,3 +89,17 @@ func BenchmarkInspectionHistory(b *testing.B) {
 		})
 	}
 }
+
+func TestInspectionIndexCoversAllInspectableKinds(t *testing.T) {
+	d := inspectionHistory(t, 0)
+	ctx := t.Context()
+	for kind := range inspectableKinds {
+		if _, err := d.DB.ExecContext(ctx, "INSERT INTO resources VALUES(?, 'fixture', 1, '{}', 'same')", kind); err != nil {
+			t.Fatal(err)
+		}
+		page, err := d.records(ctx, Request{ResourceID: kind, Limit: 10})
+		if err != nil || len(page.Records) != 1 || page.Records[0].ID != "fixture" {
+			t.Fatalf("inspection for %s lost its record: %+v %v", kind, page, err)
+		}
+	}
+}
