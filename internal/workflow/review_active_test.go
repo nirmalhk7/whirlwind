@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/provider"
+	"whirlwind/internal/store"
 )
 
 func TestReviewUsesActiveReviewAfterClockMovesBackwards(t *testing.T) {
@@ -34,6 +36,7 @@ func TestReviewUsesActiveReviewAfterClockMovesBackwards(t *testing.T) {
 			proof := model.Provenance{Task: task.ID, PlanVersion: task.PlanVersion, Head: task.Base, Base: task.Base, PolicyHash: project.PolicyHash, VerificationID: task.VerificationID}
 			requireWorkflowSuccess(t, engine.Store.Put(ctx, "verification", task.VerificationID, map[string]any{"provenance": proof}, 0))
 			task.ReviewID = fmt.Sprintf("%s:%d:2", task.ID, task.PlanVersion)
+			task.ReviewPasses = 2
 			oldID := fmt.Sprintf("%s:%d:1", task.ID, task.PlanVersion)
 			prior := model.Review{Findings: []model.Finding{{ID: "blocking", Message: "still broken", Blocking: true}}, Provenance: &model.Provenance{Task: task.ID, PlanVersion: task.PlanVersion, ReviewID: task.ReviewID}}
 			requireWorkflowSuccess(t, engine.Store.Put(ctx, "reviews", oldID, model.Review{}, 0))
@@ -54,9 +57,30 @@ func TestReviewUsesActiveReviewAfterClockMovesBackwards(t *testing.T) {
 			requireWorkflowSuccess(t, err)
 			review, _, err := step.performReview()
 			requireWorkflowSuccess(t, err)
+			requireWorkflowSuccess(t, step.saveReview(review))
 			requireWorkflowSuccess(t, step.applyReview(review))
 			if step.task.Stage != tc.want {
 				t.Fatalf("stage=%q want=%q findings=%+v", step.task.Stage, tc.want, review.Findings)
+			}
+			changes := append(step.pending, store.Change{Kind: "execution_plans", ID: task.ID, Value: step.task, Expected: step.record.Version})
+			requireWorkflowSuccess(t, engine.Store.Write(leaseCtx, changes, nil))
+			requireWorkflowSuccess(t, engine.Store.Close())
+			reopened, err := store.Open(filepath.Join(engine.Root, "state.db"))
+			requireWorkflowSuccess(t, err)
+			defer reopened.Close()
+			record, err := reopened.Get(ctx, "execution_plans", task.ID)
+			requireWorkflowSuccess(t, err)
+			stored, err := store.Decode[model.ExecutionPlan](record)
+			requireWorkflowSuccess(t, err)
+			if stored.Stage != tc.want || stored.ReviewID != step.task.ReviewID {
+				t.Fatalf("reopened stage=%q review=%q", stored.Stage, stored.ReviewID)
+			}
+			record, err = reopened.Get(ctx, "reviews", stored.ReviewID)
+			requireWorkflowSuccess(t, err)
+			storedReview, err := store.Decode[model.Review](record)
+			requireWorkflowSuccess(t, err)
+			if len(storedReview.Findings) != 1 || storedReview.Findings[0].Resolved != (tc.want == "submitting") {
+				t.Fatalf("reopened findings=%+v", storedReview.Findings)
 			}
 		})
 	}

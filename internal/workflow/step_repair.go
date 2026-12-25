@@ -100,6 +100,10 @@ func (step *taskStep) repairFindings(purpose string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return step.focusedRepairFindings(purpose, previous), nil
+}
+
+func (step *taskStep) focusedRepairFindings(purpose, previous string) string {
 	if purpose == "" && reviewRegressionEnabled(step.project) && step.task.ReviewID != "" {
 		record, err := step.Store.Get(step.ctx, "reviews", step.task.ReviewID)
 		review, decodeErr := store.Decode[model.Review](record)
@@ -109,10 +113,10 @@ func (step *taskStep) repairFindings(purpose string) (string, error) {
 			slices.ContainsFunc(review.Findings, func(f model.Finding) bool { return !f.Resolved && supportedReviewRegression(step.project, f) }) {
 			findings := slices.DeleteFunc(slices.Clone(review.Findings), func(f model.Finding) bool { return f.Resolved || !f.Blocking })
 			criteria := slices.DeleteFunc(slices.Clone(review.Requirements), func(r model.RequirementResult) bool { return r.Status == "pass" })
-			return jsonText(map[string]any{"reviewed_commit": p.Head, "findings": findings, "unverified_requirements": criteria}), nil
+			return jsonText(map[string]any{"reviewed_commit": p.Head, "findings": findings, "unverified_requirements": criteria})
 		}
 	}
-	return previous, nil
+	return previous
 }
 
 func (step *taskStep) repairEvidenceCheckIDs() string {
