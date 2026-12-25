@@ -78,10 +78,14 @@ func (step *taskStep) reviewRepairPrompt(blocker, purpose string) (string, error
 	if err != nil {
 		return "", err
 	}
+	findings, err := step.repairFindings(purpose)
+	if err != nil {
+		return "", err
+	}
 	prompt, err := agents.Render("repair", map[string]string{
 		"Plan": step.approvedPlanPrompt(), "Base": step.task.Base, "ReplayPaths": replayPaths,
 		"VerificationFailure": blocker, "EvidenceReplay": purpose,
-		"Findings": step.repairFindings(purpose),
+		"Findings": findings,
 	})
 	if err == nil && purpose == repairTDDEvidencePurpose {
 		prompt += step.repairEvidenceCheckIDs()
@@ -91,7 +95,11 @@ func (step *taskStep) reviewRepairPrompt(blocker, purpose string) (string, error
 
 // Keep named regressions actionable without replaying the previous review's
 // passing requirements and narrative. Unverified criteria remain in scope.
-func (step *taskStep) repairFindings(purpose string) string {
+func (step *taskStep) repairFindings(purpose string) (string, error) {
+	previous, err := step.previousReview()
+	if err != nil {
+		return "", err
+	}
 	if purpose == "" && reviewRegressionEnabled(step.project) && step.task.ReviewID != "" {
 		record, err := step.Store.Get(step.ctx, "reviews", step.task.ReviewID)
 		review, decodeErr := store.Decode[model.Review](record)
@@ -101,10 +109,10 @@ func (step *taskStep) repairFindings(purpose string) string {
 			slices.ContainsFunc(review.Findings, func(f model.Finding) bool { return !f.Resolved && supportedReviewRegression(step.project, f) }) {
 			findings := slices.DeleteFunc(slices.Clone(review.Findings), func(f model.Finding) bool { return f.Resolved || !f.Blocking })
 			criteria := slices.DeleteFunc(slices.Clone(review.Requirements), func(r model.RequirementResult) bool { return r.Status == "pass" })
-			return jsonText(map[string]any{"reviewed_commit": p.Head, "findings": findings, "unverified_requirements": criteria})
+			return jsonText(map[string]any{"reviewed_commit": p.Head, "findings": findings, "unverified_requirements": criteria}), nil
 		}
 	}
-	return step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))
+	return previous, nil
 }
 
 func (step *taskStep) repairEvidenceCheckIDs() string {

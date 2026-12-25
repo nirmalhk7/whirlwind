@@ -107,8 +107,12 @@ func (step *taskStep) performReview() (model.Review, string, error) {
 		return model.Review{}, "", err
 	}
 	review.Adherence = &report
+	previousJSON, err := step.previousReview()
+	if err != nil {
+		return review, "", err
+	}
 	var previous model.Review
-	_ = json.Unmarshal([]byte(step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))), &previous)
+	_ = json.Unmarshal([]byte(previousJSON), &previous)
 	review.Findings = append(review.Findings, additionalFileFindings(snapshot.AdditionalFiles, review.AdditionalFiles, previous.Findings)...)
 	review.Findings = MergeFindings(previous.Findings, review.Findings)
 	if err := step.checkReviewRegressions(&review, snapshot.Commit); err != nil {
@@ -130,7 +134,10 @@ func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
 			return reviewSnapshot{}, err
 		}
 	}
-	previous := step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))
+	previous, err := step.previousReview()
+	if err != nil {
+		return reviewSnapshot{}, err
+	}
 	fullDiff := step.task.Base + "..." + commit
 	additionalFiles, err := step.reviewAdditionalFiles(fullDiff)
 	if err != nil {
