@@ -73,3 +73,29 @@ func TestUnmetReviewReturnsToCodingWithoutChangingApprovedRequirements(t *testin
 		}
 	}
 }
+
+func TestReviewTransitionRequiresExplicitResolutionOfPriorBlocker(t *testing.T) {
+	previous := []model.Finding{{ID: "unsafe", Message: "unsafe change", Blocking: true}}
+	cases := []struct {
+		name    string
+		current []model.Finding
+		want    string
+	}{
+		{"omitted", nil, "repair"},
+		{"downgraded without resolution", []model.Finding{{ID: "unsafe", Message: "still present"}}, "repair"},
+		{"explicitly resolved", []model.Finding{{ID: "unsafe", Resolved: true}}, "submitting"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, task, repo := testEngine(t)
+			task.Worktree, task.Base, task.Stage, task.ChecksPassed = repo, submissionGit(t, repo, "rev-parse", "HEAD"), "review", true
+			task.Plan = &model.PlanSpecification{Requirements: []model.Requirement{{ID: "R1"}}}
+			review := model.Review{Findings: MergeFindings(previous, tc.current), Adherence: &model.Adherence{Score: 100, Passed: 1, Total: 1, Accepted: true, Results: []model.RequirementResult{{ID: "R1", Status: "pass"}}}}
+			step := &taskStep{Engine: e, ctx: t.Context(), task: task}
+			requireWorkflowSuccess(t, step.applyReview(review))
+			if step.task.Stage != tc.want {
+				t.Fatalf("stage=%q want=%q findings=%+v", step.task.Stage, tc.want, review.Findings)
+			}
+		})
+	}
+}

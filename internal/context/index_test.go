@@ -215,3 +215,59 @@ func TestActionMarkersIgnoreCase(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexPreservesGitPathBytesAcrossRevisions(t *testing.T) {
+	for _, quote := range []string{"true", "false"} {
+		t.Run(quote, func(t *testing.T) {
+			d := t.TempDir()
+			testGit(t, d, "init")
+			testGit(t, d, "config", "core.quotePath", quote)
+			paths := []string{"café.go", " leading.go", "tab\tname.go", "line\nname.go"}
+			for _, p := range paths {
+				if err := os.WriteFile(filepath.Join(d, p), []byte("package p\nfunc Before() {}\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			testGit(t, d, "add", "--all")
+			testGit(t, d, "commit", "-m", "initial")
+			before, err := Build(t.Context(), d, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range paths {
+				if !strings.Contains(before.Files[p].Text, "Before") {
+					t.Errorf("cold index missing %q: %+v", p, before.Files[p])
+				}
+			}
+			for _, p := range paths[:3] {
+				if err := os.WriteFile(filepath.Join(d, p), []byte("package p\nfunc After() {}\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(filepath.Join(d, paths[3])); err != nil {
+				t.Fatal(err)
+			}
+			testGit(t, d, "add", "--all")
+			testGit(t, d, "commit", "-m", "update")
+			after, err := Build(t.Context(), d, &before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range paths[:3] {
+				if !strings.Contains(after.Files[p].Text, "After") {
+					t.Errorf("incremental index stale for %q: %+v", p, after.Files[p])
+				}
+			}
+			if _, ok := after.Files[paths[3]]; ok {
+				t.Errorf("deleted path %q retained", paths[3])
+			}
+			pack, err := after.Pack(PackRequest{Role: "code", Query: "After", MaxInputTokens: 32768})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(pack.Prompt, "func After()") || strings.Contains(pack.Prompt, "func Before()") {
+				t.Fatalf("context pack contains stale source: %s", pack.Prompt)
+			}
+		})
+	}
+}
