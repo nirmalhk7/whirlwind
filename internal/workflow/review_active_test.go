@@ -112,3 +112,20 @@ func TestPreviousReviewValidatesActivePointerAndPreservesLegacyFallback(t *testi
 		t.Fatal("accepted active review without provenance")
 	}
 }
+
+func TestLegacyReviewReadFailuresStopHandoff(t *testing.T) {
+	e, task, _ := testEngine(t)
+	task.PlanVersion = 1
+	step := taskStep{Engine: e, ctx: t.Context(), task: task}
+	id := fmt.Sprintf("%s:%d:1", task.ID, task.PlanVersion)
+	requireWorkflowSuccess(t, e.Store.Put(t.Context(), "reviews", id, map[string]string{"findings": "unreadable"}, 0))
+	if _, err := step.mergePreviousReview(model.Review{}, reviewSnapshot{}); err == nil {
+		t.Error("review ignored unreadable prior findings")
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	step.ctx = cancelled
+	if _, err := step.repairFindings(""); err == nil {
+		t.Error("repair treated a cancelled history lookup as empty history")
+	}
+}

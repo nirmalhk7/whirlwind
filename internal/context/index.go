@@ -96,6 +96,9 @@ func Build(ctx context.Context, cwd string, previous *Index, revision ...string)
 		}
 		delete(idx.Files, p)
 		entry, ok := read(p)
+		if err := ctx.Err(); err != nil {
+			return Index{}, err
+		}
 		if !ok {
 			continue
 		}

@@ -14,7 +14,7 @@ import (
 func (step *taskStep) previousReview() (string, error) {
 	id := fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion)
 	if step.task.ReviewID == "" {
-		return step.latestReview(step.ctx, id), nil
+		return step.latestReview(step.ctx, id)
 	}
 	return step.loadActiveReview(id)
 }
@@ -43,7 +43,11 @@ func (step *taskStep) mergePreviousReview(review model.Review, snapshot reviewSn
 		return review, err
 	}
 	var previous model.Review
-	_ = json.Unmarshal([]byte(previousJSON), &previous)
+	if previousJSON != "[]" {
+		if err := json.Unmarshal([]byte(previousJSON), &previous); err != nil {
+			return review, err
+		}
+	}
 	review.Findings = append(review.Findings, additionalFileFindings(snapshot.AdditionalFiles, review.AdditionalFiles, previous.Findings)...)
 	review.Findings = MergeFindings(previous.Findings, review.Findings)
 	err = step.checkReviewRegressions(&review, snapshot.Commit)

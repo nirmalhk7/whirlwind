@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSourceBatchReadsExactBlobsAndSkipsLargePayload(t *testing.T) {
@@ -111,19 +112,56 @@ func TestSourceBatchFallsBackWhenBatchCommandIsUnavailable(t *testing.T) {
 	writeWorkingFile(t, dir, "two.go", "package two")
 	testGit(t, dir, "add", ".")
 	testGit(t, dir, "commit", "-m", "initial")
+	interceptBatchCommand(t, "exit 129")
+	got, err := Build(t.Context(), dir, nil)
+	if err != nil || len(got.Files) != 2 {
+		t.Fatalf("fallback lost source entries: %+v, %v", got, err)
+	}
+}
+
+func interceptBatchCommand(t *testing.T, command string) {
+	t.Helper()
 	binary, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrapper := t.TempDir()
-	if err := os.WriteFile(filepath.Join(wrapper, "git"), []byte("#!/bin/sh\nif [ \"$3\" = cat-file ]; then exit 129; fi\nexec \"$REAL_GIT\" \"$@\"\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(wrapper, "git"), []byte("#!/bin/sh\nif [ \"$3\" = cat-file ]; then "+command+"; fi\nexec \"$REAL_GIT\" \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("REAL_GIT", binary)
 	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+os.Getenv("PATH"))
-	got, err := Build(t.Context(), dir, nil)
-	if err != nil || len(got.Files) != 2 {
-		t.Fatalf("fallback lost source entries: %+v, %v", got, err)
+}
+
+func TestCancelledBlobReadCannotPublishPartialIndex(t *testing.T) {
+	dir := t.TempDir()
+	testGit(t, dir, "init")
+	writeWorkingFile(t, dir, "one.go", "package one")
+	testGit(t, dir, "add", ".")
+	testGit(t, dir, "commit", "-m", "initial")
+	marker := filepath.Join(t.TempDir(), "reading")
+	t.Setenv("READ_MARKER", marker)
+	interceptBatchCommand(t, `: > "$READ_MARKER"; exec sleep 30`)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := Build(ctx, dir, nil)
+		done <- err
+	}()
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("build finished before blob read: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	if err := <-done; err != context.Canceled {
+		t.Fatalf("cancelled build returned %v, want context.Canceled", err)
 	}
 }
 
