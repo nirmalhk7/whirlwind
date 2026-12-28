@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,7 +13,7 @@ import (
 func dashboardHistoryBenchmarkFixture(b *testing.B, count int) (string, *store.Store) {
 	b.Helper()
 	data := b.TempDir()
-	db, err := store.Open(filepath.Join(data, "whirlwind.db"))
+	db, err := store.Open(store.StateDatabasePath(data))
 	if err != nil {
 		b.Fatal(err)
 	}
