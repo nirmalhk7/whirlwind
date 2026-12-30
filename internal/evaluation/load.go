@@ -35,9 +35,26 @@ func Load(ctx context.Context, s *store.Store) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	samples := taskSamples(ctx, s, tasks, data, usage)
-	operationSamples := unknownTaskSamples(data.attempts, known, data.categories, usage)
+	return reportFromUsage(ctx, s, loadedEvaluation{tasks: tasks, known: known, data: data, usage: usage})
+}
+
+type loadedEvaluation struct {
+	tasks []model.ExecutionPlan
+	known map[string]bool
+	data  sampleData
+	usage map[string]*model.UsageReport
+}
+
+func reportFromUsage(ctx context.Context, s *store.Store, loaded loadedEvaluation) (Report, error) {
+	samples, err := taskSamples(ctx, s, loaded.tasks, loaded.data, loaded.usage)
+	if err != nil {
+		return Report{}, err
+	}
+	operationSamples := unknownTaskSamples(loaded.data.attempts, loaded.known, loaded.data.categories, loaded.usage)
 	samples = append(samples, operationSamples...)
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
 	return Build(samples), nil
 }
 
@@ -163,11 +180,18 @@ func evaluationTasks(records []model.Record) ([]model.ExecutionPlan, map[string]
 	return tasks, known, nil
 }
 
-func taskSamples(ctx context.Context, s *store.Store, tasks []model.ExecutionPlan, data sampleData, reports map[string]*model.UsageReport) []Sample {
+func taskSamples(ctx context.Context, s *store.Store, tasks []model.ExecutionPlan, data sampleData, reports map[string]*model.UsageReport) ([]Sample, error) {
 	samples := make([]Sample, 0, len(tasks))
 	for _, task := range tasks {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		usage := *reports[task.ID]
-		samples = append(samples, Sample{Task: task, Usage: usage, Entries: usage.Entries, Attempts: data.attempts[task.ID], Category: data.categories[task.ID], Decision: data.decisions[task.ID], Decisions: data.history[task.ID], Verified: verified(ctx, s, task), Interventions: data.interventions[task.ID]})
+		isVerified := verified(ctx, s, task)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		samples = append(samples, Sample{Task: task, Usage: usage, Entries: usage.Entries, Attempts: data.attempts[task.ID], Category: data.categories[task.ID], Decision: data.decisions[task.ID], Decisions: data.history[task.ID], Verified: isVerified, Interventions: data.interventions[task.ID]})
 	}
-	return samples
+	return samples, nil
 }
