@@ -140,8 +140,20 @@ func ExceedsInspectionPage(record model.Record) (bool, error) {
 }
 
 func inspectionRecordSize(record model.Record) (int, error) {
-	encoded, err := json.Marshal(record)
-	return len(encoded) + 1, err
+	// Encode includes a newline, which accounts for the record separator in
+	// the page budget. Counting avoids a separate copy of the encoded JSON.
+	var size inspectionByteCount
+	if err := json.NewEncoder(&size).Encode(record); err != nil {
+		return 1, err
+	}
+	return int(size), nil
+}
+
+type inspectionByteCount int
+
+func (count *inspectionByteCount) Write(data []byte) (int, error) {
+	*count += inspectionByteCount(len(data))
+	return len(data), nil
 }
 
 func (d SupervisorDispatcher) enrichInspectionPage(ctx context.Context, page *RecordPage) error {
