@@ -158,6 +158,7 @@ func TestComparisonOmitsVerifiedYieldWithoutUsableMetering(t *testing.T) {
 		{"unknown", func(r *Report) { r.UnknownTokenAttempts = 1 }},
 		{"zero", func(r *Report) { r.ReportedTokens = 0 }},
 		{"in flight", func(r *Report) { r.Results[0].Usage.ActiveAttempts = 1 }},
+		{"verification in flight", func(r *Report) { r.Results[0].Usage.ActiveVerificationRuns = 1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			baseline, candidate := comparisonFixture(false), comparisonFixture(true)
