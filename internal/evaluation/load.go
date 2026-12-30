@@ -18,14 +18,25 @@ func Load(ctx context.Context, s *store.Store) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	samples, known, err := taskSamples(ctx, s, records["execution_plans"], data)
+	tasks, known, err := evaluationTasks(records["execution_plans"])
 	if err != nil {
 		return Report{}, err
 	}
-	operationSamples, err := unknownTaskSamples(ctx, s, data.attempts, known, data.categories)
+	ids := make([]string, 0, len(tasks)+len(data.attempts))
+	for id := range known {
+		ids = append(ids, id)
+	}
+	for id := range data.attempts {
+		if !known[id] {
+			ids = append(ids, id)
+		}
+	}
+	usage, err := s.TaskUsageReports(ctx, ids)
 	if err != nil {
 		return Report{}, err
 	}
+	samples := taskSamples(ctx, s, tasks, data, usage)
+	operationSamples := unknownTaskSamples(data.attempts, known, data.categories, usage)
 	samples = append(samples, operationSamples...)
 	return Build(samples), nil
 }
@@ -50,19 +61,16 @@ func loadSampleData(records map[string][]model.Record) (sampleData, error) {
 	return sampleData{attempts: byTask, categories: categories, decisions: decisions, history: history, interventions: interventions}, nil
 }
 
-func unknownTaskSamples(ctx context.Context, s *store.Store, byTask map[string][]model.Attempt, known map[string]bool, categories map[string]string) ([]Sample, error) {
+func unknownTaskSamples(byTask map[string][]model.Attempt, known map[string]bool, categories map[string]string, reports map[string]*model.UsageReport) []Sample {
 	samples := []Sample{}
 	for id, attempts := range byTask {
 		if known[id] {
 			continue
 		}
-		usage, err := s.TaskUsage(ctx, id)
-		if err != nil {
-			return nil, err
-		}
+		usage := *reports[id]
 		samples = append(samples, Sample{Operation: true, Task: model.ExecutionPlan{ID: id, Stage: "operation"}, Usage: usage, Entries: usage.Entries, Attempts: attempts, Category: categories[id]})
 	}
-	return samples, nil
+	return samples
 }
 
 func loadEvaluationRecords(ctx context.Context, s *store.Store) (map[string][]model.Record, error) {
@@ -142,19 +150,24 @@ type sampleData struct {
 	interventions map[string]int
 }
 
-func taskSamples(ctx context.Context, s *store.Store, records []model.Record, data sampleData) ([]Sample, map[string]bool, error) {
-	samples, known := []Sample{}, map[string]bool{}
+func evaluationTasks(records []model.Record) ([]model.ExecutionPlan, map[string]bool, error) {
+	tasks, known := make([]model.ExecutionPlan, 0, len(records)), map[string]bool{}
 	for _, record := range records {
 		task, err := store.Decode[model.ExecutionPlan](record)
 		if err != nil {
 			return nil, nil, err
 		}
 		known[task.ID] = true
-		usage, err := s.TaskUsage(ctx, task.ID)
-		if err != nil {
-			return nil, nil, err
-		}
+		tasks = append(tasks, task)
+	}
+	return tasks, known, nil
+}
+
+func taskSamples(ctx context.Context, s *store.Store, tasks []model.ExecutionPlan, data sampleData, reports map[string]*model.UsageReport) []Sample {
+	samples := make([]Sample, 0, len(tasks))
+	for _, task := range tasks {
+		usage := *reports[task.ID]
 		samples = append(samples, Sample{Task: task, Usage: usage, Entries: usage.Entries, Attempts: data.attempts[task.ID], Category: data.categories[task.ID], Decision: data.decisions[task.ID], Decisions: data.history[task.ID], Verified: verified(ctx, s, task), Interventions: data.interventions[task.ID]})
 	}
-	return samples, known, nil
+	return samples
 }
