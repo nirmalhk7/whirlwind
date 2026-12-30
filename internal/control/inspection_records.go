@@ -37,24 +37,6 @@ type RecordPage struct {
 	Records    []model.Record `json:"records"`
 }
 
-// SQLite's driver copies TEXT through an intermediate string. Read UTF-8
-// payloads as bytes, but let SQLite transcode UTF-16 and preserve empty text.
-const inspectionDataSQL = `CASE WHEN length(CAST('x' AS BLOB))=1 AND octet_length(data)>0 THEN CAST(data AS BLOB) ELSE data END`
-
-// Most kinds fit in one page. Avoid preparing the partial-index predicate
-// for those reads, then seek by rowid for subsequent pages of deep history.
-func inspectionPageSQL(cursor int64) string {
-	const page = `,updated_at FROM resources WHERE rowid IN (
-		SELECT rowid FROM resources WHERE kind=? AND rowid>? `
-	const end = ` ORDER BY rowid LIMIT ?
-	) ORDER BY rowid`
-	if cursor == 0 {
-		return "SELECT rowid,id,version,data" + page + end
-	}
-	// Keep this predicate in sync with resources_kind_rowid in schema.sql.
-	return "SELECT rowid,id,version," + inspectionDataSQL + page + `AND kind IN ('projects','execution_plans','ideas','operations','directions','sessions','questions','permissions','verification','reviews','inbox','plan_versions','artifacts','agents','providers','project_status','settings')` + end
-}
-
 func (d SupervisorDispatcher) records(ctx context.Context, request Request) (RecordPage, error) {
 	return d.readRecords(ctx, request, maxInspectionPageBytes)
 }
@@ -78,7 +60,11 @@ func (d SupervisorDispatcher) readRecords(ctx context.Context, request Request, 
 	query := "SELECT rowid,id,version,data,updated_at FROM resources WHERE kind=? AND rowid>? AND (?='' OR CASE WHEN kind='operations' THEN json_extract(data,'$.subject') ELSE json_extract(data,'$.project_id') END=?) ORDER BY rowid LIMIT ?"
 	args := []any{kind, request.EventCursor, request.ProjectID, request.ProjectID, limit + 1}
 	if request.ProjectID == "" {
-		query = inspectionPageSQL(request.EventCursor)
+		// Page the covering (kind, id) index before loading potentially large JSON
+		// bodies. Only the selected rows and the lookahead need their payloads.
+		query = `SELECT rowid,id,version,data,updated_at FROM resources WHERE rowid IN (
+			SELECT rowid FROM resources WHERE kind=? AND rowid>? ORDER BY rowid LIMIT ?
+		) ORDER BY rowid`
 		args = []any{kind, request.EventCursor, limit + 1}
 	}
 	rows, err := d.DB.QueryContext(ctx, query, args...)
@@ -154,8 +140,20 @@ func ExceedsInspectionPage(record model.Record) (bool, error) {
 }
 
 func inspectionRecordSize(record model.Record) (int, error) {
-	encoded, err := json.Marshal(record)
-	return len(encoded) + 1, err
+	// Encode includes a newline, which accounts for the record separator in
+	// the page budget. Counting avoids a separate copy of the encoded JSON.
+	var size inspectionByteCount
+	if err := json.NewEncoder(&size).Encode(record); err != nil {
+		return 1, err
+	}
+	return int(size), nil
+}
+
+type inspectionByteCount int
+
+func (count *inspectionByteCount) Write(data []byte) (int, error) {
+	*count += inspectionByteCount(len(data))
+	return len(data), nil
 }
 
 func (d SupervisorDispatcher) enrichInspectionPage(ctx context.Context, page *RecordPage) error {
