@@ -107,30 +107,22 @@ func (step *taskStep) performReview() (model.Review, string, error) {
 		return model.Review{}, "", err
 	}
 	review.Adherence = &report
-	var previous model.Review
-	_ = json.Unmarshal([]byte(step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))), &previous)
-	review.Findings = append(review.Findings, additionalFileFindings(snapshot.AdditionalFiles, review.AdditionalFiles, previous.Findings)...)
-	review.Findings = MergeFindings(previous.Findings, review.Findings)
-	if err := step.checkReviewRegressions(&review, snapshot.Commit); err != nil {
+	review, err = step.mergePreviousReview(review, snapshot)
+	if err != nil {
 		return review, "", err
 	}
 	return review, snapshot.Commit, nil
 }
+
 func (step *taskStep) reviewSnapshot() (reviewSnapshot, error) {
-	commit, err := github.Run(step.ctx, step.task.Worktree, "git", "rev-parse", "HEAD")
+	commit, err := step.verifiedReviewCommit()
 	if err != nil {
 		return reviewSnapshot{}, err
 	}
-	if step.task.IdeaID != "" {
-		tree, err := submissionGitRun(step.ctx, step.task.Worktree, "rev-parse", "--verify", commit+"^{tree}")
-		if err != nil || tree != step.task.VerifiedQltyTree {
-			return reviewSnapshot{}, errors.Join(errCodingQlty, errors.New("Reviewer source differs from host-verified Qlty tree"), err)
-		}
-		if err := step.validateReviewRunnerReport(commit); err != nil {
-			return reviewSnapshot{}, err
-		}
+	previous, err := step.previousReview()
+	if err != nil {
+		return reviewSnapshot{}, err
 	}
-	previous := step.latestReview(step.ctx, fmt.Sprintf("%s:%d", step.task.ID, step.task.PlanVersion))
 	fullDiff := step.task.Base + "..." + commit
 	additionalFiles, err := step.reviewAdditionalFiles(fullDiff)
 	if err != nil {

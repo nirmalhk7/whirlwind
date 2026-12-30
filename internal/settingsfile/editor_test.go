@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -159,4 +160,65 @@ func stageProviderApprovalFixture(t *testing.T, s *Source, ctx context.Context, 
 		t.Fatalf("precondition changed the staged provider: %+v %v", current, err)
 	}
 	return staged, batch
+}
+
+func TestSaveFileRejectsExternalEditDuringPreparation(t *testing.T) {
+	s := editorSource(t)
+	ctx := context.Background()
+	current, err := s.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.store.Get(ctx, "settings", "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := s.store.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waitCount := s.store.DB.Stats().WaitCount
+	done := make(chan error, 1)
+	committed := make(chan struct{}, 1)
+	go func() {
+		done <- s.SaveFile(ctx, "# Proposed\n"+editorYAML, current.Revision, func(changes []store.Change) error {
+			committed <- struct{}{}
+			return s.store.Write(store.WithoutSettingsSource(ctx), changes, nil)
+		})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for s.store.DB.Stats().WaitCount == waitCount && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if s.store.DB.Stats().WaitCount == waitCount {
+		_ = conn.Close()
+		<-done
+		t.Fatal("save did not reach database preparation")
+	}
+	external := "# External edit\n" + editorYAML
+	if err := os.WriteFile(s.path, []byte(external), 0600); err != nil {
+		_ = conn.Close()
+		<-done
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("save error=%v, want conflict", err)
+	}
+	select {
+	case <-committed:
+		t.Fatal("commit called after external edit")
+	default:
+	}
+	actual, err := os.ReadFile(s.path)
+	if err != nil || string(actual) != external {
+		t.Fatalf("external file changed: %q %v", actual, err)
+	}
+	after, err := s.store.Get(ctx, "settings", "global")
+	if err != nil || after.Version != before.Version || string(after.Data) != string(before.Data) {
+		t.Fatalf("database changed: %+v %v", after, err)
+	}
 }

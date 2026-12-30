@@ -511,7 +511,7 @@ def check_hover_reload(session, settings):
     assert_hover_focus(session, b"Inbox actions")
     settings.unlink()
     wait_for_preference_poll(session)
-    assert_hover_focus(session, b"Inbox actions")
+    assert_hover_focus(session, b"Projects actions")
     settings.write_text(hover_settings(), encoding="utf-8")
     wait_for_preference_poll(session)
     assert_hover_focus(session, b"Projects actions")

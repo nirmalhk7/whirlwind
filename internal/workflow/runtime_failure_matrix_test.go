@@ -31,9 +31,11 @@ type runtimeMatrixAdapter struct {
 	crashes        int
 	lastCrashError string
 	observations   []runtimeMatrixObservation
+	startedAt      []time.Time
 }
 
 func (a *runtimeMatrixAdapter) Run(ctx context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {
+	a.startedAt = append(a.startedAt, time.Now())
 	observation := runtimeMatrixObservation{role: input.Role, model: input.Model, thinking: input.Thinking}
 	if input.Execution != nil {
 		observation.profile = input.Execution.Digest()
@@ -90,13 +92,13 @@ func TestProcessCrashRecoveryMatrixAcrossCanonicalRoles(t *testing.T) {
 	for _, role := range model.AgentRoles() {
 		t.Run(role, func(t *testing.T) {
 			fixture, engine := newRuntimeMatrixFixture(t, role)
-			fixture.interruptFirstAttempt(t, engine)
+			retryValue := fixture.interruptFirstAttempt(t, engine)
 			priorOwner := engine.Owner()
 			restarted := restartRuntimeMatrixSupervisor(t, engine, fixture.adapter)
 			if restarted.Owner() == priorOwner {
 				t.Fatal("recreated supervisor reused the prior runtime owner identity")
 			}
-			fixture.resumeUntilFallback(t, restarted)
+			fixture.resumeUntilFallback(t, restarted, retryValue)
 			fixture.assertAdapterObservations(t)
 			assertRuntimeMatrixAttempts(t, restarted.Store, role, runtimeAttemptExpectations{
 				first: fixture.first, fallback: fixture.fallback, priorOwner: priorOwner, currentOwner: restarted.Owner(),
@@ -143,7 +145,7 @@ func persistRuntimeMatrixCodingBase(t *testing.T, engine *Engine, task model.Exe
 	requireWorkflowSuccess(t, engine.Store.Put(t.Context(), "execution_plans", task.ID, persisted, version))
 }
 
-func (fixture runtimeMatrixFixture) interruptFirstAttempt(t *testing.T, engine *Engine) {
+func (fixture runtimeMatrixFixture) interruptFirstAttempt(t *testing.T, engine *Engine) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	var backoff []time.Duration
@@ -159,7 +161,7 @@ func (fixture runtimeMatrixFixture) interruptFirstAttempt(t *testing.T, engine *
 		state := runtimeMatrixPersistedState(t, engine, fixture.project, fixture.task, fixture.input.Role, fixture.first)
 		t.Fatalf("first child crash did not persist before supervisor interruption: crashes=%d child_error=%q backoff=%v persisted=%s err=%v", adapter.crashes, adapter.lastCrashError, backoff, state, err)
 	}
-	fixture.assertRestartCount(t, engine, 1)
+	return fixture.assertRestartCount(t, engine, 1)
 }
 
 func restartRuntimeMatrixSupervisor(t *testing.T, engine *Engine, adapter *runtimeMatrixAdapter) *Engine {
@@ -175,13 +177,13 @@ func restartRuntimeMatrixSupervisor(t *testing.T, engine *Engine, adapter *runti
 	return restarted
 }
 
-func (fixture *runtimeMatrixFixture) resumeUntilFallback(t *testing.T, restarted *Engine) {
+func (fixture *runtimeMatrixFixture) resumeUntilFallback(t *testing.T, restarted *Engine, retryValue string) {
 	t.Helper()
 	var backoff []time.Duration
 	restarted.retryWait = func(_ context.Context, delay time.Duration) error {
 		backoff = append(backoff, delay)
-		if len(backoff) == 1 {
-			// Let the persisted remainder of the first cooldown elapse before checking admission.
+		if delay <= time.Second {
+			// Let any remaining persisted cooldown elapse before checking admission.
 			time.Sleep(delay)
 		}
 		return nil
@@ -191,22 +193,22 @@ func (fixture *runtimeMatrixFixture) resumeUntilFallback(t *testing.T, restarted
 	task, err := store.Decode[model.ExecutionPlan](taskRecord)
 	requireWorkflowSuccess(t, err)
 	fixture.task = task
+	run := &agentRun{Engine: restarted, ctx: context.Background(), project: fixture.project, task: task, input: provider.Input{Role: fixture.input.Role}}
+	assertRestoredMatrixRetry(t, run, fixture.first, retryValue)
+	retryAt, err := time.Parse(time.RFC3339Nano, retryValue)
+	requireWorkflowSuccess(t, err)
 	output, err := restarted.agent(context.Background(), fixture.project, task, fixture.input)
 	if err != nil || output.SessionID != runtimeMatrixFallbackSession || fixture.adapter.crashes != 4 {
 		state := runtimeMatrixPersistedState(t, restarted, fixture.project, task, fixture.input.Role, fixture.first)
 		t.Fatalf("recreated supervisor did not exhaust initial plus three restarts before fallback: crashes=%d output=%+v err=%v persisted=%s", fixture.adapter.crashes, output, err, state)
 	}
-	if len(backoff) != 3 || backoff[0] <= 0 || backoff[0] > time.Second || backoff[1] != 2*time.Second || backoff[2] != 4*time.Second {
-		t.Fatalf("resumed backoff=%v, want persisted 1s remainder then 2s and 4s steps", backoff)
-	}
+	assertMatrixBackoff(t, backoff, retryAt, fixture.adapter.startedAt[1], false)
 }
 
-func (fixture runtimeMatrixFixture) assertRestartCount(t *testing.T, engine *Engine, want int) {
+func (fixture runtimeMatrixFixture) assertRestartCount(t *testing.T, engine *Engine, want int) string {
 	t.Helper()
 	run := &agentRun{Engine: engine, ctx: context.Background(), project: fixture.project, task: fixture.task, input: provider.Input{Role: fixture.input.Role}}
-	if restarts, _, err := run.persistedRestartState(fixture.first); err != nil || restarts != want {
-		t.Fatalf("persisted restart count=%d, %v; want %d", restarts, err, want)
-	}
+	return persistedMatrixRetryState(t, run, fixture.first, want)
 }
 
 func (fixture runtimeMatrixFixture) assertAdapterObservations(t *testing.T) {
