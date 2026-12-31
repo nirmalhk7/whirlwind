@@ -2,10 +2,7 @@ package workflow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
 
@@ -35,7 +32,7 @@ func (e *Engine) executeUnits(ctx context.Context, p model.Project, t *model.Exe
 	if err := e.checkCodingBundle(ctx, p, *t); err != nil {
 		return err
 	}
-	if err := e.validateIntegratedUnitCheckpoints(ctx, p, *t); err != nil {
+	if err := e.validateIntegratedUnitCheckpoints(ctx, p, *t, false); err != nil {
 		return err
 	}
 	completed := e.restoreUnits(ctx, t)
@@ -59,56 +56,6 @@ func (e *Engine) executeUnits(ctx context.Context, p model.Project, t *model.Exe
 		}
 	}
 	return e.finishCode(ctx, p, t)
-}
-func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model.ExecutionPlan) error {
-	if t.Worktree == "" {
-		e.restoreWorkspace(ctx, t)
-	}
-	if t.Worktree == "" {
-		base, err := e.base(ctx, p)
-		if err != nil {
-			return err
-		}
-		t.Base = base
-		t.Branch = fmt.Sprintf("codex/whirlwind-%s-v%d", t.ID, t.PlanVersion)
-		t.SharedWorktree = true
-		t.Worktree = filepath.Join(e.projectWorktreeRoot(p), safe(t.ID), fmt.Sprintf("v%d", t.PlanVersion), "shared")
-		if err = e.worktree(ctx, p.Path, t.Worktree, t.Branch, base); err != nil {
-			return err
-		}
-		t.Worktree, err = canonicalPath(t.Worktree)
-		if err != nil {
-			return fmt.Errorf("resolve shared worktree path: %w", err)
-		}
-	}
-	key := fmt.Sprintf("%s:%d", t.ID, t.PlanVersion)
-	record, lookupErr := e.Store.Get(ctx, "workspaces", key)
-	if record.Version == 0 {
-		if errors.Is(lookupErr, store.ErrNotFound) {
-			e.freezeCandidatePilot(ctx, p, *t)
-		}
-		return e.Store.Put(ctx, "workspaces", key, workspaceRecord{t.Base, t.Branch, t.Worktree, t.SharedWorktree}, 0)
-	}
-	return nil
-}
-
-type workspaceRecord struct {
-	Base, Branch, Path string
-	Shared             bool
-}
-
-func (e *Engine) restoreWorkspace(ctx context.Context, t *model.ExecutionPlan) {
-	record, err := e.Store.Get(ctx, "workspaces", fmt.Sprintf("%s:%d", t.ID, t.PlanVersion))
-	if err != nil {
-		return
-	}
-	var saved workspaceRecord
-	if json.Unmarshal(record.Data, &saved) == nil {
-		t.Base = saved.Base
-		t.Branch = saved.Branch
-		t.Worktree = saved.Path
-		t.SharedWorktree = saved.Shared
-	}
 }
 func (e *Engine) restoreUnits(ctx context.Context, t *model.ExecutionPlan) map[string]bool {
 	for n := range t.Plan.Units {
@@ -148,8 +95,10 @@ func dependenciesComplete(dependencies []string, completed map[string]bool) bool
 	return true
 }
 func (e *Engine) runUnits(ctx context.Context, p model.Project, t *model.ExecutionPlan, ready []int) error {
-	snapshot := *t
-	snapshot.Plan = nil
+	snapshot, err := e.approvedUnitWorkerSnapshot(ctx, *t)
+	if err != nil {
+		return err
+	}
 	var units errgroup.Group
 	for _, n := range ready {
 		plan := jsonText(planForUnit(*t.Plan, n))

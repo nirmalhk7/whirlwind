@@ -25,3 +25,4 @@ jobs:
           python-version: '3.12'
       - run: make tools
       - run: make fmt-check architecture-check vet build
+      - run: python3 .github/scripts/patch-contract-model.py

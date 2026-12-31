@@ -28,7 +28,8 @@ func (e *Engine) integrateUnits(ctx context.Context, p model.Project, t *model.E
 		if unit.AttemptID != "" {
 			t.ImplementationAttempts = append(t.ImplementationAttempts, unit.AttemptID)
 		}
-		if !skipped {
+		// Contract verification needs durable attribution even for an empty unit.
+		if !skipped || t.Plan.PatchContract != nil {
 			key := unitKey(t.ID, t.PlanVersion, unit.ID)
 			record, _ := e.Store.Get(ctx, "units", key)
 			if err = e.Store.Put(ctx, "units", key, *unit, record.Version); err != nil {
