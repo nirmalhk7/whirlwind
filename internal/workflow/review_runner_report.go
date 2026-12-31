@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
@@ -77,11 +76,11 @@ func (step *taskStep) validateRunnerHandoff(saved savedReviewRunnerReport, id, c
 }
 
 func (step *taskStep) approvedRunnerChecks(m verification.JobManifest) ([]model.Check, error) {
-	files, patch, err := checkedDiff(step.ctx, step.project.Policy, &step.task)
+	files, patch, err := step.runnerCandidateDiff(m)
 	if err != nil {
 		return nil, fmt.Errorf("runner report scope: %w", err)
 	}
-	_, checks := verification.Select(step.project.Policy, strings.Fields(files), patch)
+	_, checks := verification.Select(step.project.Policy, files, patch)
 	if len(m.Commands) != len(checks) {
 		return nil, errors.New("runner report omits configured commands")
 	}

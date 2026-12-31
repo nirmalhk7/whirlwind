@@ -41,7 +41,7 @@ func (s *Store) ProjectRoleMemory(ctx context.Context, project, role string) (Pr
 
 func (s *Store) SaveProjectRoleMemory(ctx context.Context, project, role string, memory ProjectRoleMemory, preconditions ...Change) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
-		if err := assertMemoryPreconditions(ctx, tx, preconditions); err != nil {
+		if err := assertVersionPreconditions(ctx, tx, preconditions); err != nil {
 			return err
 		}
 		if err := writeProjectRoleMemory(ctx, tx, project, role, memory); err != nil {
@@ -55,7 +55,7 @@ func (s *Store) SaveProjectRoleMemory(ctx context.Context, project, role string,
 // reviews stay intact, but no longer seed a later Coder attempt.
 func (s *Store) ClearProjectRoleMemory(ctx context.Context, project, role string, version int, preconditions ...Change) error {
 	return s.Transaction(ctx, func(tx *sql.Tx) error {
-		if err := assertMemoryPreconditions(ctx, tx, preconditions); err != nil {
+		if err := assertVersionPreconditions(ctx, tx, preconditions); err != nil {
 			return err
 		}
 		if version != 0 {
@@ -90,18 +90,6 @@ func writeProjectRoleMemoryCandidates(ctx context.Context, tx *sql.Tx, project, 
 	_, err = tx.ExecContext(ctx, `INSERT INTO project_role_memory_candidates VALUES(?,?,?)
 		ON CONFLICT(project_id,role) DO UPDATE SET candidates=excluded.candidates`, project, role, string(raw))
 	return err
-}
-
-func assertMemoryPreconditions(ctx context.Context, tx *sql.Tx, preconditions []Change) error {
-	for _, check := range preconditions {
-		if !check.isVersionPrecondition() {
-			return ErrConflict
-		}
-		if err := assertResourceVersionTx(ctx, tx, check.Kind, check.ID, check.Expected); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func writeProjectRoleMemory(ctx context.Context, tx *sql.Tx, project, role string, memory ProjectRoleMemory) error {

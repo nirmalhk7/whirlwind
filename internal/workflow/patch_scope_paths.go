@@ -14,8 +14,9 @@ import (
 )
 
 type scopePath struct {
-	name    string
-	regular bool
+	name             string
+	regular          bool
+	oldMode, newMode string
 }
 
 func changedScopePaths(ctx context.Context, repo string, receipt model.LocalFinalization) ([]scopePath, error) {
@@ -43,7 +44,7 @@ func parseScopePaths(raw []byte) ([]scopePath, error) {
 			return nil, errors.New("patch scope path limit exceeded")
 		}
 		oldMode, newMode := fields[0][1:], fields[1]
-		paths = append(paths, scopePath{string(name), scopeRegularMode(oldMode) && scopeRegularMode(newMode)})
+		paths = append(paths, scopePath{name: string(name), regular: scopeRegularMode(oldMode) && scopeRegularMode(newMode), oldMode: oldMode, newMode: newMode})
 		raw = tail
 	}
 	slices.SortFunc(paths, func(a, b scopePath) int { return strings.Compare(a.name, b.name) })
