@@ -3,6 +3,7 @@ package workflow
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -19,11 +20,13 @@ import (
 	"whirlwind/internal/policy"
 	"whirlwind/internal/process"
 	"whirlwind/internal/provider"
+	"whirlwind/internal/store"
 	"whirlwind/internal/verification"
 )
 
 const (
 	autofixResultFixturePath = "result.txt"
+	autofixFixtureCommand    = "printf 'corrected result\\n' > result.txt"
 )
 
 func approvedAutofixEvidenceFixture(t *testing.T) (*Engine, model.ExecutionPlan, model.Project, *verificationRun, verification.Report, []byte) {
@@ -35,7 +38,7 @@ func approvedAutofixEvidenceFixture(t *testing.T) (*Engine, model.ExecutionPlan,
 	raw, _ := json.Marshal(project.Policy)
 	var values map[string]any
 	requireWorkflowSuccess(t, json.Unmarshal(raw, &values))
-	values["checks"] = append(values["checks"].([]any), map[string]any{"name": "fix", "mode": "autofix", "command": []string{"/bin/sh", "-c", "printf 'corrected result\\n' > result.txt"}, "timeout_seconds": 5})
+	values["checks"] = append(values["checks"].([]any), map[string]any{"name": "fix", "mode": "autofix", "command": []string{"/bin/sh", "-c", autofixFixtureCommand}, "timeout_seconds": 5})
 	data, err := yaml.Marshal(values)
 	requireWorkflowSuccess(t, err)
 	requireWorkflowSuccess(t, os.WriteFile(filepath.Join(project.Path, ".whirlwind.yaml"), data, 0600))
@@ -94,6 +97,64 @@ func approvedAutofixEvidenceFixture(t *testing.T) (*Engine, model.ExecutionPlan,
 		t.Fatalf("Coding patch artifact unavailable: %q %v", patch, err)
 	}
 	return e, plan, project, run, report, patch
+}
+
+func TestPatchContractFailedAutofixRefreshesCandidateHandoff(t *testing.T) {
+	ctx := t.Context()
+	f := newFlightDemo(t)
+	db := f.open()
+	check := model.Check{Name: "fix", Mode: "autofix", Command: []string{"/bin/sh", "-c", autofixFixtureCommand}}
+	project := model.Project{ID: f.plan.ProjectID, Path: f.repo, PolicyHash: f.provenance.PolicyHash,
+		Policy: model.Policy{AllowedPaths: []string{"**"}, Checks: []model.Check{check}}}
+	f.spec.PatchContract = &model.PatchContract{Checks: []model.PatchRequirementCheck{{Requirement: "REQ-READY", Check: check.Name}}}
+	f.spec.Approval.PatchBase = f.base
+	f.spec.Where = []string{flightDemoPath}
+	f.spec.Units = []model.Unit{{ID: "main", AllowedPaths: f.spec.Where}}
+	f.plan.Plan = &f.spec
+	f.plan.PlanDocument.PolicyHash = project.PolicyHash
+	f.plan.PlanDocument.Hash = f.plan.PlanDocument.ApprovedHash
+	f.plan.Handoff.FailingTests = []string{"stale result"}
+	f.plan.Handoff.AutofixProposals = []model.AutofixHandoff{{ArtifactID: "old-patch", VerificationID: "old-run", CandidateCommit: f.base}}
+
+	e := &Engine{Store: db}
+	run, err := e.startVerificationAt(ctx, project, &f.plan, f.head)
+	requireWorkflowSuccess(t, err)
+	_, _, err = run.inspectPatchContract(project)
+	requireWorkflowSuccess(t, err)
+	owner := store.ArtifactOwner{Kind: "verification", ID: run.id}
+	patch := []byte("fictional proposal")
+	artifact, err := db.CaptureResource(ctx, owner, "autofix_patch:fix", "application/octet-stream", patch, store.CaptureOptions{Limit: store.PatchPayloadLimit})
+	requireWorkflowSuccess(t, err)
+	sha := fmt.Sprintf("%x", sha256.Sum256(patch))
+	zero := 0
+	const diagnostic = "source autofix proposal requires a new code version and full mandatory rerun"
+	report := verification.Report{Results: []verification.Result{{
+		Name: check.Name, Command: check.Command, ExitCode: &zero, Error: diagnostic, AutofixArtifact: artifact.ID,
+		Autofix: &verification.AutofixProposal{CandidateCommit: f.head, CandidateTree: run.patchReceipt.Tree, SHA256: sha},
+	}}}
+	run.value["patch_contract_receipt"] = run.patchReceipt
+	contractErr := run.contractCheckError(report, nil)
+	assertPatchError(t, contractErr, "needs one fresh passing result")
+	failure := run.finish(report, report, contractErr)
+	assertPatchError(t, failure, "needs one fresh passing result")
+
+	record, err := db.Get(ctx, "verification", run.id)
+	requireWorkflowSuccess(t, err)
+	saved, err := store.Decode[storedVerificationEvidence](record)
+	requireWorkflowSuccess(t, err)
+	if saved.Stage != "failed" || saved.Report.Passed || saved.PatchReceipt != nil || saved.Provenance.Head != f.head {
+		t.Fatalf("failed check recorded accepted or mismatched verification evidence: %+v", saved)
+	}
+	handoff := f.plan.Handoff
+	if len(handoff.FailingTests) != 1 || !strings.Contains(handoff.FailingTests[0], diagnostic) {
+		t.Fatalf("Coding saw stale or missing failure details: %v", handoff.FailingTests)
+	}
+	want := model.AutofixHandoff{ArtifactID: artifact.ID, VerificationID: run.id, CheckID: check.Name,
+		CandidateCommit: f.head, CandidateTree: run.patchReceipt.Tree, SHA256: sha, PlanVersion: f.plan.PlanVersion}
+	if len(handoff.AutofixProposals) != 1 || handoff.AutofixProposals[0] != want {
+		t.Fatalf("Coding lacks the current candidate proposal: %+v", handoff.AutofixProposals)
+	}
+	assertPatchError(t, failure, diagnostic)
 }
 
 func TestParityHumanAutofixModeReachesRunnerAndCodingFeedback(t *testing.T) {

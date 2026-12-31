@@ -24,6 +24,10 @@ func (run *verificationRun) candidateDiff(project model.Project) (string, string
 	return run.inspectPatchContract(project)
 }
 
+type patchContractCheckFailure struct{ error }
+
+func (failure patchContractCheckFailure) Unwrap() error { return failure.error }
+
 func (run *verificationRun) contractCheckError(report verification.Report, prior error) error {
 	if prior != nil || run.task.Plan == nil || run.task.Plan.PatchContract == nil {
 		return prior
@@ -31,7 +35,22 @@ func (run *verificationRun) contractCheckError(report verification.Report, prior
 	if run.patchReceipt == nil {
 		return errors.New("successful verification requires a patch contract receipt")
 	}
-	return requirePatchChecks(run.task.Plan.PatchContract, run.patchPolicy, report.Results)
+	if err := requirePatchChecks(run.task.Plan.PatchContract, run.patchPolicy, report.Results); err != nil {
+		return patchContractCheckFailure{err}
+	}
+	return nil
+}
+
+func (run *verificationRun) finishHandoff(report verification.Report, observeErr error, sameCandidate bool) error {
+	if observeErr == nil {
+		return run.handoff(report)
+	}
+	var boundFailure patchContractCheckFailure
+	// A rejected check can still provide Coding feedback for the verified candidate.
+	if sameCandidate && errors.As(observeErr, &boundFailure) {
+		return errors.Join(observeErr, run.handoff(report))
+	}
+	return observeErr
 }
 
 func (e *Engine) verifyStoredEvidence(ctx context.Context, task model.ExecutionPlan, project model.Project, evidence storedVerificationEvidence) error {

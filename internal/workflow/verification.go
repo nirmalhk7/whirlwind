@@ -133,7 +133,8 @@ func (run *verificationRun) finish(stored, report verification.Report, observeEr
 		run.value["error"] = observeErr.Error()
 	}
 	after, headErr := github.Run(run.ctx, run.task.Worktree, "git", "rev-parse", "HEAD")
-	if headErr != nil || after != run.head {
+	sameCandidate := headErr == nil && after == run.head
+	if !sameCandidate {
 		stored.Passed = false
 		report.Passed = false
 		run.value["report"] = stored
@@ -151,10 +152,7 @@ func (run *verificationRun) finish(stored, report verification.Report, observeEr
 	if err := run.save(); err != nil {
 		return err
 	}
-	if observeErr != nil {
-		return observeErr
-	}
-	return run.handoff(report)
+	return run.finishHandoff(report, observeErr, sameCandidate)
 }
 
 func (run *verificationRun) handoff(report verification.Report) error {
