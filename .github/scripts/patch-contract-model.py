@@ -26,7 +26,8 @@ class State:
     owner: bool = True
     intent: tuple = ()
     ref: tuple = ()
-    receipt: bool = False
+    ref_generation: int | None = None
+    receipt: tuple = ()
 
     @property
     def key(self):
@@ -39,6 +40,10 @@ class State:
     @property
     def candidate(self):
         return self.editing and self.units == 2
+
+    @property
+    def pending_publication(self):
+        return self.review and bool(self.intent) and not self.ref
 
 
 @dataclass(frozen=True)
@@ -75,13 +80,13 @@ PROGRESS = (
     Rule("save intent", lambda s: s.candidate and s.review, lambda s: replace(s, intent=s.key)),
     Rule(
         "create ref",
-        lambda s: all((s.owner, s.review, s.intent, not s.ref)),
-        lambda s: replace(s, ref=s.intent),
+        lambda s: s.owner and s.pending_publication,
+        lambda s: replace(s, ref=s.intent, ref_generation=s.generation),
     ),
     Rule(
         "save receipt",
         lambda s: all((s.owner, s.ref, s.ref == s.intent)),
-        lambda s: replace(s, receipt=True),
+        lambda s: replace(s, receipt=s.ref),
     ),
 )
 
@@ -116,8 +121,33 @@ BROKEN = (
     ),
     Rule(
         "create substituted ref",
-        lambda s: all((s.owner, s.review, s.intent, not s.ref)),
-        lambda s: replace(s, ref=(s.version, 1 - s.head)),
+        lambda s: s.owner and s.pending_publication,
+        lambda s: replace(s, ref=(s.version, 1 - s.head), ref_generation=s.generation),
+    ),
+    Rule(
+        "publish after ownership loss",
+        lambda s: not s.owner and s.pending_publication,
+        lambda s: replace(s, ref=s.intent, ref_generation=0),
+    ),
+    Rule(
+        "publish from stale generation after replacement",
+        lambda s: s.owner and s.generation == 1 and s.pending_publication,
+        lambda s: replace(s, ref=s.intent, ref_generation=0),
+    ),
+    Rule(
+        "record receipt before publication",
+        lambda s: s.owner and bool(s.intent) and not s.ref,
+        lambda s: replace(s, receipt=s.intent),
+    ),
+    Rule(
+        "record receipt for another candidate",
+        lambda s: s.owner and bool(s.ref),
+        lambda s: replace(s, receipt=(s.version, 1 - s.head)),
+    ),
+    Rule(
+        "record receipt after ownership loss",
+        lambda s: not s.owner and bool(s.ref),
+        lambda s: replace(s, receipt=s.ref),
     ),
     Rule(
         "accept missing check",
@@ -146,9 +176,27 @@ def safe(before, after):
             after.checks == 3,
         )
     )
+    if not delivery_transition_safe(before, after):
+        return False
     changed = before.version == after.version and before.head != after.head
     retained_evidence = any((after.checks, after.scope, after.review))
     return all((after.units == after.attributed, publication, not (changed and retained_evidence)))
+
+
+def delivery_transition_safe(before, after):
+    if not publication_owner_matches(before, after):
+        return False
+    if not after.receipt:
+        return True
+    return before.owner and after.receipt == before.ref == after.ref == after.intent
+
+
+def publication_owner_matches(before, after):
+    if before.ref:
+        return before.ref == after.ref and before.ref_generation == after.ref_generation
+    if not after.ref:
+        return after.ref_generation is None
+    return before.owner and after.ref_generation == before.generation
 
 
 def explore(rules):

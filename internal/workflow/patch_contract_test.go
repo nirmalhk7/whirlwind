@@ -1,8 +1,10 @@
 package workflow
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +76,40 @@ func TestPatchContractCommittedInventory(t *testing.T) {
 	f.git("commit", "-qm", "Remove symlink and executable")
 	_, err = inspectContractDelta(t.Context(), f.repo, head, f.git("rev-parse", "HEAD"), p, nil, []string{"**"})
 	assertPatchError(t, err, "160000")
+}
+
+func TestPatchContractInventoryLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		entries   int
+		pathBytes int
+		wantError string
+	}{
+		{"entry limit", 512, 64, ""},
+		{"over entry limit", 513, 64, "patch scope path limit exceeded"},
+		{"byte limit", 512, 128, ""},
+		{"over byte limit", 512, 129, "patch scope path limit exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var inventory bytes.Buffer
+			for i := range tc.entries {
+				fmt.Fprintf(&inventory, ":100644 100644 abcdef0 abcdef1 M\x00%s/%04d\x00", strings.Repeat("x", tc.pathBytes-5), i)
+			}
+			files, err := parseScopePaths(inventory.Bytes())
+			assertPatchError(t, err, tc.wantError)
+			if tc.wantError == "" && len(files) != tc.entries {
+				t.Fatalf("parsed %d paths, want %d", len(files), tc.entries)
+			}
+		})
+	}
+	var output flightGitOutput
+	written, err := output.Write(make([]byte, 8<<20))
+	requireWorkflowSuccess(t, err)
+	if written != 8<<20 {
+		t.Fatalf("retained %d bytes at Git output limit", written)
+	}
+	_, err = output.Write([]byte("x"))
+	assertPatchError(t, err, "Git output exceeds the inspection limit")
 }
 
 func TestPatchContractVerificationJournalReplay(t *testing.T) {
