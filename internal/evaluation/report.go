@@ -257,7 +257,9 @@ func Compare(baseline, candidate Report) Comparison {
 
 func usableComparisonMetering(report Report) bool {
 	return report.UnknownTokenAttempts == 0 && report.ReportedTokens > 0 &&
-		!slices.ContainsFunc(report.Results, func(result TaskResult) bool { return result.Usage.ActiveAttempts != 0 })
+		!slices.ContainsFunc(report.Results, func(result TaskResult) bool {
+			return result.Usage.ActiveAttempts != 0 || result.Usage.ActiveVerificationRuns != 0
+		})
 }
 
 func deliveryYield(report Report) DeliveryYield {

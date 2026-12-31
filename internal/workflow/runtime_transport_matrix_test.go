@@ -142,7 +142,7 @@ func runTransportDisconnectRecovery(t *testing.T, role string, expireBackoff boo
 	}
 
 	firstRun := &agentRun{Engine: engine, ctx: context.Background(), project: project, task: task, input: provider.Input{Role: role}}
-	retryValue := transportMatrixRetryState(t, firstRun, firstChoice, 1)
+	retryValue := persistedMatrixRetryState(t, firstRun, firstChoice, 1)
 	retryAt, err := time.Parse(time.RFC3339Nano, retryValue)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func runTransportDisconnectRecovery(t *testing.T, role string, expireBackoff boo
 		t.Fatal(err)
 	}
 	restoredRun := &agentRun{Engine: restarted, ctx: context.Background(), project: project, task: currentTask, input: provider.Input{Role: role}}
-	assertRestoredTransportRetry(t, restoredRun, firstChoice, retryValue)
+	assertRestoredMatrixRetry(t, restoredRun, firstChoice, retryValue)
 	if expireBackoff {
 		// The fixture provider has no shared quota pool. Its cooldown is saved
 		// separately from the recovery episode and can expire slightly later.
@@ -195,12 +195,12 @@ func runTransportDisconnectRecovery(t *testing.T, role string, expireBackoff boo
 		state := runtimeMatrixPersistedState(t, restarted, project, currentTask, role, firstChoice)
 		t.Fatalf("recreated supervisor did not exhaust initial plus three transport restarts before fallback: disconnects=%d fallbacks=%d output=%+v err=%v persisted=%s", adapter.disconnects, adapter.fallbacks, output, err, state)
 	}
-	assertTransportMatrixBackoff(t, resumedBackoff, retryAt, adapter.startedAt[1], expireBackoff)
+	assertMatrixBackoff(t, resumedBackoff, retryAt, adapter.startedAt[1], expireBackoff)
 	assertTransportMatrixChoices(t, adapter, role, firstChoice, fallbackChoice)
 	assertRuntimeMatrixAttempts(t, reopened, role, runtimeAttemptExpectations{
 		first: firstChoice, fallback: fallbackChoice, priorOwner: priorOwner, currentOwner: restarted.Owner(),
 	})
-	_ = transportMatrixRetryState(t, &agentRun{Engine: restarted, ctx: context.Background(), project: project, task: currentTask, input: provider.Input{Role: role}}, firstChoice, 4)
+	_ = persistedMatrixRetryState(t, &agentRun{Engine: restarted, ctx: context.Background(), project: project, task: currentTask, input: provider.Input{Role: role}}, firstChoice, 4)
 }
 
 func reopenTransportMatrixEngine(t *testing.T, engine *Engine) *Engine {
@@ -222,15 +222,15 @@ func reopenTransportMatrixEngine(t *testing.T, engine *Engine) *Engine {
 	return restarted
 }
 
-func assertRestoredTransportRetry(t *testing.T, run *agentRun, choice model.AgentChoice, wantRetry string) {
+func assertRestoredMatrixRetry(t *testing.T, run *agentRun, choice model.AgentChoice, wantRetry string) {
 	t.Helper()
-	retry := transportMatrixRetryState(t, run, choice, 1)
+	retry := persistedMatrixRetryState(t, run, choice, 1)
 	if retry != wantRetry {
 		t.Fatalf("reopen changed persisted retry deadline: got=%q want=%q", retry, wantRetry)
 	}
 }
 
-func transportMatrixRetryState(t *testing.T, run *agentRun, choice model.AgentChoice, want int) string {
+func persistedMatrixRetryState(t *testing.T, run *agentRun, choice model.AgentChoice, want int) string {
 	t.Helper()
 	count, retry, err := run.persistedRestartState(choice)
 	if err != nil || count != want {
@@ -245,7 +245,7 @@ func waitForTransportDeadline(deadline time.Time) {
 	}
 }
 
-func assertTransportMatrixBackoff(t *testing.T, waits []time.Duration, retryAt, firstRestart time.Time, expired bool) {
+func assertMatrixBackoff(t *testing.T, waits []time.Duration, retryAt, firstRestart time.Time, expired bool) {
 	t.Helper()
 	if firstRestart.Before(retryAt) {
 		t.Fatalf("restart launched at %s before persisted deadline %s", firstRestart, retryAt)

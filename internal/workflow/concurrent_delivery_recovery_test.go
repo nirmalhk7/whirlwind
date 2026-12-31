@@ -132,7 +132,8 @@ func repairConcurrentCandidate(t *testing.T, ctx context.Context, engine *Engine
 	step := taskStep{Engine: engine, ctx: ctx, project: project, task: plan}
 	repairScope, err := step.repairProject()
 	requireWorkflowSuccess(t, err)
-	priorReview := engine.latestReview(ctx, fmt.Sprintf("%s:%d", plan.ID, plan.PlanVersion))
+	priorReview, err := engine.latestReview(ctx, fmt.Sprintf("%s:%d", plan.ID, plan.PlanVersion))
+	requireWorkflowSuccess(t, err)
 	out, err := engine.agent(ctx, repairScope, plan, provider.Input{Role: "code", CWD: plan.Worktree, Prompt: priorReview})
 	requireWorkflowSuccess(t, err)
 	requireWorkflowSuccess(t, engine.commit(ctx, repairScope, plan.Worktree, "Address review findings"))
