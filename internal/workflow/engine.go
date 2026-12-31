@@ -30,6 +30,10 @@ func (e *Engine) Owner() string { return e.owner }
 func (e *Engine) Run(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	e.run(ctx, ticker.C)
+}
+
+func (e *Engine) run(ctx context.Context, ticks <-chan time.Time) {
 	lastSettingsError := ""
 	nextReconcile := time.Now().Add(5 * time.Minute)
 	settings, settingsErr := e.dispatchSettings(ctx)
@@ -48,7 +52,7 @@ func (e *Engine) Run(ctx context.Context) {
 			e.closing = false
 			e.mu.Unlock()
 			return
-		case <-ticker.C:
+		case <-ticks:
 			lastSettingsError, nextReconcile = e.runCycle(ctx, lastSettingsError, nextReconcile)
 		case <-e.wake:
 			lastSettingsError, nextReconcile = e.runCycle(ctx, lastSettingsError, nextReconcile)
