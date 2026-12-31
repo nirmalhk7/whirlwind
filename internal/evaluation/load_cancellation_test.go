@@ -3,43 +3,20 @@ package evaluation
 import (
 	"context"
 	"errors"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"whirlwind/internal/model"
 	"whirlwind/internal/store"
 )
 
-type cancelAtErrContext struct {
-	context.Context
-	cancelAt int64
-	calls    atomic.Int64
-	done     chan struct{}
-	once     sync.Once
-}
-
-func newCancelAtErrContext(cancelAt int64) *cancelAtErrContext {
-	return &cancelAtErrContext{Context: context.Background(), cancelAt: cancelAt, done: make(chan struct{})}
-}
-
-func (c *cancelAtErrContext) Done() <-chan struct{} { return c.done }
-
-func (c *cancelAtErrContext) Err() error {
-	if c.calls.Add(1) >= c.cancelAt {
-		c.once.Do(func() { close(c.done) })
-		return context.Canceled
-	}
-	return nil
-}
-
-func TestLoadPropagatesCancellationAfterGroupedUsageRead(t *testing.T) {
+func TestReportPropagatesCancellationAfterGroupedUsageRead(t *testing.T) {
 	db, err := store.Open(store.StateDatabasePath(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, id := range []string{"task-a", "task-b"} {
+	ids := []string{"task-a", "task-b"}
+	for _, id := range ids {
 		provenance := model.Provenance{Task: id, PlanVersion: 1, Head: "head", Base: "base", PolicyHash: "policy", VerificationID: "verification-" + id}
 		task := model.ExecutionPlan{
 			ID: id, PlanVersion: 1, Stage: "complete", ChecksPassed: true, Score: 9,
@@ -59,14 +36,11 @@ func TestLoadPropagatesCancellationAfterGroupedUsageRead(t *testing.T) {
 		if err := db.Put(t.Context(), "reviews", task.ReviewID, review, 0); err != nil {
 			t.Fatal(err)
 		}
-		if !verified(t.Context(), db, task) {
-			t.Fatalf("fixture task %q is not verification-eligible", id)
-		}
 	}
 
-	// Count context checks through the same durable reads that precede verification.
-	probe := newCancelAtErrContext(int64(^uint64(0) >> 1))
-	records, err := loadEvaluationRecords(probe, db)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	records, err := loadEvaluationRecords(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,21 +52,18 @@ func TestLoadPropagatesCancellationAfterGroupedUsageRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := make([]string, 0, len(tasks)+len(data.attempts))
-	for id := range known {
-		ids = append(ids, id)
-	}
-	for id := range data.attempts {
-		if !known[id] {
-			ids = append(ids, id)
-		}
-	}
-	if _, err := db.TaskUsageReports(probe, ids); err != nil {
+	usage, err := db.TaskUsageReports(ctx, ids)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	ctx := newCancelAtErrContext(probe.calls.Load() + 1)
-	if _, err := Load(ctx, db); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Load error = %v, want context.Canceled after the grouped usage read", err)
+	loaded := loadedEvaluation{tasks: tasks, known: known, data: data, usage: usage}
+	report, err := reportFromUsage(ctx, db, loaded)
+	if err != nil || report.VerifiedTasks != len(ids) {
+		t.Fatalf("fixture verified tasks = %d, error = %v", report.VerifiedTasks, err)
+	}
+	cancel()
+	report, err = reportFromUsage(ctx, db, loaded)
+	if !errors.Is(err, context.Canceled) || len(report.Results) != 0 {
+		t.Fatalf("canceled report has %d results and error %v, want no results and context.Canceled", len(report.Results), err)
 	}
 }
