@@ -152,16 +152,18 @@ func TestComparisonMeasuresVerifiedYieldIncludingFailedAndBackgroundUsage(t *tes
 func TestComparisonOmitsVerifiedYieldWithoutUsableMetering(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit func(*Report)
+		edit func(*Report, *Report)
 	}{
-		{"unmatched", func(r *Report) { r.Results[0].Inputs.ModelConfig = "other" }},
-		{"unknown", func(r *Report) { r.UnknownTokenAttempts = 1 }},
-		{"zero", func(r *Report) { r.ReportedTokens = 0 }},
-		{"in flight", func(r *Report) { r.Results[0].Usage.ActiveAttempts = 1 }},
+		{"unmatched", func(_ *Report, candidate *Report) { candidate.Results[0].Inputs.ModelConfig = "other" }},
+		{"unknown", func(_ *Report, candidate *Report) { candidate.UnknownTokenAttempts = 1 }},
+		{"zero", func(_ *Report, candidate *Report) { candidate.ReportedTokens = 0 }},
+		{"in flight", func(_ *Report, candidate *Report) { candidate.Results[0].Usage.ActiveAttempts = 1 }},
+		{"baseline verification in flight", func(baseline, _ *Report) { baseline.Results[0].Usage.ActiveVerificationRuns = 1 }},
+		{"candidate verification in flight", func(_, candidate *Report) { candidate.Results[0].Usage.ActiveVerificationRuns = 1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			baseline, candidate := comparisonFixture(false), comparisonFixture(true)
-			tc.edit(&candidate)
+			tc.edit(&baseline, &candidate)
 			got := Compare(baseline, candidate)
 			if got.Eligible || got.Efficiency != nil {
 				t.Fatalf("unusable metering supports claim: %+v", got)
