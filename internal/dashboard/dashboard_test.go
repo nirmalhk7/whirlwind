@@ -453,6 +453,8 @@ func TestCriticalFinalizationNavigatesEveryDiffPageBeforeApproval(t *testing.T) 
 		"execution_plans": {record(dashboardPlanOne, plan)},
 	})
 	d.selectPlan(0, "", "", 0)
+	// The operator brought this plan into focus through the task chooser.
+	d.taskView = true
 	d.SetFocus(d.inbox)
 	done := make(chan error, 1)
 	go func() { done <- d.Run() }()

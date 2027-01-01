@@ -9,8 +9,9 @@ import (
 )
 
 type LocalDeliveryOwner struct {
-	Owner      string
-	Generation int
+	Owner         string
+	Generation    int
+	Preconditions []Change
 }
 
 // CommitLocalDelivery holds a SQLite writer lock across the bounded local ref
@@ -33,6 +34,9 @@ func (s *Store) CommitLocalDelivery(ctx context.Context, planRecord, attemptReco
 		deadline, deadlineErr := time.Parse(time.RFC3339Nano, attempt.DeadlineAt)
 		if version != attemptRecord.Version || attempt.Owner != ownership.Owner || attempt.ExecutionGeneration != ownership.Generation || attempt.Finished || attempt.Status != "running" || parseErr != nil || !expires.After(time.Now()) || deadlineErr != nil || !deadline.After(time.Now()) || attempt.Task != receipt.PlanID || attempt.ProjectID != receipt.ProjectID || attempt.PlanVersion != receipt.PlanVersion || attempt.Role != "finalizer" || attempt.Purpose != "local_finalization" {
 			return ErrConflict
+		}
+		if err := assertVersionPreconditions(ctx, tx, ownership.Preconditions); err != nil {
+			return err
 		}
 		if err := publish(); err != nil {
 			return err

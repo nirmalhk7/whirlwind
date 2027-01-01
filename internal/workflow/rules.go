@@ -42,8 +42,12 @@ func MergeFindings(previous, current []model.Finding) []model.Finding {
 		}
 	}
 	for _, f := range current {
-		if _, ok := byID[f.ID]; !ok {
+		prior, exists := byID[f.ID]
+		if !exists {
 			order = append(order, f.ID)
+		}
+		if prior.Blocking && !prior.Resolved && !f.Blocking && !f.Resolved {
+			continue
 		}
 		byID[f.ID] = f
 	}

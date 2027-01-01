@@ -78,6 +78,10 @@ function mockSupervisor(scenario) {
           if (scenario === "missing newline") {
             socket.push(reply.subarray(split, -1));
             socket.emit("timeout");
+          } else if (scenario === "partial reply then EOF") {
+            socket.push(null);
+          } else if (scenario === "partial reply then close") {
+            socket.destroy();
           } else if (scenario === "trailing bytes") {
             socket.push(Buffer.concat([reply.subarray(split), Buffer.from([0xc3])]));
           } else {
@@ -134,6 +138,15 @@ test("memory list rejects a multibyte supervisor reply one byte over 1 MiB", asy
 test("memory list waits for the supervisor reply newline", async () => {
   await assert.rejects(memoryList("missing newline"), { code: 1, stderr: /response timed out/ });
 });
+
+for (const scenario of ["partial reply then EOF", "partial reply then close"]) {
+  test(`memory list fails when the supervisor sends a ${scenario}`, async () => {
+    await assert.rejects(memoryList(scenario), {
+      code: 1,
+      stderr: /Supervisor socket closed before a complete response/,
+    });
+  });
+}
 
 test("memory list rejects trailing non-JSON bytes in the reply chunk", async () => {
   await assert.rejects(memoryList("trailing bytes"), { code: 1, stderr: /Whirlwind:.*JSON/ });

@@ -29,6 +29,9 @@ const (
 )
 
 func runStateCommand(ctx context.Context, args []string) error {
+	if len(args) == 2 && args[0] == "verification-log-jobs" {
+		return writeVerificationLogJobs(ctx, args[1], os.Stdout)
+	}
 	if len(args) == 2 && args[0] == "storage" {
 		report, err := previewStateStorage(ctx, args[1])
 		if err != nil {

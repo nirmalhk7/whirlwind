@@ -87,7 +87,8 @@ func TestReviewerResolutionKeepsBlockerUntilNamedRepairAndRecallsAcrossTasks(t *
 	prior.Requirements = []model.RequirementResult{{ID: "required-retry", Status: "unverified"}, {ID: "already-passed", Status: "pass"}}
 	requireWorkflowSuccess(t, e.Store.Put(ctx, "reviews", task.ReviewID, prior, 0))
 	step := taskStep{Engine: e, ctx: ctx, project: project, task: task}
-	focused := step.repairFindings("")
+	focused, err := step.repairFindings("")
+	requireWorkflowSuccess(t, err)
 	if !strings.Contains(focused, f.Regression.Test) || !strings.Contains(focused, "required-retry") ||
 		strings.Contains(focused, prior.Summary) || strings.Contains(focused, "already-passed") {
 		t.Fatalf("repair handoff omitted the witness or included unrelated history: %s", focused)

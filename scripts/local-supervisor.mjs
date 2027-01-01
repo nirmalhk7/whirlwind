@@ -114,6 +114,10 @@ export async function request(config, operation, fields = {}) {
           reject(error);
         }
       });
+      const rejectIncomplete = () =>
+        reject(new Error("Supervisor socket closed before a complete response"));
+      socket.once("end", rejectIncomplete);
+      socket.once("close", rejectIncomplete);
       socket.once("error", reject);
       socket.end(message + "\n");
     });
@@ -245,14 +249,10 @@ async function startLocked(config) {
       child.once("spawn", resolve);
       child.once("error", reject);
     });
-    state.pid = child.pid;
-    await saveSupervisorState(config, state);
-    child.unref();
-  } catch (error) {
+    await registerSupervisor(config, state, child);
+  } finally {
     await log.close();
-    throw error;
   }
-  await log.close();
   const deadline = Date.now() + 30_000;
   let lastError;
   while (Date.now() < deadline) {
@@ -268,6 +268,31 @@ async function startLocked(config) {
   throw new Error(
     `Supervisor did not become ready: ${lastError?.message || "startup timed out"}. Logs: ${config.log}`,
   );
+}
+
+async function registerSupervisor(config, state, child) {
+  state.pid = child.pid;
+  try {
+    await saveSupervisorState(config, state);
+  } catch (registrationError) {
+    try {
+      child.kill("SIGTERM");
+      const processes = await ownedProcesses(state, supervisorToken);
+      if (!(await drainOwnedProcesses(state, processes, supervisorToken))) {
+        throw new Error(`Managed supervisor remains active. Inspect ${config.log}`);
+      }
+    } catch (cleanupError) {
+      throw new Error(
+        `${registrationError.message}; supervisor cleanup failed: ${cleanupError.message}`,
+        {
+          cause: registrationError,
+        },
+      );
+    }
+    throw registrationError;
+  } finally {
+    child.unref();
+  }
 }
 
 async function readSupervisorState(config) {

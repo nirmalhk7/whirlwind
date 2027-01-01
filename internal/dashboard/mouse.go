@@ -166,6 +166,9 @@ func (d *Dashboard) captureDashboardMouse(event *tcell.EventMouse, action tview.
 		case action == tview.MouseRightClick:
 			d.SetFocus(target.List)
 			if row {
+				if target.List == d.inbox {
+					d.taskView = false
+				}
 				target.SetCurrentItem(index)
 			}
 			d.showMouseMenu()

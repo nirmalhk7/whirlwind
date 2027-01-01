@@ -32,7 +32,8 @@ func (a *agentAttempt) finalizeDelivery(ctx context.Context) (provider.Finalizat
 	if err != nil {
 		return provider.FinalizationResult{}, err
 	}
-	if err := a.authorizeFinalizerPlan(ctx, planRecord, plan); err != nil {
+	authorization, err := a.finalizerAuthorization(ctx, planRecord, plan)
+	if err != nil {
 		return provider.FinalizationResult{}, err
 	}
 	source, worktree, err := a.finalizerPaths(ctx, plan)
@@ -54,7 +55,7 @@ func (a *agentAttempt) finalizeDelivery(ctx context.Context) (provider.Finalizat
 	if complete {
 		return finalizationResult(intent), nil
 	}
-	if err := a.publishFinalization(ctx, source, worktree, planRecord, key, intent); err != nil {
+	if err := a.publishFinalization(ctx, source, worktree, authorization, intent); err != nil {
 		return provider.FinalizationResult{}, err
 	}
 	return finalizationResult(intent), nil
@@ -188,11 +189,11 @@ func (a *agentAttempt) completedFinalization(ctx context.Context, source, key st
 	return false, nil
 }
 
-func (a *agentAttempt) publishFinalization(ctx context.Context, source, worktree string, planRecord model.Record, key string, intent model.LocalFinalization) error {
+func (a *agentAttempt) publishFinalization(ctx context.Context, source, worktree string, authorization finalizerAuthorization, intent model.LocalFinalization) error {
 	publishCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	err := a.withLiveFinalizerAttempt(publishCtx, func(attemptRecord model.Record, current model.Attempt) error {
-		return a.Store.CommitLocalDelivery(publishCtx, planRecord, attemptRecord, store.LocalDeliveryOwner{Owner: a.owner, Generation: current.ExecutionGeneration}, key, intent, func() error {
+		return a.Store.CommitLocalDelivery(publishCtx, authorization.plan, attemptRecord, store.LocalDeliveryOwner{Owner: a.owner, Generation: current.ExecutionGeneration, Preconditions: authorization.guards}, authorization.key, intent, func() error {
 			return publishFinalizationReference(publishCtx, source, worktree, intent)
 		})
 	})

@@ -170,8 +170,14 @@ func (d *Dashboard) handlePlanPanelAction(event *tcell.EventKey) bool {
 func (d *Dashboard) handleInboxPanelAction(event *tcell.EventKey) bool {
 	switch event.Rune() {
 	case 'r', 'c', 'p', 'f':
-		if !d.taskView {
-			d.selectInboxPlan(d.inbox.GetCurrentItem())
+		index := d.plans.GetCurrentItem()
+		if d.taskView && index >= 0 && index < len(d.planRows) && d.planRows[index].ID == d.planID {
+			return false
+		}
+		d.taskView = false
+		if d.selectInboxPlan(d.inbox.GetCurrentItem()) < 0 {
+			d.status.SetText("Whirlwind | highlight a plan in Inbox or choose one with t")
+			return true
 		}
 		return false
 	case 'v':
@@ -193,6 +199,7 @@ func (d *Dashboard) handleInboxPanelAction(event *tcell.EventKey) bool {
 }
 
 func (d *Dashboard) closeModal() {
+	d.finalizationRequest = ""
 	if d.runHistory != nil {
 		if d.modal != d.runHistory {
 			d.modal = d.runHistory
@@ -204,6 +211,9 @@ func (d *Dashboard) closeModal() {
 		d.refreshRuns(false)
 	}
 	focused := d.focusedPanel()
+	if d.modal == d.plans {
+		d.restoreTaskChooserSelection()
+	}
 	if d.modal == d.directions {
 		d.directions.SetTitle(inboxTitle)
 	}

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -151,10 +152,17 @@ func (d *Dashboard) renderRunRows(rows []runRow, updateDetail bool) {
 		d.runs.SetCurrentItem(selected)
 	}
 	d.updating = false
-	// A background run refresh must not replace the selection used by plan review.
-	if updateDetail && !d.taskView && d.planReviewRequest == "" && d.planReviewForm == nil {
+	// Leave the task chooser highlight and the plan selections for inspections to the operator.
+	if updateDetail && d.canRefreshRunSelection() {
 		d.selectRun(selected, "", "", 0)
 	}
+}
+
+func (d *Dashboard) canRefreshRunSelection() bool {
+	if d.taskView || d.modal == d.plans {
+		return false
+	}
+	return d.planReviewRequest == "" && d.planReviewForm == nil && d.finalizationRequest == ""
 }
 
 func runRowText(row runRow) (string, string) {
@@ -271,12 +279,33 @@ func (d *Dashboard) chooseTask() {
 		d.status.SetText("Whirlwind | no tasks for this project")
 		return
 	}
+	d.taskChooserPlanID = ""
+	if d.taskView {
+		d.taskChooserPlanID = d.planID
+	}
 	d.modal = d.plans
 	d.plans.SetTitle(" Tasks · Enter to inspect · Esc to close ")
 	d.plans.SetSelectedFunc(func(index int, _, _ string, _ rune) {
+		d.taskChooserPlanID = ""
 		d.focus = 3
 		d.closeModal()
 		d.openTaskDetails(index)
 	})
 	d.SetRoot(d.plans, true).SetFocus(d.plans)
+}
+
+func (d *Dashboard) restoreTaskChooserSelection() {
+	if d.taskChooserPlanID == "" {
+		return
+	}
+	id := d.taskChooserPlanID
+	d.taskChooserPlanID = ""
+	index := slices.IndexFunc(d.planRows, func(plan model.ExecutionPlan) bool {
+		return plan.ID == id
+	})
+	d.taskView = index >= 0
+	if d.taskView {
+		d.plans.SetCurrentItem(index)
+		d.selectPlan(index, "", "", 0)
+	}
 }

@@ -201,6 +201,9 @@ func (d *Dashboard) refreshPlans() {
 		d.detail.SetText("This plan is no longer in the saved project state. Close this view to select another.")
 		return
 	}
+	if selected < 0 {
+		d.taskView = false
+	}
 	selected = max(selected, 0)
 	if len(d.planRows) == 0 {
 		d.plans.AddItem("No plans", "", 0, nil)

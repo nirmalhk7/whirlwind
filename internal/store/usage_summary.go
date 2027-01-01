@@ -78,11 +78,11 @@ func summarizeTaskReservations(entries []model.UsageEntry, reservations []model.
 		if r.TaskID != task || r.Kind == model.PreparationCapacityReservation {
 			continue
 		}
-		addTaskReservation(entries, r, seen, report)
+		addTaskReservation(func(id string) bool { return seenUsage(entries, id) }, r, seen, report)
 	}
 }
 
-func addTaskReservation(entries []model.UsageEntry, r model.BudgetReservation, seen map[string]bool, report *model.UsageReport) {
+func addTaskReservation(hasUsage func(string) bool, r model.BudgetReservation, seen map[string]bool, report *model.UsageReport) {
 	if !seen[r.AttemptID] {
 		countReservationAttempt(report, r)
 	}
@@ -93,7 +93,7 @@ func addTaskReservation(entries []model.UsageEntry, r model.BudgetReservation, s
 	if r.Status != "active" && r.Status != "uncertain" && r.Status != "uncertain_released" {
 		return
 	}
-	addReservationStatus(entries, r, report)
+	addReservationStatus(hasUsage, r, report)
 	report.ReservedTokens += r.Tokens
 	report.ReservedCost += r.Cost
 	report.ReservedRuntimeSeconds += r.RuntimeSeconds
@@ -107,10 +107,10 @@ func countReservationAttempt(report *model.UsageReport, reservation model.Budget
 	report.Attempts++
 }
 
-func addReservationStatus(entries []model.UsageEntry, r model.BudgetReservation, report *model.UsageReport) {
+func addReservationStatus(hasUsage func(string) bool, r model.BudgetReservation, report *model.UsageReport) {
 	if r.Status == "uncertain" || r.Status == "uncertain_released" {
 		report.UncertainAttempts++
-		if r.Kind != "verification" && !seenUsage(entries, r.AttemptID) {
+		if r.Kind != "verification" && !hasUsage(r.AttemptID) {
 			report.UnknownTokenAttempts++
 			report.UnknownCostAttempts++
 		}
@@ -163,21 +163,28 @@ func addLegacyUsage(ctx context.Context, tx *sql.Tx, task string, seen map[strin
 		if seen[id] {
 			continue
 		}
-		var attempt model.Attempt
-		if err = json.Unmarshal(raw, &attempt); err != nil {
+		if err := appendLegacyUsage(id, raw, report); err != nil {
 			return err
 		}
-		report.Attempts++
-		report.UnknownTokenAttempts++
-		report.UnknownCostAttempts++
-		entry := model.UsageEntry{Kind: "legacy", AttemptID: id, TaskID: task, ProjectID: attempt.ProjectID, OperationID: attempt.OperationID, Stage: attempt.Stage, Purpose: attempt.Purpose, UnitID: attempt.UnitID, PlanVersion: attempt.PlanVersion, Provider: attempt.Provider, Model: attempt.Model, Role: attempt.Role, SessionID: attempt.SessionID, Usage: attempt.Usage}
-		if attempt.ElapsedMS != nil && *attempt.ElapsedMS >= 0 {
-			entry.ElapsedMS = *attempt.ElapsedMS
-			report.ElapsedMS += *attempt.ElapsedMS
-		} else {
-			report.UnknownRuntimeAttempts++
-		}
-		report.Entries = append(report.Entries, entry)
 	}
 	return rows.Err()
+}
+
+func appendLegacyUsage(id string, raw []byte, report *model.UsageReport) error {
+	var attempt model.Attempt
+	if err := json.Unmarshal(raw, &attempt); err != nil {
+		return err
+	}
+	report.Attempts++
+	report.UnknownTokenAttempts++
+	report.UnknownCostAttempts++
+	entry := model.UsageEntry{Kind: "legacy", AttemptID: id, TaskID: report.TaskID, ProjectID: attempt.ProjectID, OperationID: attempt.OperationID, Stage: attempt.Stage, Purpose: attempt.Purpose, UnitID: attempt.UnitID, PlanVersion: attempt.PlanVersion, Provider: attempt.Provider, Model: attempt.Model, Role: attempt.Role, SessionID: attempt.SessionID, Usage: attempt.Usage}
+	if attempt.ElapsedMS != nil && *attempt.ElapsedMS >= 0 {
+		entry.ElapsedMS = *attempt.ElapsedMS
+		report.ElapsedMS += *attempt.ElapsedMS
+	} else {
+		report.UnknownRuntimeAttempts++
+	}
+	report.Entries = append(report.Entries, entry)
+	return nil
 }

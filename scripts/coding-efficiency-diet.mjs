@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { groupBy } from "./coding-efficiency.mjs";
 import { buildCodingEfficiencyUsage } from "./coding-efficiency-usage.mjs";
 
 const roles = ["ideate", "plan", "code", "review", "finalizer"];
@@ -346,7 +347,7 @@ export function buildDietAccounting(input, trust) {
   const context = {
     manifest,
     trusted,
-    meter: Map.groupBy(diet.turn_meter, (row) => row.attempt_id),
+    meter: groupBy(diet.turn_meter, (row) => row.attempt_id),
     owners: turnOwners(runtimes),
   };
   const rows = [...new Set([...inventory, ...observed])].sort().map((id) => {

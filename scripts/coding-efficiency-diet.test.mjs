@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { buildDietAccounting, evidenceDigest } from "./coding-efficiency-diet.mjs";
 
 const roles = ["ideate", "plan", "code", "review", "finalizer"];
@@ -191,6 +196,25 @@ const row = (report, id) => report.rows.find((item) => item.attempt_id === id);
 
 const roleContributions = (report) =>
   roles.map((role) => report.by_role[role].total_tokens.per_accepted_task);
+
+test("standalone evaluator accounts for turn usage without Map.groupBy", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "coding-efficiency-diet-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const evidencePath = join(dir, "evidence.json");
+  const trustPath = join(dir, "trust.json");
+  const input = fixture();
+  writeFileSync(evidencePath, JSON.stringify(input));
+  writeFileSync(trustPath, JSON.stringify(trustFixture(input)));
+  const script = fileURLToPath(new URL("./coding-efficiency-diet.mjs", import.meta.url));
+  const preload = "data:text/javascript," + encodeURIComponent("delete Map.groupBy;");
+  const run = spawnSync(process.execPath, ["--import", preload, script, evidencePath, trustPath], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.deepEqual(report, evaluate(input));
+  assert.equal(report.usage.total_tokens.known_subtotal, 70);
+});
 
 test("shared and unproductive discovery each charge once and failed Coding spend stays in the total", () => {
   const input = fixture();

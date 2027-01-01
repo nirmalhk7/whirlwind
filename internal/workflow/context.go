@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	ctxengine "whirlwind/internal/context"
 	"whirlwind/internal/model"
@@ -14,12 +16,22 @@ import (
 func jsonText(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 // latestReview returns the most recently updated review payload for a task and plan version, or an empty JSON array.
-func (e *Engine) latestReview(ctx context.Context, id string) string {
+func (e *Engine) latestReview(ctx context.Context, id string) (string, error) {
 	data, err := e.Store.LatestPlanReview(ctx, id)
-	if err != nil {
-		return "[]"
+	if errors.Is(err, sql.ErrNoRows) {
+		return "[]", nil
 	}
-	return string(data)
+	if err != nil {
+		return "", fmt.Errorf("load prior review: %w", err)
+	}
+	var review *model.Review
+	if err := json.Unmarshal(data, &review); err != nil {
+		return "", fmt.Errorf("decode prior review: %w", err)
+	}
+	if review == nil {
+		return "", errors.New("prior review is null")
+	}
+	return string(data), nil
 }
 
 // index refreshes the project index against its current base commit and persists changed snapshots.

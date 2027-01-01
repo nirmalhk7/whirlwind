@@ -11,12 +11,13 @@ import (
 )
 
 type flightVerification struct {
-	AttemptID  string                    `json:"attempt_id"`
-	Runner     *verification.JobReport   `json:"runner_report"`
-	Stage      string                    `json:"stage"`
-	Provenance model.Provenance          `json:"provenance"`
-	Report     verification.Report       `json:"report"`
-	Manifest   *verification.JobManifest `json:"runner_manifest"`
+	PatchReceipt *patchContractReceipt     `json:"patch_contract_receipt,omitempty"`
+	AttemptID    string                    `json:"attempt_id"`
+	Runner       *verification.JobReport   `json:"runner_report"`
+	Stage        string                    `json:"stage"`
+	Provenance   model.Provenance          `json:"provenance"`
+	Report       verification.Report       `json:"report"`
+	Manifest     *verification.JobManifest `json:"runner_manifest"`
 }
 
 func (e *Engine) flightVerification(ctx context.Context, receipt model.LocalFinalization) (flightVerification, string, error) {
