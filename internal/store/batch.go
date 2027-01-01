@@ -43,6 +43,11 @@ func AfterCommit(ctx context.Context, f func()) {
 	}
 }
 func (b *Batch) put(ctx context.Context, s *Store, c Change) error {
+	if c.isVersionPrecondition() {
+		// The commit refreshes authoritative settings before asserting these
+		// versions. Staging only needs to check the current cached record.
+		ctx = WithoutSettingsSource(ctx)
+	}
 	record, err := s.Get(ctx, c.Kind, c.ID)
 	if err = checkExpectedVersion(record, err, c.Expected); err != nil {
 		return err

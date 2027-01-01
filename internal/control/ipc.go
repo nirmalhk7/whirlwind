@@ -21,9 +21,10 @@ const (
 )
 
 const (
-	maxIPCMessage = 1 << 20
-	maxDiffCursor = 64 << 20
-	ipcTimeout    = 15 * time.Second
+	maxIPCMessage      = 1 << 20
+	maxDiffCursor      = 64 << 20
+	ipcTimeout         = 15 * time.Second
+	ipcResponseTimeout = 2 * time.Second
 )
 
 type LocalServer struct {
@@ -164,6 +165,9 @@ func (s *LocalServer) handle(conn net.Conn, dispatcher Dispatcher) {
 	ctx, cancel := context.WithTimeout(context.Background(), ipcTimeout)
 	defer cancel()
 	response, err := dispatcher.Handle(ctx, request)
+	// Give the response its own write deadline so a dispatch timeout can be
+	// returned to the client instead of arriving as an empty socket close.
+	_ = conn.SetWriteDeadline(time.Now().Add(ipcResponseTimeout))
 	if err != nil {
 		s.writeError(conn, request.RequestID, err.Error())
 		return

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,36 @@ func (e *Engine) projectWorktreeRoot(project model.Project) string {
 		id = model.ProjectID(project.Path)
 	}
 	return filepath.Join(e.Root, "worktrees", id)
+}
+
+// claimWorkspaceTag binds CRC32-named Git resources to one durable plan before
+// creating them. A colliding plan must never reopen the first plan's checkout.
+func (e *Engine) claimWorkspaceTag(ctx context.Context, plan model.ExecutionPlan) (string, error) {
+	tag := model.IdeaCRC32(plan.IdeaID)
+	if tag == "" {
+		return safe(plan.ID), nil
+	}
+	const kind = "workspace_tags"
+	ctx = store.Unstaged(ctx)
+	err := e.Store.Put(ctx, kind, tag, plan.ID, 0)
+	if err == nil {
+		return tag, nil
+	}
+	if !errors.Is(err, store.ErrConflict) {
+		return "", err
+	}
+	record, err := e.Store.Get(ctx, kind, tag)
+	if err != nil {
+		return "", err
+	}
+	owner, err := store.Decode[string](record)
+	if err != nil {
+		return "", err
+	}
+	if owner != plan.ID {
+		return "", fmt.Errorf("ambiguous idea CRC32 %s: another plan owns the workspace name", tag)
+	}
+	return tag, nil
 }
 
 // safe strips unsafe characters from generated path/branch identifiers and substitutes a random ID if nothing remains.

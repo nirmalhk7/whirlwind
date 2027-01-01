@@ -40,7 +40,7 @@ const help = `Usage: whirlwind <command>
   memory disable PROJECT ROLE ATTEMPT VERSION
   memory rollback PROJECT ROLE ATTEMPT VERSION
   memory clear PROJECT ROLE
-  PLAN accepts a full plan ID or eight-digit idea CRC32.
+  PLAN is the eight-digit CRC32.
   inspect PLAN
   trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]
   eval coding-efficiency FILE
@@ -308,8 +308,27 @@ async function doctor() {
   return 0;
 }
 
+function requirePlanCRC32(plan) {
+  if (!/^[0-9a-f]{8}$/i.test(plan ?? "")) {
+    throw new Error("PLAN must be an eight-digit CRC32");
+  }
+}
+
+function publicPlanResult(result, tag) {
+  if (!result.plan_id) return result;
+  const plan = result.plan_id;
+  const view = { ...result, plan_id: tag };
+  for (const field of ["reason", "blocker", "next_action"]) {
+    if (typeof view[field] === "string" && plan !== tag) {
+      view[field] = view[field].replaceAll(plan, "<legacy-plan-id>");
+    }
+  }
+  return view;
+}
+
 async function inspectTask(args) {
-  if (args.length !== 1 || !args[0].trim()) throw new Error("Use inspect PLAN");
+  if (args.length !== 1) throw new Error("Use inspect PLAN");
+  requirePlanCRC32(args[0]);
   const { result } = await request(await localConfiguration(), "inspect.recovery", {
     plan_id: args[0],
   });
@@ -329,24 +348,41 @@ async function inspectTask(args) {
     }
   }
   console.log(
-    JSON.stringify(inspectionWithPushPreview(result, finalization, finalizationError), null, 2),
+    JSON.stringify(
+      inspectionWithPushPreview(result, finalization, finalizationError, args[0].toLowerCase()),
+      null,
+      2,
+    ),
   );
   return 0;
 }
 
-export function inspectionWithPushPreview(recovery, finalization, error = "") {
-  if (recovery.stage !== "complete") return recovery;
-  if (finalization?.push_preview) return { ...recovery, push_preview: finalization.push_preview };
+export function inspectionWithPushPreview(
+  recovery,
+  finalization,
+  error = "",
+  tag = recovery.idea_crc32,
+) {
+  const view = tag ? publicPlanResult(recovery, tag) : recovery;
+  if (view.stage !== "complete") return view;
+  if (finalization?.push_preview) {
+    const preview = { ...finalization.push_preview };
+    if (tag && recovery.plan_id !== tag && preview.branch?.includes(recovery.plan_id)) {
+      delete preview.branch;
+      preview.legacy_branch = true;
+    }
+    return { ...view, push_preview: preview };
+  }
   if (error) {
     return {
-      ...recovery,
+      ...view,
       push_preview: {
         supported: false,
-        reason: `Finalization inspection unavailable: ${error}`,
+        reason: `Finalization inspection unavailable: ${tag ? error.replaceAll(recovery.plan_id, "<legacy-plan-id>") : error}`,
       },
     };
   }
-  return recovery;
+  return view;
 }
 
 async function traceDelivery(args) {
@@ -365,12 +401,13 @@ async function traceDelivery(args) {
   ) {
     throw new Error("Use trace PLAN VERSION COMMIT PATH old|new LINE [--hunk]");
   }
+  requirePlanCRC32(plan);
   const { result } = await request(await localConfiguration(), "inspect.flight", {
     plan_id: plan,
     expected_version: Number(version),
     payload: { commit, path, side, line: Number(line), hunk },
   });
-  console.log(JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(publicPlanResult(result, plan.toLowerCase()), null, 2));
   return 0;
 }
 
@@ -394,6 +431,7 @@ async function portableEvidence(args) {
       "Use evidence scope|export PLAN VERSION COMMIT or evidence verify BUNDLE ARTIFACT_DIR BUNDLE_SHA256 DELIVERED_COMMIT CANDIDATE_COMMIT",
     );
   }
+  requirePlanCRC32(plan);
   if (action === "scope") {
     const { result } = await request(await localConfiguration(), "inspect.scope", {
       plan_id: plan,

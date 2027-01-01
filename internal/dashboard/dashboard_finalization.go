@@ -128,8 +128,9 @@ func finalizationReportText(report control.FinalizationReport) string {
 		Report   model.Adherence                 `json:"computed_adherence"`
 	}{Approval: model.LocalFinalizationApproval{PlanVersion: report.Task.PlanVersion, ApprovedPlanHash: report.ApprovedPlanHash, ReviewedCommit: report.Task.ReviewedCommit, ReviewID: report.Task.ReviewID, VerificationID: report.Task.VerificationID, PolicyHash: report.PolicyHash}, Review: report.Review, Report: report.Adherence}, "", "  ")
 	var view strings.Builder
-	if report.Task.IdeaID != "" {
-		fmt.Fprintf(&view, "Idea CRC32: %s\n", model.IdeaCRC32(report.Task.IdeaID))
+	tag := model.PlanCRC32(report.Task.IdeaID, report.Task.ID)
+	if tag != "" {
+		fmt.Fprintf(&view, "Plan CRC32: %s\n", tag)
 	}
 	fmt.Fprintf(&view, "Approve local finalization only. No pull request or branch push.\nComputed adherence: %g%%\nUnmet requirement IDs:\n", report.Adherence.Score)
 	unmet := 0
@@ -144,6 +145,10 @@ func finalizationReportText(report control.FinalizationReport) string {
 		view.WriteString("- none\n")
 	}
 	view.WriteByte('\n')
-	view.Write(text)
+	details := string(text)
+	if tag != "" && report.Task.ID != "" {
+		details = strings.ReplaceAll(details, `"`+report.Task.ID+`"`, `"`+tag+`"`)
+	}
+	view.WriteString(details)
 	return view.String()
 }

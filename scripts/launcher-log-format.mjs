@@ -41,18 +41,23 @@ function detailPreview(value) {
 function runDetails(details) {
   const run = details?.run ?? {};
   const task = details?.task ?? {};
+  const tag = details?.idea_crc32 || task.idea_crc32;
+  const publicText = (value) =>
+    tag && run.plan_id && typeof value === "string"
+      ? value.replaceAll(run.plan_id, "<legacy-plan-id>")
+      : value;
   const fields = [];
   for (const [key, value] of [
     ["status", run.status],
     ["role", run.role],
     ["provider", run.provider],
     ["model", run.resolved_model || run.model],
-    ["idea_crc32", details?.idea_crc32 || task.idea_crc32],
+    ["idea_crc32", tag],
     ["idea_crc32s", Array.isArray(details?.idea_crc32s) ? details.idea_crc32s.join(",") : ""],
-    ["plan_id", run.plan_id],
+    ["plan_id", tag ? undefined : run.plan_id],
     ["plan_version", task.plan_version > 0 ? task.plan_version : undefined],
     ["plan_stage", task.stage],
-    ["branch", task.branch],
+    ["branch", publicText(task.branch)],
   ]) {
     if (value && (typeof value === "string" || Number.isInteger(value))) {
       fields.push(field(key, value));
@@ -63,20 +68,37 @@ function runDetails(details) {
   }
   const nextAction = task.handoff?.next_action;
   if (typeof nextAction === "string" && nextAction) {
-    fields.push(field("next_action", detailPreview(nextAction)));
+    fields.push(field("next_action", detailPreview(publicText(nextAction))));
   }
   const message = run.error || task.error;
   if (typeof message === "string" && message) {
-    fields.push(field("error", detailPreview(message)));
+    fields.push(field("error", detailPreview(publicText(message))));
   }
   return fields.join(" ") || unavailableDetails;
+}
+
+function publicCompactDetails(payload) {
+  if (!payload.includes("idea_crc32=") || !payload.includes("plan_id=")) return payload;
+  const fields = payload.match(/[^ =]+=(?:"(?:[^"\\]|\\.)*"|[^ ]+)/g) ?? [];
+  const tag = fields.find((field) => field.startsWith("idea_crc32="));
+  const plan = fields.find((field) => field.startsWith("plan_id="));
+  if (!tag || !plan) return payload;
+  const id = plan.slice("plan_id=".length);
+  return fields
+    .filter((field) => field !== plan)
+    .map((field) =>
+      /^(branch|error|next_action)=/.test(field) ? field.replaceAll(id, "<legacy-plan-id>") : field,
+    )
+    .join(" ");
 }
 
 function sessionPayload(type, payload, paint) {
   const data = payload.match(/^(truncated=true )?data=(.*)$/);
   if (type === "stype=run/details") {
     const prefix = payload.startsWith("truncated=true ") ? "truncated=true " : "";
-    let summary = data ? runDetails(jsonRecord(data[2])) : payload.slice(prefix.length);
+    let summary = data
+      ? runDetails(jsonRecord(data[2]))
+      : publicCompactDetails(payload.slice(prefix.length));
     if (!summary || summary.startsWith("message=")) summary = unavailableDetails;
     return (
       prefix +

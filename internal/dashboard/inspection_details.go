@@ -36,7 +36,7 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	var text strings.Builder
 	fmt.Fprintf(&text, "%s\n\nState: %s | Plan version: %d\nDelivery branch: %s\nWorktree: %s\nReviewed commit: %s\nStored plan score (raw; not acceptance evidence): %g\n\n", taggedPlanTitle(plan), plan.Stage, plan.PlanVersion, plan.Branch, plan.Worktree, plan.ReviewedCommit, plan.Score)
 	if project := d.projectIndex(plan.ProjectID); hasCompletedDelivery(plan) && project >= 0 {
-		if command := plan.Delivery.CheckoutCommand(d.projectRows[project].Path); command != "" {
+		if command := plan.Delivery.CheckoutCommand(d.projectRows[project].Path); command != "" && !hasLegacyWorkspaceID(plan, command) {
 			fmt.Fprintf(&text, "Checkout command\n%s\n\n", command)
 		}
 	}
@@ -61,7 +61,15 @@ func (d *Dashboard) selectPlan(index int, _, _ string, _ rune) {
 	d.writeEvidence(&text, plan)
 	d.writeReviewAdherence(&text, plan)
 	d.writeDelivery(&text, plan)
-	d.detail.SetText(text.String())
+	view := text.String()
+	if hasLegacyWorkspaceID(plan, view) {
+		view = strings.ReplaceAll(view, plan.ID, "<legacy-plan-id>")
+	}
+	d.detail.SetText(view)
+}
+
+func hasLegacyWorkspaceID(plan model.ExecutionPlan, text string) bool {
+	return plan.ID != "" && (plan.IdeaID != "" || strings.HasPrefix(plan.ID, "plan_")) && strings.Contains(text, plan.ID)
 }
 
 func (d *Dashboard) writeReviewAdherence(text *strings.Builder, task model.ExecutionPlan) {
@@ -270,7 +278,9 @@ func (d *Dashboard) writeDelivery(text *strings.Builder, plan model.ExecutionPla
 	fmt.Fprintf(text, "\nLocal delivery\nStage: %s | branch: %s | commit: %s\nAccepted source commit: %s\nAccepted tree: %s\nVerification: %s\nReview: %s\n", delivery.Stage, delivery.Branch, commit, delivery.ReviewedCommit, delivery.Tree, delivery.VerificationID, delivery.ReviewID)
 	fmt.Fprintf(text, "Worktree: %s\n", delivery.Worktree)
 	for _, command := range delivery.CheckoutCommands {
-		fmt.Fprintln(text, command)
+		if !hasLegacyWorkspaceID(plan, command) {
+			fmt.Fprintln(text, command)
+		}
 	}
 	if delivery.Adherence != nil {
 		fmt.Fprintf(text, "Computed adherence: %g%%\n", delivery.Adherence.Score)

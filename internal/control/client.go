@@ -70,7 +70,7 @@ func (c *Client) call(ctx context.Context, request Request, response Response) (
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	} else {
-		_ = conn.SetDeadline(time.Now().Add(ipcTimeout))
+		_ = conn.SetDeadline(time.Now().Add(ipcTimeout + ipcResponseTimeout))
 	}
 	if err = json.NewEncoder(conn).Encode(request); err != nil {
 		return Response{}, err

@@ -40,7 +40,7 @@ func TestIdeaTagLookup(t *testing.T) {
 	seed("plan_two", "idea_670009b22c087272")
 	seed("plan_three", "idea_a02552f76dbdf5fd")
 	_, err = d.Handle(ctx, Request{Operation: TaskRecoveryOperation, PlanID: "19e33876"})
-	if err == nil || !strings.Contains(err.Error(), "plan_two") || !strings.Contains(err.Error(), "plan_three") {
+	if err == nil || !strings.Contains(err.Error(), "ambiguous idea CRC32 19e33876") || strings.Contains(err.Error(), "plan_two") || strings.Contains(err.Error(), "plan_three") {
 		t.Errorf("collision %v", err)
 	}
 }

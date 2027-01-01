@@ -69,12 +69,17 @@ func ideaContent(idea model.Idea) string {
 
 func ideaProvenance(idea model.Idea) string {
 	planning := map[string]string{"draft": "Not queued", "approved": "Awaiting PL", "in_process": "PL running", "complete": "PL completed", "error": "PL error: " + idea.ErrorReason}[idea.DecisionStatus]
-	body := fmt.Sprintf("Idea: %s · %s\nSource run: %s\nDirection: %s\nLifecycle: %s\nPlanning: %s\nLinked plan: %s\n%s", idea.ID, model.IdeaCRC32(idea.ID), idea.RunID, idea.Direction, idea.DecisionStatus, planning, idea.PlanID, ideaUniquenessStatus(idea))
+	tag := model.IdeaCRC32(idea.ID)
+	linked := "—"
+	if idea.PlanID != "" {
+		linked = tag
+	}
+	body := fmt.Sprintf("Idea: %s\nSource run: %s\nDirection: %s\nLifecycle: %s\nPlanning: %s\nLinked plan: %s\n%s", tag, idea.RunID, idea.Direction, idea.DecisionStatus, planning, linked, ideaUniquenessStatus(idea))
 	if idea.ArchivedAt != "" {
 		body += "\n\nArchived: " + idea.ArchivedAt + "\nReason: " + idea.ArchiveReason
 	}
 	if idea.PredecessorID != "" {
-		body += "\nPredecessor: " + idea.PredecessorID + "\nReconsideration reason: " + idea.RevisitReason
+		body += "\nPredecessor: " + model.IdeaCRC32(idea.PredecessorID) + "\nReconsideration reason: " + idea.RevisitReason
 	}
 	for _, evidence := range idea.Evidence {
 		source, _ := url.Parse(evidence.URL)

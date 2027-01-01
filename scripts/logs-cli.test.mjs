@@ -43,6 +43,7 @@ test("logs renders supervisor, session and verification logs as structured recor
     "run-logs/attempt.log":
       `${stamp} run=attempt seq=2 stype=session/update message="Hello 👋"\n` +
       `${stamp} run=attempt stype=run/details data=${JSON.stringify({
+        idea_crc32: "0cb844d7",
         run: {
           status: "cancelled",
           role: "code",
@@ -90,7 +91,7 @@ test("logs renders supervisor, session and verification logs as structured recor
   const details = lines[3];
   assert.match(
     details,
-    /stype=run\/details status=cancelled role=code provider=cursor model=actual-model plan_id=plan-1 plan_version=3 plan_stage=paused pending_question_sets=1 error="provider exited"$/,
+    /stype=run\/details status=cancelled role=code provider=cursor model=actual-model idea_crc32=0cb844d7 plan_version=3 plan_stage=paused pending_question_sets=1 error="provider exited"$/,
   );
   assert.doesNotMatch(stdout, /FULL_PLAN_MARKER|QUESTION_BODY_MARKER/);
   assert.ok(
@@ -329,4 +330,16 @@ test("logs joins long UTF-8 lines across reads and flushes the final fragment", 
     .map((value) => 'source="dashboard.log" message=' + JSON.stringify(value) + "\n")
     .join("");
   assert.equal(stdout.replace(/\x1b\[\d+m/g, ""), expected);
+});
+
+test("structured logs hide the internal plan ID in saved compact details", async (t) => {
+  const { data, run } = await fixture(t);
+  await mkdir(join(data, "run-logs"));
+  await writeFile(
+    join(data, "run-logs/attempt.log"),
+    '2026-01-01T10:00:00Z run=attempt stype=run/details status=paused idea_crc32=0cb844d7 plan_id=plan_private branch=codex/whirlwind-plan_private-v1 error="could not open plan_private"\n',
+  );
+  const { stdout } = await run("logs");
+  assert.match(stdout, /idea_crc32=0cb844d7/);
+  assert.doesNotMatch(stdout, /plan_private/);
 });

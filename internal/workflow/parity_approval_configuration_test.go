@@ -107,3 +107,39 @@ func assertFrozenApprovalUnchanged(t *testing.T, ctx context.Context, database *
 		t.Fatal("configuration change rewrote immutable approval", err)
 	}
 }
+
+type approvalSettingsSource struct {
+	refreshes int
+	commits   int
+}
+
+func (s *approvalSettingsSource) Refresh(context.Context) error {
+	s.refreshes++
+	return nil
+}
+
+func (s *approvalSettingsSource) Persist(_ context.Context, _ []store.Change, commit func() error) error {
+	s.commits++
+	return commit()
+}
+
+func TestPlanApprovalRefreshesSettingsOnceBeforeFinalVersionCheck(t *testing.T) {
+	e, plan := localPlanFixture(t)
+	view, err := e.ReadLocalPlan(t.Context(), plan.ID)
+	requireWorkflowSuccess(t, err)
+	_, version := localStoredTask(t, e, plan.ID)
+	settings := &approvalSettingsSource{}
+	e.Store.Source = settings
+
+	ctx, batch := store.Stage(t.Context())
+	requireWorkflowSuccess(t, e.ReviewLocalPlan(ctx, plan.ID, version, "approve", view.Hash, ""))
+	requireWorkflowSuccess(t, batch.Commit(ctx, e.Store, nil))
+
+	if settings.refreshes != 1 || settings.commits != 1 {
+		t.Fatalf("settings refreshed %d times during preparation and checked %d times at commit", settings.refreshes, settings.commits)
+	}
+	saved, _ := localStoredTask(t, e, plan.ID)
+	if saved.Stage != "coding" || saved.PlanDocument.ApprovedHash != view.Hash {
+		t.Fatalf("approval was not saved for the inspected plan: %s", saved.Stage)
+	}
+}

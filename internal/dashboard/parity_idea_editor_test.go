@@ -366,8 +366,8 @@ func TestParityArchivedIdeaHistoryOffersReasonedReconsideration(t *testing.T) {
 }
 
 func TestParityCompletedIdeaShowsPlannerCompletion(t *testing.T) {
-	body := ideaDetails(model.Idea{DecisionStatus: "complete", PlanID: "plan"})
-	if !strings.Contains(body, "Planning: PL completed") || !strings.Contains(body, "Linked plan: plan") {
+	body := ideaDetails(model.Idea{ID: "idea_1e2feb89414c343c", DecisionStatus: "complete", PlanID: "plan_private"})
+	if !strings.Contains(body, "Planning: PL completed") || !strings.Contains(body, "Linked plan: 0cb844d7") || strings.Contains(body, "plan_private") || strings.Contains(body, "idea_1e2feb89414c343c") {
 		t.Fatalf("completed idea lost planning result: %s", body)
 	}
 }

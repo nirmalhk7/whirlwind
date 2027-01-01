@@ -474,3 +474,36 @@ func plannerTestAttempt(t *testing.T, e *Engine, id string) model.Attempt {
 	requireWorkflowSuccess(t, err)
 	return attempt
 }
+
+func TestIdeaWorkspacesUsePublicPlanID(t *testing.T) {
+	e, task, repo := testEngine(t)
+	task.IdeaID = "idea_1e2feb89414c343c"
+	task.PlanVersion = 1
+	p := model.Project{ID: task.ProjectID, Path: repo}
+	step := taskStep{Engine: e, ctx: t.Context(), task: task, project: p}
+	planningPath, err := step.planningWorktree()
+	requireWorkflowSuccess(t, err)
+	if !strings.HasSuffix(planningPath, "/planning/0cb844d7/v1") {
+		t.Fatalf("planning worktree = %s", planningPath)
+	}
+	requireWorkflowSuccess(t, e.prepareWorkspace(t.Context(), p, &task))
+	if task.Branch != "codex/whirlwind-0cb844d7-v1" || !strings.HasSuffix(task.Worktree, "/0cb844d7/v1/shared") {
+		t.Fatalf("coding workspace = %s on %s", task.Worktree, task.Branch)
+	}
+	if branch := submissionGit(t, task.Worktree, "branch", "--show-current"); branch != task.Branch {
+		t.Fatalf("Git branch = %q, want %q", branch, task.Branch)
+	}
+}
+
+func TestIdeaWorkspaceCollisionCannotReuseAnotherPlansCheckout(t *testing.T) {
+	e, task, repo := testEngine(t)
+	task.IdeaID = "idea_670009b22c087272"
+	task.PlanVersion = 1
+	p := model.Project{ID: task.ProjectID, Path: repo}
+	other := task
+	other.ID, other.IdeaID = "different-plan", "idea_a02552f76dbdf5fd"
+	requireWorkflowSuccess(t, e.prepareWorkspace(t.Context(), p, &task))
+	if err := e.prepareWorkspace(t.Context(), p, &other); err == nil || !strings.Contains(err.Error(), "ambiguous idea CRC32 19e33876") {
+		t.Fatalf("colliding plan workspace = %q, error = %v", other.Worktree, err)
+	}
+}

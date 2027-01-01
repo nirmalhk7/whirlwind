@@ -21,6 +21,12 @@ func RunLogDetailsSummary(payload string) (string, bool) {
 	return payload, runlog.ValidDetails([]byte(payload))
 }
 
+// PublicRunLogDetailsSummary formats a saved payload for display.
+func PublicRunLogDetailsSummary(payload string) (string, bool) {
+	summary, ok := RunLogDetailsSummary(payload)
+	return runlog.PublicDetails(summary), ok
+}
+
 func persistedRunLogDetails(line []byte) ([]byte, bool) {
 	prefix, fields, ok := bytes.Cut(line, []byte(" stype="))
 	if !ok || bytes.Contains(prefix, []byte(" seq=")) {

@@ -49,3 +49,12 @@ func TestRunTailDisplaysWrittenMultilineContent(t *testing.T) {
 		t.Fatalf("tail output contains multiline preamble or payload: %q", body)
 	}
 }
+
+func TestRunTailHidesInternalIDInSavedDetails(t *testing.T) {
+	writer := terminalLogWriter{}
+	view := writer.logPayload("stype=run/details",
+		`status=paused idea_crc32=0cb844d7 plan_id=plan_private branch=codex/whirlwind-plan_private-v1 error="could not open plan_private"`)
+	if !strings.Contains(view, "idea_crc32=0cb844d7") || strings.Contains(view, "plan_private") {
+		t.Fatalf("run tail = %s", view)
+	}
+}

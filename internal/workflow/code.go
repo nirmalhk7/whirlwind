@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"golang.org/x/sync/errgroup"
@@ -69,17 +70,30 @@ func (e *Engine) prepareWorkspace(ctx context.Context, p model.Project, t *model
 		if err != nil {
 			return err
 		}
-		t.Base = base
-		t.Branch = fmt.Sprintf("codex/whirlwind-%s-v%d", t.ID, t.PlanVersion)
-		t.SharedWorktree = true
-		t.Worktree = filepath.Join(e.projectWorktreeRoot(p), safe(t.ID), fmt.Sprintf("v%d", t.PlanVersion), "shared")
-		if err = e.worktree(ctx, p.Path, t.Worktree, t.Branch, base); err != nil {
+		version := fmt.Sprintf("v%d", t.PlanVersion)
+		root := e.projectWorktreeRoot(p)
+		workspaceID := safe(t.ID)
+		legacyPath := filepath.Join(root, workspaceID, version, "shared")
+		// Resume an existing checkout if creation was interrupted before its
+		// workspace record was saved.
+		if _, err := os.Lstat(legacyPath); errors.Is(err, os.ErrNotExist) {
+			workspaceID, err = e.claimWorkspaceTag(ctx, *t)
+			if err != nil {
+				return err
+			}
+		} else if err != nil {
 			return err
 		}
-		t.Worktree, err = canonicalPath(t.Worktree)
+		branch := fmt.Sprintf("codex/whirlwind-%s-%s", workspaceID, version)
+		worktree := filepath.Join(root, workspaceID, version, "shared")
+		if err = e.worktree(ctx, p.Path, worktree, branch, base); err != nil {
+			return err
+		}
+		worktree, err = canonicalPath(worktree)
 		if err != nil {
 			return fmt.Errorf("resolve shared worktree path: %w", err)
 		}
+		t.Base, t.Branch, t.Worktree, t.SharedWorktree = base, branch, worktree, true
 	}
 	key := fmt.Sprintf("%s:%d", t.ID, t.PlanVersion)
 	record, lookupErr := e.Store.Get(ctx, "workspaces", key)

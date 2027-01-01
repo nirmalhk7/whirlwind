@@ -91,6 +91,12 @@ func (e *Engine) approveLocalPlan(ctx context.Context, task *model.ExecutionPlan
 	if err := validateDetailedPlan(plan); err != nil {
 		return nil, fmt.Errorf("plan approval requires a complete implementation specification: %w", err)
 	}
+	// Reconcile the operator's settings once before collecting all approval
+	// references. The write still rechecks the authoritative versions at commit.
+	if err := e.Store.RefreshSettings(ctx); err != nil {
+		return nil, fmt.Errorf("refresh settings for plan approval: %w", err)
+	}
+	ctx = store.WithoutSettingsSource(ctx)
 	project, projectVersion, err := e.localPlanApprovalProject(ctx, task.ProjectID, plan)
 	if err != nil {
 		return nil, err

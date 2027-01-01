@@ -42,7 +42,7 @@ function mockSupervisor(scenario) {
         const request = JSON.parse(chunk.toString("utf8"));
         if (scenario.evidence || scenario.evidenceError || scenario.scope) {
           assert.equal(request.operation, scenario.scope ? "inspect.scope" : "inspect.evidence");
-          assert.equal(request.plan_id, "synthetic-request-identifier");
+          assert.equal(request.plan_id, "0cb844d7");
           assert.equal(request.expected_version, 1);
           assert.deepEqual(request.payload, { commit: scenario.commit });
           assert.equal(request.idempotency_key, undefined);
@@ -180,7 +180,7 @@ test("shipped evidence launcher round-trips a deterministic export with injected
       { evidence, commit },
       "evidence",
       "export",
-      "synthetic-request-identifier",
+      "0cb844d7",
       "1",
       commit,
     );
@@ -239,7 +239,7 @@ test("shipped evidence launcher round-trips a deterministic export with injected
       { evidenceError: privateValue, commit },
       "evidence",
       "export",
-      "synthetic-request-identifier",
+      "0cb844d7",
       "1",
       commit,
     ),
@@ -252,7 +252,7 @@ test("shipped evidence launcher round-trips a deterministic export with injected
     },
   );
   await assert.rejects(
-    exec(process.execPath, [entry, "evidence", "export", "fixture", "1", commit], {
+    exec(process.execPath, [entry, "evidence", "export", "0cb844d7", "1", commit], {
       env: { ...process.env, WHIRLWIND_ROOT: join(directory, privateValue) },
     }),
     (error) => {
@@ -291,7 +291,7 @@ test("shipped scope command uses a read-only pinned inspection", async () => {
       { scope: report, commit },
       "evidence",
       "scope",
-      "synthetic-request-identifier",
+      "0cb844d7",
       "1",
       commit,
     );

@@ -487,3 +487,41 @@ func TestInboxPlanKeepsItsRowThroughReviewAndOpensCheckout(t *testing.T) {
 		t.Fatalf("clicking completed plan did not open its checkout command: %q", d.detail.GetText(false))
 	}
 }
+
+func TestTaskDetailsUseCRC32ForLegacyPlanIdentity(t *testing.T) {
+	const internalID = "plan_3b34b267-cd66-58c4-81fc-9d8db85c31fb"
+	d := New()
+	d.Present(control.Snapshot{
+		"projects": {record("p", model.Project{ID: "p"})},
+		"execution_plans": {record(internalID, model.ExecutionPlan{
+			ID: internalID, IdeaID: "idea_1e2feb89414c343c", ProjectID: "p", Stage: "paused", PlanVersion: 1,
+			Branch: "codex/whirlwind-" + internalID + "-v1", Worktree: "/worktrees/p/" + internalID + "/v1/shared",
+			Error: "could not clean /worktrees/p/" + internalID + "/v1/shared",
+			Plan:  &model.PlanSpecification{Objective: "Review the change"},
+		})},
+	})
+	d.selectPlan(0, "", "", 0)
+	details := d.detail.GetText(false)
+	if !strings.Contains(details, "0cb844d7 · Review the change") || strings.Contains(details, internalID) {
+		t.Fatalf("task details = %s", details)
+	}
+}
+
+func TestTaskDetailsShowCRC32ForPlanWithoutLinkedIdea(t *testing.T) {
+	const internalID = "plan_3b34b267-cd66-58c4-81fc-9d8db85c31fb"
+	d := New()
+	d.Present(control.Snapshot{
+		"projects": {record("p", model.Project{ID: "p"})},
+		"execution_plans": {record(internalID, model.ExecutionPlan{
+			ID: internalID, ProjectID: "p", Stage: "paused", PlanVersion: 1,
+			Branch: "codex/whirlwind-" + internalID + "-v1", Worktree: "/worktrees/p/" + internalID + "/v1/shared",
+			Error: "could not clean /worktrees/p/" + internalID + "/v1/shared",
+			Plan:  &model.PlanSpecification{Objective: "Review the change"},
+		})},
+	})
+	d.selectPlan(0, "", "", 0)
+	details := d.detail.GetText(false)
+	if !strings.Contains(details, "bf0ffcfa · Review the change") || strings.Contains(details, internalID) {
+		t.Fatalf("task details = %s", details)
+	}
+}

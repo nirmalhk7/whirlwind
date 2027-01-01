@@ -82,9 +82,7 @@ func (step *taskStep) applyPlannerOutput(text string) (model.PlanSpecification, 
 }
 
 func (step *taskStep) planningWorktree() (string, error) {
-	path := filepath.Join(step.projectWorktreeRoot(step.project), "planning", step.task.ID, fmt.Sprintf("v%d", step.task.PlanVersion))
-	branch := fmt.Sprintf("codex/whirlwind-plan-%s-v%d", step.task.ID, step.task.PlanVersion)
-	snapshot, err := step.planningSnapshot(path, branch)
+	snapshot, err := step.planningSnapshot()
 	if err != nil {
 		return "", err
 	}
@@ -98,11 +96,21 @@ type planningWorktreeSnapshot struct {
 	Path   string
 }
 
-func (step *taskStep) planningSnapshot(path, branch string) (planningWorktreeSnapshot, error) {
-	key := fmt.Sprintf("planning:%s:v%d", step.task.ID, step.task.PlanVersion)
-	legacyPath := filepath.Join(step.Root, "planning", step.task.ID, fmt.Sprintf("v%d", step.task.PlanVersion))
+func (step *taskStep) planningSnapshot() (planningWorktreeSnapshot, error) {
+	version := fmt.Sprintf("v%d", step.task.PlanVersion)
+	key := "planning:" + step.task.ID + ":" + version
+	root := filepath.Join(step.projectWorktreeRoot(step.project), "planning")
+	name := step.task.ID
+	if tag := model.IdeaCRC32(step.task.IdeaID); tag != "" {
+		name = tag
+	}
+	path := filepath.Join(root, name, version)
+	branch := fmt.Sprintf("codex/whirlwind-plan-%s-%s", name, version)
+	legacyBranch := fmt.Sprintf("codex/whirlwind-plan-%s-%s", step.task.ID, version)
 	matches := func(snapshot planningWorktreeSnapshot) bool {
-		return snapshot.Base != "" && snapshot.Branch == branch && (snapshot.Path == path || snapshot.Path == legacyPath)
+		return snapshot.Base != "" && ((snapshot.Branch == branch && snapshot.Path == path) ||
+			(snapshot.Branch == legacyBranch && (snapshot.Path == filepath.Join(root, step.task.ID, version) ||
+				snapshot.Path == filepath.Join(step.Root, "planning", step.task.ID, version))))
 	}
 	record, err := step.Store.Get(step.ctx, "workspaces", key)
 	if err == nil {
@@ -116,6 +124,9 @@ func (step *taskStep) planningSnapshot(path, branch string) (planningWorktreeSna
 		return snapshot, nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
+		return planningWorktreeSnapshot{}, err
+	}
+	if _, err := step.claimWorkspaceTag(step.ctx, step.task); err != nil {
 		return planningWorktreeSnapshot{}, err
 	}
 	base, err := step.base(step.ctx, step.project)

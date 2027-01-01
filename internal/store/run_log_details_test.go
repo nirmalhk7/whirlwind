@@ -78,3 +78,10 @@ func TestRunLogPersistsPlanAndPendingQuestionChanges(t *testing.T) {
 		t.Fatalf("resolved question remains pending in latest snapshot: %s %v", body, err)
 	}
 }
+
+func TestRunLogSummaryUsesOnlyPublicIDForLinkedPlan(t *testing.T) {
+	summary, ok := RunLogDetailsSummary(`data={"idea_crc32":"0cb844d7","run":{"plan_id":"plan_private","error":"cannot open /worktrees/plan_private/v1"},"task":{"branch":"codex/whirlwind-plan_private-v1"}}`)
+	if !ok || !strings.Contains(summary, "idea_crc32=0cb844d7") || strings.Contains(summary, "plan_private") {
+		t.Fatalf("run log summary = %q", summary)
+	}
+}

@@ -26,10 +26,11 @@ func TestRecoveryInspectionThroughLauncher(t *testing.T) {
 	moduleCache, err := exec.Command("go", "env", "GOMODCACHE").Output()
 	mustSeedTerminal(t, err)
 	db := openSeededTerminalStore(t, data)
-	const id, project = "recovery-plan", "recovery-project"
+	const id, project = "plan_3b34b267-cd66-58c4-81fc-9d8db85c31fb", "recovery-project"
 	mustSeedTerminal(t, db.Put(ctx, "projects", project, model.Project{ID: project, Name: "Recovery Fixture"}, 0))
 	task := model.ExecutionPlan{
 		ID: id, ProjectID: project, PlanVersion: 2, Stage: "waiting_quota",
+		Branch: "codex/whirlwind-" + id + "-v2", Worktree: "/fixture/worktrees/" + id + "/v2/shared",
 		Budget: &model.BudgetPolicy{MaxTokens: 1000, MaxCost: 10, AttemptTokens: 100, AttemptCost: 3},
 		Wait: &model.ExecutionPlanWait{
 			Kind: "quota", Reason: "Fixture provider quota exhausted",
@@ -114,6 +115,7 @@ try:
     session.wait_for_render("Enter to inspect")
     os.write(session.master, b"\r")
     session.wait_for_render("0cb844d7", "Fixture provider quota exhausted", "Uncertain reservations: 1", "unknown (limit 1000)", "Wait for the supervisor to recheck provider capacity.")
+    assert "plan_3b34b267" not in session.screen_text()
 finally:
     session.close()
 `)
@@ -127,13 +129,10 @@ finally:
 		mustSeedTerminal(t, err)
 		defer func() { _ = server.Close() }()
 		var cli model.TaskRecovery
-		mustSeedTerminal(t, json.Unmarshal(run(t, "./bin/whirlwind", "inspect", id), &cli))
-		if !reflect.DeepEqual(recovery, cli) {
-			t.Fatalf("full plan lookup: %+v", cli)
-		}
-		cli = model.TaskRecovery{}
 		mustSeedTerminal(t, json.Unmarshal(run(t, "./bin/whirlwind", "inspect", "0CB844D7"), &cli))
-		if cli.IdeaCRC32 != "0cb844d7" || !reflect.DeepEqual(recovery, cli) {
+		want := recovery
+		want.PlanID = "0cb844d7"
+		if cli.IdeaCRC32 != "0cb844d7" || !reflect.DeepEqual(want, cli) {
 			t.Fatalf("CLI differs from saved inspection: %+v", cli)
 		}
 		runDashboard(t)

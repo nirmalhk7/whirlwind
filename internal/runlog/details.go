@@ -13,6 +13,41 @@ const unavailableDetails = "message=\"Run details unavailable\""
 var detailToken = regexp.MustCompile("^[A-Za-z0-9_./-]+$")
 var detailFields = regexp.MustCompile(`^(?:(?:status|role|provider|model|idea_crc32|idea_crc32s|plan_id|plan_version|plan_stage|branch|pending_question_sets|next_action|error|message)=(?:[A-Za-z0-9_./-]+|"(?:[^"\\]|\\.)*")(?: |$))+$`)
 
+var detailPairs = regexp.MustCompile(`[^ =]+=(?:"(?:[^"\\]|\\.)*"|[^ ]+)`)
+
+// PublicDetails hides the internal plan ID from compact logs saved by earlier versions.
+func PublicDetails(payload string) string {
+	if !strings.Contains(payload, "idea_crc32=") || !strings.Contains(payload, "plan_id=") {
+		return payload
+	}
+	fields := detailPairs.FindAllString(payload, -1)
+	var tag, plan string
+	for _, field := range fields {
+		key, value, _ := strings.Cut(field, "=")
+		switch key {
+		case "idea_crc32":
+			tag = value
+		case "plan_id":
+			plan = value
+		}
+	}
+	if tag == "" || plan == "" {
+		return payload
+	}
+	visible := fields[:0]
+	for _, field := range fields {
+		key, value, _ := strings.Cut(field, "=")
+		switch key {
+		case "plan_id":
+			continue
+		case "branch", "error", "next_action":
+			field = key + "=" + redactLegacyPlanID(value, plan)
+		}
+		visible = append(visible, field)
+	}
+	return strings.Join(visible, " ")
+}
+
 // ValidDetails identifies a complete compact details payload during restart replay.
 func ValidDetails(payload []byte) bool { return detailFields.Match(payload) }
 
@@ -46,6 +81,14 @@ func FormatDetails(data []byte) string {
 	}
 	run := details.Run
 	task := details.Task
+	publicPlanID := run.PlanID
+	if details.Tag != "" && run.PlanID != "" {
+		publicPlanID = ""
+		task.Branch = redactLegacyPlanID(task.Branch, run.PlanID)
+		task.Handoff.NextAction = redactLegacyPlanID(task.Handoff.NextAction, run.PlanID)
+		run.Error = redactLegacyPlanID(run.Error, run.PlanID)
+		task.Error = redactLegacyPlanID(task.Error, run.PlanID)
+	}
 	var fields []string
 	if run.Status != "" {
 		fields = append(fields, detailField("status", run.Status))
@@ -54,7 +97,7 @@ func FormatDetails(data []byte) string {
 		{"role", run.Role},
 		{"provider", run.Provider},
 		{"model", cmp.Or(run.ResolvedModel, run.Model)},
-		{"idea_crc32", details.Tag}, {"idea_crc32s", strings.Join(details.Tags, ",")}, {"plan_id", run.PlanID},
+		{"idea_crc32", details.Tag}, {"idea_crc32s", strings.Join(details.Tags, ",")}, {"plan_id", publicPlanID},
 	} {
 		if field.value != "" {
 			fields = append(fields, detailField(field.key, field.value))
@@ -82,6 +125,10 @@ func FormatDetails(data []byte) string {
 		return unavailableDetails
 	}
 	return strings.Join(fields, " ")
+}
+
+func redactLegacyPlanID(value, id string) string {
+	return strings.ReplaceAll(value, id, "<legacy-plan-id>")
 }
 
 func detailPreview(value string) string {

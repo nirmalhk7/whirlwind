@@ -154,6 +154,24 @@ test("help and invalid commands describe the local terminal supervisor", async (
   assert.equal((await run("start", "--typo")).code, 1);
 });
 
+test("plan commands request the public eight-digit CRC32", async (t) => {
+  const { run } = await fixture(t);
+  const help = await run("--help");
+  assert.match(help.output, /PLAN is the eight-digit CRC32/);
+  assert.doesNotMatch(help.output, /full plan ID/);
+  const rejected = await run("inspect", "plan_3b34b267-cd66-58c4-81fc-9d8db85c31fb");
+  assert.match(rejected.output, /eight-digit CRC32/);
+});
+
+test("inspection presents the CRC32 as the plan ID", () => {
+  const result = cli.inspectionWithPushPreview({
+    plan_id: "plan_private",
+    idea_crc32: "0cb844d7",
+    stage: "paused",
+  });
+  assert.equal(result.plan_id, "0cb844d7");
+});
+
 test("setup dispatches to the release installer only for the exact command", async (t) => {
   const { runAt } = await fixture(t);
   const release = await mkdtemp(join(tmpdir(), "ww-setup-release-"));

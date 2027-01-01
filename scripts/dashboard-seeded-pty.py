@@ -537,7 +537,7 @@ def mouse_session(session, settings):
     see(session, b"Inbox actions")
     click_text(session, "Open selected Inbox item")
     see(session, b"Saved idea and provenance")
-    see(session, b"Idea: rejected-idea")
+    see(session, b"Idea: f5196734")
     click_text(session, "[Close]")
     see(session, b"Draft export idea")
 

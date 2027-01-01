@@ -21,7 +21,7 @@ func TestParityRunsDisplayDurableIdeationProgressWithoutActiveAgent(t *testing.T
 		t.Fatalf("durable ideation run disappears without an ACP process: %d", len(d.runRows))
 	}
 	d.selectRun(0, "", "", 0)
-	for _, want := range []string{"source", "Partial result", "Ideas saved: 1 of 4 directions", "Run error: provider disconnected", "expand: 2/5", "harden: 5/5", "accepted-idea", "No qualifying candidate", "Current uniqueness policy: Deferred"} {
+	for _, want := range []string{"source", "Partial result", "Ideas saved: 1 of 4 directions", "Run error: provider disconnected", "expand: 2/5", "harden: 5/5", "Accepted idea: fde948f1", "No qualifying candidate", "Current uniqueness policy: Deferred"} {
 		if !strings.Contains(d.detail.GetText(false), want) {
 			t.Fatalf("run progress missing %q: %s", want, d.detail.GetText(false))
 		}

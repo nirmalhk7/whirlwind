@@ -122,3 +122,30 @@ func TestProjectSetupRetryIsAValidVersionedSupervisorCommand(t *testing.T) {
 		t.Fatal("unversioned project setup retry accepted")
 	}
 }
+
+type deadlineDispatcher struct{}
+
+func (deadlineDispatcher) Handle(ctx context.Context, _ Request) (Response, error) {
+	<-ctx.Done()
+	return Response{}, ctx.Err()
+}
+
+func TestLocalSocketReturnsSupervisorDeadlineError(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "ww-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	path := filepath.Join(base, "control", ipcFixtureSocketFile)
+	server, err := Listen(path, deadlineDispatcher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	_, err = NewClient(path).Call(ctx, Request{RequestID: "approval-deadline", Operation: "plan.review", PlanID: "fixture", ContentHash: "inspected", ExpectedVersion: 1, IdempotencyKey: "approval", Payload: []byte(`{"action":"approve"}`)})
+	if err == nil || err.Error() != context.DeadlineExceeded.Error() {
+		t.Fatalf("approval timeout = %v, want %v", err, context.DeadlineExceeded)
+	}
+}

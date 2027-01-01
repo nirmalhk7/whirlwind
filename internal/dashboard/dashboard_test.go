@@ -533,3 +533,15 @@ func TestCriticalFinalizationNavigatesEveryDiffPageBeforeApproval(t *testing.T) 
 	}
 	see("decision saved by supervisor")
 }
+
+func TestFinalizationDialogUsesPublicPlanID(t *testing.T) {
+	const planID = "plan_3b34b267-cd66-58c4-81fc-9d8db85c31fb"
+	report := control.FinalizationReport{
+		Task:   model.ExecutionPlan{ID: planID, IdeaID: "idea_1e2feb89414c343c"},
+		Review: model.Review{Provenance: &model.Provenance{Task: planID}},
+	}
+	view := finalizationReportText(report)
+	if !strings.Contains(view, "0cb844d7") || strings.Contains(view, planID) {
+		t.Fatalf("finalization dialog = %s", view)
+	}
+}

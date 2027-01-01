@@ -74,7 +74,7 @@ func (w *terminalLogWriter) logPayload(kind, payload string) string {
 	data, structured := strings.CutPrefix(payload, "data=")
 	if kind == "stype=run/details" {
 		var ok bool
-		if payload, ok = store.RunLogDetailsSummary(payload); !ok {
+		if payload, ok = store.PublicRunLogDetailsSummary(payload); !ok {
 			payload = "message=\"Run details unavailable\""
 		}
 		status, rest, _ := strings.Cut(payload, " ")

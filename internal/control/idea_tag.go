@@ -40,10 +40,7 @@ func (d SupervisorDispatcher) resolveIdeaTag(ctx context.Context, tag string) (s
 		if err := rows.Scan(&m.idea, &m.plan, &m.project, &m.title, &m.status); err != nil {
 			return "", err
 		}
-		if m.plan == tag {
-			return tag, nil
-		}
-		if strings.EqualFold(model.IdeaCRC32(m.idea), tag) {
+		if strings.EqualFold(model.PlanCRC32(m.idea, m.plan), tag) {
 			matches = append(matches, m)
 		}
 	}
@@ -56,15 +53,15 @@ func (d SupervisorDispatcher) resolveIdeaTag(ctx context.Context, tag string) (s
 	case 1:
 		m := matches[0]
 		if m.plan == "" {
-			return "", fmt.Errorf("idea %s (%s) has no plan yet", m.idea, m.status)
+			return "", fmt.Errorf("idea %s (%s) has no plan yet", strings.ToLower(tag), m.status)
 		}
 		return m.plan, nil
 	}
 	var options []string
 	for _, m := range matches {
-		options = append(options, fmt.Sprintf("%s %q %s %s", m.project, m.title, m.idea, m.plan))
+		options = append(options, fmt.Sprintf("%s %q", m.project, m.title))
 	}
-	return "", fmt.Errorf("ambiguous idea CRC32 %s, use a full plan ID from %s", tag, strings.Join(options, ", "))
+	return "", fmt.Errorf("ambiguous idea CRC32 %s, matches %s", tag, strings.Join(options, ", "))
 }
 
 func (d SupervisorDispatcher) inspectTagged(ctx context.Context, request Request) (any, error) {

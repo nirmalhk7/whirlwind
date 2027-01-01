@@ -213,8 +213,8 @@ func (d *Dashboard) refreshPlans() {
 }
 
 func taggedPlanTitle(plan model.ExecutionPlan) string {
-	if plan.IdeaID != "" {
-		return model.IdeaCRC32(plan.IdeaID) + " · " + planTitle(plan)
+	if tag := model.PlanCRC32(plan.IdeaID, plan.ID); tag != "" {
+		return tag + " · " + planTitle(plan)
 	}
 	return planTitle(plan)
 }
@@ -226,5 +226,5 @@ func planTitle(plan model.ExecutionPlan) string {
 	if plan.Issue.Title != "" {
 		return plan.Issue.Title
 	}
-	return plan.ID
+	return "Untitled plan"
 }
