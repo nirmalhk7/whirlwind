@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 )
 
 func TestParityPlannerBacklogBoundsLaunchesAndRotatesProjects(t *testing.T) {
+	const historicalRun, otherProjectRun = "historical", "other-run"
 	e, existing, _ := testEngine(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); e.background.Wait() })
@@ -34,7 +34,7 @@ func TestParityPlannerBacklogBoundsLaunchesAndRotatesProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.PlansRoot = t.TempDir()
-	for _, entry := range []struct{ id, project, run string }{{"older", "p", "historical"}, {"newer", "p", "recent"}, {"other", "q", "other-run"}} {
+	for _, entry := range []struct{ id, project, run string }{{"older", "p", historicalRun}, {"newer", "p", "recent"}, {"other", "q", otherProjectRun}} {
 		if err := e.Store.Put(ctx, "operations", entry.run, model.Operation{Kind: "ideation", Subject: entry.project, Stage: "complete"}, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestParityPlannerBacklogBoundsLaunchesAndRotatesProjects(t *testing.T) {
 	release := make(chan struct{}, 4)
 	e.Adapter = func(model.Provider) provider.Adapter {
 		return connectionAdapterFunc(func(ctx context.Context, input provider.Input, _ provider.Hooks) (provider.Output, error) {
-			started <- filepath.Base(filepath.Dir(input.CWD))
+			started <- input.OperationID
 			select {
 			case <-release:
 				return provider.Output{Text: "No output"}, nil
@@ -71,8 +71,8 @@ func TestParityPlannerBacklogBoundsLaunchesAndRotatesProjects(t *testing.T) {
 		}
 	}
 	e.dispatch(ctx)
-	if first := next(); first != model.PlanID("idea:older") {
-		t.Fatalf("historical backlog skipped: %s", first)
+	if first := next(); first != historicalRun {
+		t.Fatalf("historical backlog skipped: got operation %q, want %q", first, historicalRun)
 	}
 	e.mu.Lock()
 	running := len(e.running)
@@ -88,11 +88,11 @@ func TestParityPlannerBacklogBoundsLaunchesAndRotatesProjects(t *testing.T) {
 	replacement.Adapter = e.Adapter
 	replacement.dispatch(ctx)
 	select {
-	case id := <-started:
-		if id != model.PlanID("idea:other") {
+	case operation := <-started:
+		if operation != otherProjectRun {
 			cancel()
 			replacement.background.Wait()
-			t.Fatalf("one project's newer run starved another project's approved backlog: %s", id)
+			t.Fatalf("one project's newer run starved another project's approved backlog: got operation %q, want %q", operation, otherProjectRun)
 		}
 	case <-time.After(5 * time.Second):
 		cancel()
